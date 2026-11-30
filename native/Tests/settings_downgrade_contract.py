@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 """Compile the actual pre-rewrite Settings decoder, never touching user files."""
-from pathlib import Path
+
+# Embedded Swift fixtures preserve their source formatting; Python line length does not apply.
+# ruff: noqa: E501
+
+import os
 import re
 import subprocess
-import os
+from pathlib import Path
+
 root = Path(__file__).resolve().parents[2]
-scratch = root / '.build/release-blockers/settings'
+scratch = root / ".build/release-blockers/settings"
 scratch.mkdir(parents=True, exist_ok=True)
 # Exact git-show copy, checked in so shallow CI checkouts need no history/network.
-old = (root/'native/Tests/Fixtures/Settings-6fb2388.swift.fixture').read_text()
-for name in ('Settings','Backend','Keychain'):
-    old = re.sub(r'\b'+name+r'\b', 'Old'+name, old)
-(scratch/'OldSettings.swift').write_text(old)
-(scratch/'Probe.swift').write_text(r'''
+old = (root / "native/Tests/Fixtures/Settings-6fb2388.swift.fixture").read_text()
+for name in ("Settings", "Backend", "Keychain"):
+    old = re.sub(r"\b" + name + r"\b", "Old" + name, old)
+(scratch / "OldSettings.swift").write_text(old)
+(scratch / "Probe.swift").write_text(r"""
 import Foundation
 @main struct Probe {
     static func main() throws {
@@ -92,10 +97,32 @@ import Foundation
         print("PASS: actual old decoder preserves fields/opt-out; real Settings.load atomically normalizes legacy file in disposable HOME")
     }
 }
-''')
-sources = root/'native/Sources/OpenVoiceFlow'
-files=[sources/(n+'.swift') for n in ('Settings','HotkeyEngine','CleanupProvider','RewriteRouting','NativeRewrite','DictationDestination','DictationCapture')]
-subprocess.run(['swiftc',*map(str,files),str(scratch/'OldSettings.swift'),str(scratch/'Probe.swift'),'-o',str(scratch/'probe')],check=True)
-home=scratch/'home'; home.mkdir(parents=True,exist_ok=True)
-env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), OVF_FIXTURE_HOME=str(home))
-raise SystemExit(subprocess.run([str(scratch/'probe')],env=env).returncode)
+""")
+sources = root / "native/Sources/OpenVoiceFlow"
+files = [
+    sources / (n + ".swift")
+    for n in (
+        "Settings",
+        "HotkeyEngine",
+        "CleanupProvider",
+        "RewriteRouting",
+        "NativeRewrite",
+        "DictationDestination",
+        "DictationCapture",
+    )
+]
+subprocess.run(
+    [
+        "swiftc",
+        *map(str, files),
+        str(scratch / "OldSettings.swift"),
+        str(scratch / "Probe.swift"),
+        "-o",
+        str(scratch / "probe"),
+    ],
+    check=True,
+)
+home = scratch / "home"
+home.mkdir(parents=True, exist_ok=True)
+env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), OVF_FIXTURE_HOME=str(home))
+raise SystemExit(subprocess.run([str(scratch / "probe")], env=env).returncode)

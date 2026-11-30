@@ -4,10 +4,13 @@
 No production AppController/store, app settings, key lookup, audio or network.
 This is an opt-in real-Mac UI check, not a headless CI test.
 """
-from pathlib import Path
-import os
+
+# Embedded Swift fixtures preserve their source formatting; Python line length does not apply.
+# ruff: noqa: E501
+
 import plistlib
 import subprocess
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "native/Sources/OpenVoiceFlow"
@@ -15,23 +18,32 @@ scratch = ROOT / ".build/context-followup/settings-ui"
 scratch.mkdir(parents=True, exist_ok=True)
 text = (SOURCE / "DashboardView.swift").read_text()
 
+
 def member(signature):
     start = text.index(signature)
     brace = text.index("{", start)
     depth = 0
     for end in range(brace, len(text)):
-        if text[end] == "{": depth += 1
+        if text[end] == "{":
+            depth += 1
         elif text[end] == "}":
             depth -= 1
-            if depth == 0: return text[start:end + 1]
+            if depth == 0:
+                return text[start : end + 1]
     raise AssertionError("Unbalanced production member")
 
-members = "\n".join(member(s) for s in [
-    "@ViewBuilder private var cleanupCard:", "private func providerLabel(",
-    "private var backendBinding:", "private func bind<V>"
-])
+
+members = "\n".join(
+    member(s)
+    for s in [
+        "@ViewBuilder private var cleanupCard:",
+        "private func providerLabel(",
+        "private var backendBinding:",
+        "private func bind<V>",
+    ]
+)
 providers = next(line.strip() for line in text.splitlines() if "static let cleanupProviders:" in line)
-fixture = r'''
+fixture = r"""
 import AppKit
 import SwiftUI
 import ApplicationServices
@@ -114,19 +126,34 @@ struct SettingsProbe: View {
         withExtendedLifetime(delegate) { app.run() }
     }
 }
-'''.replace("__PROVIDERS__", providers).replace("__MEMBERS__", members)
+""".replace("__PROVIDERS__", providers).replace("__MEMBERS__", members)
 path = scratch / "SettingsUIFixture.swift"
 path.write_text(fixture)
 app = scratch / "SettingsUIFixture.app"
 executable = app / "Contents/MacOS/SettingsUIFixture"
 executable.parent.mkdir(parents=True, exist_ok=True)
-(app / "Contents/Info.plist").write_bytes(plistlib.dumps({
-    "CFBundleIdentifier": "app.openvoiceflow.qa.settingsfixture",
-    "CFBundleExecutable": "SettingsUIFixture", "CFBundlePackageType": "APPL", "LSUIElement": True
-}))
-files = [SOURCE / (name + ".swift") for name in (
-    "Settings", "HotkeyEngine", "CleanupProvider", "RewriteRouting", "NativeRewrite", "DictationDestination", "DictationCapture"
-)]
+(app / "Contents/Info.plist").write_bytes(
+    plistlib.dumps(
+        {
+            "CFBundleIdentifier": "app.openvoiceflow.qa.settingsfixture",
+            "CFBundleExecutable": "SettingsUIFixture",
+            "CFBundlePackageType": "APPL",
+            "LSUIElement": True,
+        }
+    )
+)
+files = [
+    SOURCE / (name + ".swift")
+    for name in (
+        "Settings",
+        "HotkeyEngine",
+        "CleanupProvider",
+        "RewriteRouting",
+        "NativeRewrite",
+        "DictationDestination",
+        "DictationCapture",
+    )
+]
 subprocess.run(["swiftc", *map(str, files), str(path), "-o", str(executable)], check=True)
 result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=20)
 print(result.stdout, end="")

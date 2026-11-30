@@ -4,23 +4,38 @@
 Uses an already running browser, reads only process identity, never its content.
 The QA app owns a fake in-memory controller; production settings are not loaded.
 """
-from pathlib import Path
+
+# Embedded Swift fixtures preserve their source formatting; Python line length does not apply.
+# ruff: noqa: E501
+
 import plistlib
 import subprocess
-root=Path(__file__).resolve().parents[2]
-sources=root/'native/Sources/OpenVoiceFlow'
-scratch=root/'.build/release-blockers/browser-ui'; scratch.mkdir(parents=True,exist_ok=True)
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+sources = root / "native/Sources/OpenVoiceFlow"
+scratch = root / ".build/release-blockers/browser-ui"
+scratch.mkdir(parents=True, exist_ok=True)
+
+
 def member(path, signature):
-    text=path.read_text(); start=text.index(signature); opening=text.index('{',start); depth=0
-    for end in range(opening,len(text)):
-        if text[end]=='{': depth+=1
-        elif text[end]=='}':
-            depth-=1
-            if depth==0: return text[start:end+1]
+    text = path.read_text()
+    start = text.index(signature)
+    opening = text.index("{", start)
+    depth = 0
+    for end in range(opening, len(text)):
+        if text[end] == "{":
+            depth += 1
+        elif text[end] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : end + 1]
     raise AssertionError(signature)
-mode=member(sources/'RewriteRouting.swift','enum RewriteMode:')
-setter=member(sources/'AppController.swift','func setRewriteMode(')
-fixture=r'''
+
+
+mode = member(sources / "RewriteRouting.swift", "enum RewriteMode:")
+setter = member(sources / "AppController.swift", "func setRewriteMode(")
+fixture = r"""
 import AppKit
 import SwiftUI
 import ApplicationServices
@@ -117,14 +132,36 @@ enum RewriteRouting {
         withExtendedLifetime(delegate) { app.run() }
     }
 }
-'''.replace('__MODE__',mode).replace('__SETTER__',setter)
+""".replace("__MODE__", mode).replace("__SETTER__", setter)
 # Swift requires whitespace between equality and enum shorthand.
-fixture=fixture.replace(')==.success',') == .success')
-path=scratch/'BrowserTargetFixture.swift'; path.write_text(fixture)
-app=scratch/'BrowserTargetFixture.app'; executable=app/'Contents/MacOS/BrowserTargetFixture'
-executable.parent.mkdir(parents=True,exist_ok=True)
-(app/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'app.openvoiceflow.qa.browsertarget','CFBundleExecutable':'BrowserTargetFixture','CFBundlePackageType':'APPL','LSUIElement':True}))
-subprocess.run(['swiftc',str(sources/'RewriteTargetTracker.swift'),str(sources/'RewriteModeMenu.swift'),str(path),'-o',str(executable)],check=True)
-result=subprocess.run([str(executable)],capture_output=True,text=True,timeout=20)
-print(result.stdout,end=''); print(result.stderr,end='')
+fixture = fixture.replace(")==.success", ") == .success")
+path = scratch / "BrowserTargetFixture.swift"
+path.write_text(fixture)
+app = scratch / "BrowserTargetFixture.app"
+executable = app / "Contents/MacOS/BrowserTargetFixture"
+executable.parent.mkdir(parents=True, exist_ok=True)
+(app / "Contents/Info.plist").write_bytes(
+    plistlib.dumps(
+        {
+            "CFBundleIdentifier": "app.openvoiceflow.qa.browsertarget",
+            "CFBundleExecutable": "BrowserTargetFixture",
+            "CFBundlePackageType": "APPL",
+            "LSUIElement": True,
+        }
+    )
+)
+subprocess.run(
+    [
+        "swiftc",
+        str(sources / "RewriteTargetTracker.swift"),
+        str(sources / "RewriteModeMenu.swift"),
+        str(path),
+        "-o",
+        str(executable),
+    ],
+    check=True,
+)
+result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=20)
+print(result.stdout, end="")
+print(result.stderr, end="")
 raise SystemExit(result.returncode)

@@ -4,42 +4,69 @@
 ASR, AX delivery, stores and clipboard are in-memory boundaries. This is not
 physical microphone or whole-window/device QA.
 """
-from pathlib import Path
+
+# Embedded Swift fixtures preserve their source formatting; Python line length does not apply.
+# ruff: noqa: E501
+
 import importlib.util
 import re
 import subprocess
-root=Path(__file__).resolve().parents[2]
-spec=importlib.util.spec_from_file_location('completion',Path(__file__).with_name('dictation_completion_contract.py'))
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "completion", Path(__file__).with_name("dictation_completion_contract.py")
+)
 assert spec and spec.loader
-h=importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
-scratch=root/'.build/release-blockers/onboarding'; scratch.mkdir(parents=True,exist_ok=True)
-view_source=(root/'native/Sources/OpenVoiceFlow/OnboardingView.swift').read_text()
-match=re.search(r'\.onChange\(of: controller\.(\w+)\) \{ text in',view_source)
-assert match, 'Actual final-text observer was not found; update harness'
-signal=match.group(1)
-closure=h.member(match.group(0),source=view_source)
-closure_body=closure[closure.index('{')+1:closure.rindex('}')].split('text in',1)[1]
-view_members='\n'.join(h.member(s,source=view_source) for s in ('private var spokenText:', 'private func completeFill()', 'private func advanceToPayoff()'))
-controller_members='\n'.join(h.member(s) for s in ('private func prepareTake(', 'private func process(', 'private func recoverProduced()'))
-fixture=h.fixture.split('@main struct Probe {')[0]
-fixture=fixture.replace('import Foundation','import Foundation\nimport SwiftUI\nimport Combine',1)
-fixture=fixture.replace('struct DictationDestination { let appName: String }','''struct DictationDestination {
+h = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(h)
+scratch = root / ".build/release-blockers/onboarding"
+scratch.mkdir(parents=True, exist_ok=True)
+view_source = (root / "native/Sources/OpenVoiceFlow/OnboardingView.swift").read_text()
+match = re.search(r"\.onChange\(of: controller\.(\w+)\) \{ text in", view_source)
+assert match, "Actual final-text observer was not found; update harness"
+signal = match.group(1)
+closure = h.member(match.group(0), source=view_source)
+closure_body = closure[closure.index("{") + 1 : closure.rindex("}")].split("text in", 1)[1]
+view_members = "\n".join(
+    h.member(s, source=view_source)
+    for s in ("private var spokenText:", "private func completeFill()", "private func advanceToPayoff()")
+)
+controller_members = "\n".join(
+    h.member(s) for s in ("private func prepareTake(", "private func process(", "private func recoverProduced()")
+)
+fixture = h.fixture.split("@main struct Probe {")[0]
+fixture = fixture.replace("import Foundation", "import Foundation\nimport SwiftUI\nimport Combine", 1)
+fixture = fixture.replace(
+    "struct DictationDestination { let appName: String }",
+    """struct DictationDestination {
     let appName:String
     var bundleID:String? { "synthetic.onboarding" }
     func captureFocusedFieldAtStart()->Self { self }
-}''')
-fixture=fixture.replace('struct FixtureSettings {','''enum Backend { case none, onDevice }
+}""",
+)
+fixture = fixture.replace(
+    "struct FixtureSettings {",
+    """enum Backend { case none, onDevice }
 enum FixtureStyle { case `default` }
 enum RewriteMode { case humanProse; var label:String { "Human" } }
 struct DictationCapture { let settings:FixtureSettings; let mode:RewriteMode; let style:FixtureStyle }
 enum RewriteRouting { static func resolve(bundleID:String?,settings:FixtureSettings)->RewriteMode { .humanProse } }
 struct FixtureSettings {
     var language="en"; var backend=Backend.none; var style=FixtureStyle.default
-''')
-fixture=fixture.replace('enum HUDState { case result(tail:String) }','''enum HUDError { case timeout }
-enum HUDState { case result(tail:String), tooShort, cleaning, error(HUDError) }''')
-fixture=fixture.replace('    var notices:[String]=[]','    var notices:[String]=[]\n    func setModeLabel(_ text:String) {}')
-fixture=fixture.replace('    struct Take { let id:UUID; let settings:FixtureSettings }','''    struct Take {
+""",
+)
+fixture = fixture.replace(
+    "enum HUDState { case result(tail:String) }",
+    """enum HUDError { case timeout }
+enum HUDState { case result(tail:String), tooShort, cleaning, error(HUDError) }""",
+)
+fixture = fixture.replace(
+    "    var notices:[String]=[]", "    var notices:[String]=[]\n    func setModeLabel(_ text:String) {}"
+)
+fixture = fixture.replace(
+    "    struct Take { let id:UUID; let settings:FixtureSettings }",
+    """    struct Take {
         let id:UUID; var destination=DictationDestination(appName:"Synthetic browser"); let settings:FixtureSettings
         var mode=RewriteMode.humanProse; var style=FixtureStyle.default; var context=""
     }
@@ -52,13 +79,19 @@ fixture=fixture.replace('    struct Take { let id:UUID; let settings:FixtureSett
     func probeASR() async {
         prepareTake(destination:DictationDestination(appName:"Onboarding"),configuration:nil)
         await process([0],take:take!,generation:dictationGeneration,selection:modelSelectionGeneration)
-    }''')
-fixture=fixture.replace('var producedRaw:(id:UUID,text:String)?','var producedRaw:(id:UUID,text:String,appName:String)?')
-fixture=fixture.replace('    var lastError:String?; var lastTranscript:String?; var partialTranscript:String?','''    var lastError:String?; var partialTranscript:String?
+    }""",
+)
+fixture = fixture.replace(
+    "var producedRaw:(id:UUID,text:String)?", "var producedRaw:(id:UUID,text:String,appName:String)?"
+)
+fixture = fixture.replace(
+    "    var lastError:String?; var lastTranscript:String?; var partialTranscript:String?",
+    """    var lastError:String?; var partialTranscript:String?
     @Published var lastTranscript:String?
-    @Published var lastRecognizedText:String?''')
-fixture=fixture.replace('__CONTROLLER_MEMBERS__',controller_members)
-fixture+=r'''
+    @Published var lastRecognizedText:String?""",
+)
+fixture = fixture.replace("__CONTROLLER_MEMBERS__", controller_members)
+fixture += r"""
 @MainActor final class FixtureTranscriber {
     var text="These are my recognized words."
     var onTranscribe:(()->Void)?
@@ -121,8 +154,21 @@ enum DT { static var settle:Animation { .default } }
         print("PASS: actual ASR/controller → onboarding observer/fill advances without paste or false completion; repeated, stale and empty recognition guarded")
     }
 }
-'''
-fixture=fixture.replace('__CLOSURE_BODY__',closure_body).replace('__VIEW_MEMBERS__',view_members).replace('__SIGNAL__',signal)
-(scratch/'Probe.swift').write_text(fixture)
-subprocess.run(['swiftc',str(root/'native/Sources/OpenVoiceFlow/DictationLifecycle.swift'),str(scratch/'Probe.swift'),'-o',str(scratch/'probe')],check=True)
-raise SystemExit(subprocess.run([str(scratch/'probe')]).returncode)
+"""
+fixture = (
+    fixture.replace("__CLOSURE_BODY__", closure_body)
+    .replace("__VIEW_MEMBERS__", view_members)
+    .replace("__SIGNAL__", signal)
+)
+(scratch / "Probe.swift").write_text(fixture)
+subprocess.run(
+    [
+        "swiftc",
+        str(root / "native/Sources/OpenVoiceFlow/DictationLifecycle.swift"),
+        str(scratch / "Probe.swift"),
+        "-o",
+        str(scratch / "probe"),
+    ],
+    check=True,
+)
+raise SystemExit(subprocess.run([str(scratch / "probe")]).returncode)

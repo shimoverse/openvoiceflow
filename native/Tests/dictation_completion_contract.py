@@ -1,27 +1,50 @@
 #!/usr/bin/env python3
 """Execute exact production completion/Copy methods with in-memory I/O boundaries."""
-from pathlib import Path
+
+# Embedded Swift fixtures preserve their source formatting; Python line length does not apply.
+# ruff: noqa: E501
+
 import subprocess
-root=Path(__file__).resolve().parents[2]
-scratch=root/'.build/release-blockers/completion'
-scratch.mkdir(parents=True,exist_ok=True)
-source=(root/'native/Sources/OpenVoiceFlow/AppController.swift').read_text()
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+scratch = root / ".build/release-blockers/completion"
+scratch.mkdir(parents=True, exist_ok=True)
+source = (root / "native/Sources/OpenVoiceFlow/AppController.swift").read_text()
+
+
 def member(signature, optional=False, source=source):
-    if signature not in source and optional: return ''
-    start=source.index(signature); opening=source.index('{',start); depth=0
-    for end in range(opening,len(source)):
-        if source[end]=='{': depth+=1
-        elif source[end]=='}':
-            depth-=1
-            if depth==0: return source[start:end+1]
+    if signature not in source and optional:
+        return ""
+    start = source.index(signature)
+    opening = source.index("{", start)
+    depth = 0
+    for end in range(opening, len(source)):
+        if source[end] == "{":
+            depth += 1
+        elif source[end] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : end + 1]
     raise AssertionError(signature)
-methods='\n'.join(member(s,optional) for s,optional in [
-    ('private func deliver(',False),('func copyPending(',False),('private func markFirstSuccess()',False),
-    ('private func completePending(',True)])
-paster=(root/'native/Sources/OpenVoiceFlow/Paster.swift').read_text()
-copy_method=member('static func copy(', source=paster)
-copy_protocols=paster[paster.index('struct PasteboardWriteResult'):paster.index('@MainActor private struct SystemDictationPasteboard')]
-fixture=r'''
+
+
+methods = "\n".join(
+    member(s, optional)
+    for s, optional in [
+        ("private func deliver(", False),
+        ("func copyPending(", False),
+        ("private func markFirstSuccess()", False),
+        ("private func completePending(", True),
+    ]
+)
+paster = (root / "native/Sources/OpenVoiceFlow/Paster.swift").read_text()
+copy_method = member("static func copy(", source=paster)
+copy_protocols = paster[
+    paster.index("struct PasteboardWriteResult") : paster.index("@MainActor private struct SystemDictationPasteboard")
+]
+fixture = (
+    r"""
 import Foundation
 // External boundaries only. No user settings, clipboard, app data, network or microphone.
 final class NSPasteboard {
@@ -135,8 +158,20 @@ final class HUD {
         print("PASS: production controller pending vs delivered, failed/successful/repeated/stale Copy, opt-in sync, opt-out local count and superseded dispatch")
     }
 }
-'''.replace('__METHODS__',methods).replace('__COPY_PROTOCOLS__',copy_protocols).replace('__COPY_METHOD__',copy_method)
-if __name__ == '__main__':
-    (scratch/'Probe.swift').write_text(fixture)
-    subprocess.run(['swiftc',str(root/'native/Sources/OpenVoiceFlow/DictationLifecycle.swift'),str(scratch/'Probe.swift'),'-o',str(scratch/'probe')],check=True)
-    raise SystemExit(subprocess.run([str(scratch/'probe')]).returncode)
+""".replace("__METHODS__", methods)
+    .replace("__COPY_PROTOCOLS__", copy_protocols)
+    .replace("__COPY_METHOD__", copy_method)
+)
+if __name__ == "__main__":
+    (scratch / "Probe.swift").write_text(fixture)
+    subprocess.run(
+        [
+            "swiftc",
+            str(root / "native/Sources/OpenVoiceFlow/DictationLifecycle.swift"),
+            str(scratch / "Probe.swift"),
+            "-o",
+            str(scratch / "probe"),
+        ],
+        check=True,
+    )
+    raise SystemExit(subprocess.run([str(scratch / "probe")]).returncode)

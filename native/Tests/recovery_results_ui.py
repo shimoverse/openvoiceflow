@@ -1,20 +1,31 @@
 #!/usr/bin/env python3
 """Render production recovery views using synthetic in-memory entries only."""
-from pathlib import Path
+
+# Embedded Swift fixtures preserve their source formatting; Python line length does not apply.
+# ruff: noqa: E501
+
 import plistlib
 import subprocess
-root=Path(__file__).resolve().parents[2]
-sources=root/'native/Sources/OpenVoiceFlow'
-scratch=root/'.build/release-blockers/results-ui'; scratch.mkdir(parents=True,exist_ok=True)
-s=(sources/'DashboardView.swift').read_text()
-start=s.index('if !controller.lifecycle.pending.isEmpty'); opening=s.index('{',start); depth=0; end=opening
-for end in range(opening,len(s)):
-    if s[end]=='{': depth+=1
-    elif s[end]=='}':
-        depth-=1
-        if depth==0: break
-card=s[start:end+1]
-fixture=r'''
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+sources = root / "native/Sources/OpenVoiceFlow"
+scratch = root / ".build/release-blockers/results-ui"
+scratch.mkdir(parents=True, exist_ok=True)
+s = (sources / "DashboardView.swift").read_text()
+start = s.index("if !controller.lifecycle.pending.isEmpty")
+opening = s.index("{", start)
+depth = 0
+end = opening
+for end in range(opening, len(s)):
+    if s[end] == "{":
+        depth += 1
+    elif s[end] == "}":
+        depth -= 1
+        if depth == 0:
+            break
+card = s[start : end + 1]
+fixture = r"""
 import AppKit
 import SwiftUI
 import ApplicationServices
@@ -96,11 +107,34 @@ struct DashboardRecoveryProbe:View {
         withExtendedLifetime(delegate) { app.run() }
     }
 }
-'''.replace('__CARD__',card)
-path=scratch/'ResultsFixture.swift'; path.write_text(fixture)
-app=scratch/'ResultsFixture.app'; exe=app/'Contents/MacOS/ResultsFixture'; exe.parent.mkdir(parents=True,exist_ok=True)
-(app/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'app.openvoiceflow.qa.results','CFBundleExecutable':'ResultsFixture','CFBundlePackageType':'APPL','LSUIElement':True}))
-subprocess.run(['swiftc',str(sources/'DictationLifecycle.swift'),str(sources/'PendingResultsView.swift'),str(path),'-o',str(exe)],check=True)
-result=subprocess.run([str(exe)],capture_output=True,text=True,timeout=20)
-print(result.stdout,end=''); print(result.stderr,end='')
+""".replace("__CARD__", card)
+path = scratch / "ResultsFixture.swift"
+path.write_text(fixture)
+app = scratch / "ResultsFixture.app"
+exe = app / "Contents/MacOS/ResultsFixture"
+exe.parent.mkdir(parents=True, exist_ok=True)
+(app / "Contents/Info.plist").write_bytes(
+    plistlib.dumps(
+        {
+            "CFBundleIdentifier": "app.openvoiceflow.qa.results",
+            "CFBundleExecutable": "ResultsFixture",
+            "CFBundlePackageType": "APPL",
+            "LSUIElement": True,
+        }
+    )
+)
+subprocess.run(
+    [
+        "swiftc",
+        str(sources / "DictationLifecycle.swift"),
+        str(sources / "PendingResultsView.swift"),
+        str(path),
+        "-o",
+        str(exe),
+    ],
+    check=True,
+)
+result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
+print(result.stdout, end="")
+print(result.stderr, end="")
 raise SystemExit(result.returncode)

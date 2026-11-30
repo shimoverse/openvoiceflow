@@ -1,18 +1,29 @@
 #!/usr/bin/env python3
 """Execute actual controller override setter without saving user settings."""
-from pathlib import Path
+
+# Embedded Swift fixtures preserve their source formatting; Python line length does not apply.
+# ruff: noqa: E501
+
 import subprocess
-root=Path(__file__).resolve().parents[2]
-scratch=root/'.build/release-blockers/override'; scratch.mkdir(parents=True,exist_ok=True)
-s=(root/'native/Sources/OpenVoiceFlow/AppController.swift').read_text()
-start=s.index('func setRewriteMode('); opening=s.index('{',start); depth=0; end=opening
-for end in range(opening,len(s)):
-    if s[end]=='{': depth+=1
-    elif s[end]=='}':
-        depth-=1
-        if depth==0: break
-method=s[start:end+1]
-fixture=r'''
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+scratch = root / ".build/release-blockers/override"
+scratch.mkdir(parents=True, exist_ok=True)
+s = (root / "native/Sources/OpenVoiceFlow/AppController.swift").read_text()
+start = s.index("func setRewriteMode(")
+opening = s.index("{", start)
+depth = 0
+end = opening
+for end in range(opening, len(s)):
+    if s[end] == "{":
+        depth += 1
+    elif s[end] == "}":
+        depth -= 1
+        if depth == 0:
+            break
+method = s[start : end + 1]
+fixture = r"""
 import Foundation
 enum RewriteMode { case automatic, aiPrompt, humanProse }
 struct FixtureSettings {
@@ -43,7 +54,7 @@ final class AppController {
         print("PASS: production override setter rejects unknown/self without global fallback; captured Safari applies only to Safari")
     }
 }
-'''.replace('__METHOD__',method)
-(scratch/'Probe.swift').write_text(fixture)
-subprocess.run(['swiftc','-parse-as-library',str(scratch/'Probe.swift'),'-o',str(scratch/'probe')],check=True)
-raise SystemExit(subprocess.run([str(scratch/'probe')]).returncode)
+""".replace("__METHOD__", method)
+(scratch / "Probe.swift").write_text(fixture)
+subprocess.run(["swiftc", "-parse-as-library", str(scratch / "Probe.swift"), "-o", str(scratch / "probe")], check=True)
+raise SystemExit(subprocess.run([str(scratch / "probe")]).returncode)

@@ -2,13 +2,13 @@
 
 from pathlib import Path
 
-CONTROLLER = (Path(__file__).resolve().parents[1] / "native/Sources/OpenVoiceFlow/AppController.swift")
+CONTROLLER = Path(__file__).resolve().parents[1] / "native/Sources/OpenVoiceFlow/AppController.swift"
 
 
 def method(name: str) -> str:
     source = CONTROLLER.read_text()
     start = source.index(f"    {name}")
-    return source[start:source.index("\n    }", start) + len("\n    }")]
+    return source[start : source.index("\n    }", start) + len("\n    }")]
 
 
 def test_new_take_cancels_preceding_dictation_before_recording():
@@ -22,9 +22,8 @@ def test_selecting_whistle_on_intel_rejects_before_changing_or_saving_model():
     architecture = selection.index("#if !arch(arm64)")
     assert selection.index("if name == WhistleEngine.modelID") < architecture
     assert architecture < selection.index("throw WhistleError.unsupportedArchitecture")
-    assert (
-        selection.index("throw WhistleError.unsupportedArchitecture")
-        < selection.index("settings.whisperModel = name")
+    assert selection.index("throw WhistleError.unsupportedArchitecture") < selection.index(
+        "settings.whisperModel = name"
     )
     assert selection.index("throw WhistleError.unsupportedArchitecture") < selection.index("settings.save()")
 

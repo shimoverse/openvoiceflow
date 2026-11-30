@@ -15,8 +15,8 @@ SPOKES = (
     "local-transcription-and-cleanup.md",
 )
 PAGES = (DOCS / "README.md", *(DOCS / name for name in SPOKES))
-RELEASE = "native-v0.6.6"
-PINNED_SHA = "f41879063e0ed8c8356dbba90c7dcb86d7844de9"
+RELEASE = "native-v0.6.7"
+PINNED_SHA = "7feb064ad0d1839d5a0f4dbe03aa9d871dbdc876"
 
 
 def _anchors(path):
@@ -75,7 +75,7 @@ def test_guides_pin_released_source_and_state_network_privacy_boundary():
 
     for page in PAGES:
         text = page.read_text(encoding="utf-8")
-        assert RELEASE in text and "November 14, 2026" in text
+        assert RELEASE in text and "November 30, 2026" in text
         assert "../PRIVACY.md" in text
         for url in re.findall(r"https://github.com/shimoverse/openvoiceflow/blob/([^/]+)/native/Sources/", text):
             assert url == PINNED_SHA, f"{page}: cite immutable released source"
@@ -86,3 +86,7 @@ def test_guides_pin_released_source_and_state_network_privacy_boundary():
     assert "Ethernet" in offline and "baseline" in offline and "not a claim" in offline
     choices = (DOCS / "choose-cleanup.md").read_text(encoding="utf-8")
     assert "Anthropic" in choices and "Keychain" in choices and "localhost:11434" in choices
+    assert "On-device (Apple" in choices and "AI Prompt" in choices and "Raw transcript" in choices
+    assert "Clean up my dictation" not in choices
+    troubleshoot = (DOCS / "troubleshoot-dictation.md").read_text(encoding="utf-8")
+    assert "Review results / Copy" in troubleshoot

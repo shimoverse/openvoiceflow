@@ -1,14 +1,14 @@
 ![OpenVoiceFlow](native/assets/readme-banner.png)
 
-## Unreleased native context-aware rewrite
+## Context-aware rewriting (native v0.6.7)
 
-This working tree adds an explicit **On-device (Apple)** rewrite choice on supported macOS 26+ systems with Apple Intelligence available. macOS 14 remains supported; unavailable models leave the prior provider unchanged. Existing **Off** stays Off, labelled “Raw transcript — rewriting off”; there is no automatic cloud/local migration or model download.
+The native app offers an explicit **On-device (Apple)** rewrite choice on supported macOS 26+ systems with Apple Intelligence available. macOS 14 remains supported; unavailable models leave the prior provider unchanged. Existing **Off** stays Off, labelled “Raw transcript — rewriting off”; there is no automatic cloud/local migration or model download.
 
 AI Prompt rewrites a request, never intentionally answers it. Discord and exact native Claude/ChatGPT-Codex bundle identities use that mode; Slack, Notes, browsers and unknown apps default to Human. Settings and the menu provide manual per-app overrides. The menu names its captured app and bundle ID, discloses when it is the last active app before OpenVoiceFlow, and never treats an unidentified target as a global change. Browsers have **no website detection**: no URL, title, page body, selected text or conversation is read.
 
 With Auto Paste enabled, a stable, editable focused field is eligible again. The hotkey captures app identity without AX queries; accepted start captures the field before audio begins, only if the event app still matches. The same window/field must match at release and immediately before dispatch. Changed, secure, unavailable or unverifiable targets recover through “Review results / Copy…”, as does a newer clipboard value. This is a **start-bound field snapshot**, not a physical-keydown guarantee: switching fields within the same app between keydown and accepted start remains a race. Synthetic Cmd-V is reported as dispatched, not confirmed insertion; clipboard restoration after 250 ms cannot guarantee an unusually slow target consumed it. Only explicit Copy or paste dispatch completes a result for local history/counters; merely being ready to copy does not. Pending/cancelled text stays in session memory without eviction until explicit Dismiss or quit; copy needed results before quitting.
 
-Rewriting has a bounded deadline, typed raw fallback, and conservative output checks. These reduce risk; they do not prove semantic equivalence. Local model quality remains experimental, not recommended or release-qualified. Cloud/Ollama remain explicit choices; their changed prompts require real-provider evaluation before release. No signed release or installed-app change is part of this work.
+Rewriting has a bounded deadline, typed raw fallback, and conservative output checks. These reduce risk; they do not prove semantic equivalence. The local model remains **experimental**—especially with spoken corrections—and is not the default. Cloud/Ollama remain explicit choices; quality depends on the chosen model and has not been independently verified for every provider. See the [release notes](CHANGELOG.md) and [device checks](native/DEVICE_CHECKS.md) for the verification boundary.
 
 Run `bash native/scripts/test-rewrite-contracts.sh` and `bash native/scripts/test-delivery-contracts.sh`. See `native/DEVICE_CHECKS.md` for uncompleted device/release gates.
 
@@ -31,10 +31,10 @@ Requires macOS 14 (Sonoma) or newer. On macOS 12–13, the download page offers 
 
 ## What it does
 
-- **Push-to-talk dictation** — hold your chosen key (default: `fn`), speak, release. Text pastes at your cursor in any app.
+- **Push-to-talk dictation** — hold your chosen key (default: `fn`), speak, release. Text is pasted into the original editable field when it can be verified; otherwise use **Review results / Copy…**.
 - **On-device transcription** — [WhisperKit](https://github.com/argmaxinc/WhisperKit) runs Whisper locally, from `tiny` (39 MB) to `large-v3-turbo`. Audio is processed in memory and discarded; nothing is uploaded, nothing is recorded when the key isn't held.
 - **Live feedback** — your words appear in the HUD as you speak, so you know it hears you.
-- **Optional AI cleanup** — off by default (raw transcript, fully local). Turn it on to polish grammar and filler words via OpenRouter, OpenAI, Anthropic, Groq, or a fully-local Ollama model. Keys live in the macOS Keychain. Only cleaned *text* ever touches an API — never audio.
+- **Optional text rewriting** — Off by default (raw transcript). Explicitly select an on-device Apple model where available, local Ollama, or a cloud provider: OpenRouter, OpenAI, Anthropic, or Groq. Keys live in the macOS Keychain. A selected cloud API receives transcript *text* and relevant personal context, never microphone audio.
 - **Personal dictionary, snippets, per-app styles** — teach it names and jargon once; spoken shortcuts expand to full text; casual in Slack, formal in Mail.
 - **Auto-updates** — signed Sparkle updates from [openvoiceflow.com](https://openvoiceflow.com), verified with an EdDSA key pinned in the app.
 

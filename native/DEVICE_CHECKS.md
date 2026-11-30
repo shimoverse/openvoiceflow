@@ -5,12 +5,12 @@
 Automated evidence is in `native/CONTEXT_REWRITE_VALIDATION.md`. Do not equate an unsigned build or synthetic contracts with shipping-app QA. This branch does not alter the installed app/settings.
 
 Release blockers:
-- Establish reliable **event-time focused-field identity** without AX calls on the hotkey callback. Current captures are deliberately ineligible for automatic paste; use menu → Review results / Copy. Delayed AX enrichment alone is insufficient.
-- Exercise Discord, Slack, Notes, a verified native AI app, browsers/manual overrides, unknown apps, denied AX, secure/noneditable fields, Fn-down-to-main switching, retries, overlapping takes/model swaps and clipboard changes in an isolated real-Mac fixture. Current tests inject these boundaries; they are not app-by-app QA.
+- Accepted-start field capture now restores stable-field auto-paste. Event callback captures PID/bundle only; AX capture happens before audio and matches the event app. Release and final checks fail closed. Document/accept the residual same-app keydown-to-start field race; this is not event-time field proof.
+- Exercise Discord, Slack, Notes, a verified native AI app, browsers/manual overrides, unknown apps, denied AX, secure/noneditable fields, Fn-down-to-main switching, retries, overlapping takes/model swaps and clipboard changes in an isolated real-Mac fixture. The isolated real-Mac fixture passed actual insertion, clipboard restoration, changed fields and secure fields; deterministic tests cover denied/unverifiable boundaries. This is not app-by-app or physical microphone QA.
 - Verify pending results window, Copy, Off controls, unavailable local-model selection, VoiceOver and light/dark layout. Never type into customer fields during QA.
 - Re-run and manually label at least 50 synthetic dictations in both modes against actual local generation. Reject answers, invented facts and reversed corrections; report unchanged output and fallback rates, not merely “no crashes.” Local rewrite remains experimental until useful fidelity is demonstrated.
 - Evaluate changed cloud/Ollama prompts against the same corpus only under an explicitly authorized existing budget. No cloud generation was authorized for this implementation.
-- If event-bound auto-paste is enabled later: test final focus/current-operation/clipboard checks, clipboard permission loss, empty and non-text clipboard restoration, user copy during the 250 ms restoration wait, and delayed consumption after that wait. Report only “paste dispatched,” never confirmed insertion.
+- Continue app-by-app testing of start-bound auto-paste: final focus/current-operation/clipboard checks, permission loss, empty and non-text clipboard restoration, user copy during the 250 ms restoration wait, and delayed consumption after that wait. Report only “paste dispatched,” never confirmed insertion.
 
 Browser origin AND composer detection, consent UX, signing/notarization, Sparkle publication and version bumps are separate work. No browser detection or release is implemented here.
 

@@ -122,7 +122,6 @@ final class AppController: ObservableObject {
     }
     private var take: Take?
     private var lastTake: Take?
-    private var destinationTask: Task<DictationDestination, Never>?
     private var producedRaw: (id: UUID, text: String)?
 
     func copyPending(_ item: DictationLifecycle.Pending) {
@@ -262,7 +261,6 @@ final class AppController: ObservableObject {
         lifecycle.invalidate()
         take = nil
         lastTake = nil
-        destinationTask?.cancel()
         dictationGeneration += 1
         maxRecordTask?.cancel()
         partialTask?.cancel()
@@ -485,9 +483,11 @@ final class AppController: ObservableObject {
         let snapshot = configuration?.settings ?? settings
         let mode = configuration?.mode ?? RewriteRouting.resolve(bundleID: destination.bundleID, settings: snapshot)
         let style = configuration?.style ?? snapshot.style
-        take = Take(id: id, destination: destination, settings: snapshot, mode: mode, style: style,
+        // Runs in the accepted-start callback, outside the CGEventTap, before audio.start().
+        // Never inspect another app if it differs from the event-time identity.
+        let startDestination = destination.captureFocusedFieldAtStart()
+        take = Take(id: id, destination: startDestination, settings: snapshot, mode: mode, style: style,
             context: profileStore.promptFragment + dictionaryStore.promptFragment + snippetHints())
-        destinationTask = Task { await destination.enriched() }
         modeSummary = snapshot.backend == .none ? "Raw transcript — rewriting off" : mode.label
         hud.setModeLabel(modeSummary)
     }
@@ -509,12 +509,15 @@ final class AppController: ObservableObject {
         }
         lastSamples = samples
         hud.show(.transcribing)
-        guard let take else { return }
-        lastTake = take
+        guard let original = take else { return }
+        // A changed/unverifiable release target stays blocked even if focus returns later.
+        let released = Take(id: original.id, destination: original.destination.validatedAtRelease(),
+            settings: original.settings, mode: original.mode, style: original.style, context: original.context)
+        take = released
+        lastTake = released
         let generation = dictationGeneration
         let selection = modelSelectionGeneration
-        let enrichment = destinationTask
-        dictationTask = Task { await process(samples, take: take, enrichment: enrichment, generation: generation, selection: selection) }
+        dictationTask = Task { await process(samples, take: released, generation: generation, selection: selection) }
     }
 
     /// Re-transcribe the growing buffer on a 300 ms beat so the ink fill has
@@ -556,10 +559,10 @@ final class AppController: ObservableObject {
         let selection = modelSelectionGeneration
         dictationTask?.cancel()
         let samples = lastSamples
-        dictationTask = Task { await process(samples, take: retry, enrichment: nil, generation: generation, selection: selection) }
+        dictationTask = Task { await process(samples, take: retry, generation: generation, selection: selection) }
     }
 
-    private func process(_ samples: [Float], take: Take, enrichment: Task<DictationDestination, Never>?, generation: Int, selection: Int) async {
+    private func process(_ samples: [Float], take: Take, generation: Int, selection: Int) async {
         guard lifecycle.isCurrent(take.id), generation == dictationGeneration, selection == modelSelectionGeneration else { return }
         isWorking = true
         defer { if lifecycle.isCurrent(take.id) { isWorking = false } }
@@ -571,7 +574,7 @@ final class AppController: ObservableObject {
             }
             guard !raw.isEmpty else { hud.show(.tooShort); return }
             producedRaw = (take.id, raw)
-            let destination = await enrichment?.value ?? take.destination
+            let destination = take.destination
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
             if let expansion = snippetStore.match(raw) {
                 await deliver(expansion, take: take, destination: destination, label: "Snippet expansion")

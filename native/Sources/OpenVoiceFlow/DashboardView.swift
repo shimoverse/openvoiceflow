@@ -1478,12 +1478,6 @@ struct DashboardView: View {
             Text(NativeRewrite.available ? "Apple on-device rewrite is available (opt-in)." : "Apple on-device rewrite unavailable on this Mac. Off remains raw.")
                 .font(.caption).foregroundStyle(ink2)
             if controller.settings.backend != .none {
-                settingsRow("Provider") {
-                    Picker("", selection: backendBinding) {
-                        ForEach(Self.cleanupProviders, id: \.self) { Text(providerLabel($0)).tag($0) }
-                    }
-                    .labelsHidden().pickerStyle(.menu).frame(width: 200)
-                }
                 if controller.settings.backend.needsAPIKey {
                     settingsRow("API key") {
                         SecureField("Paste your key", text: $apiKeyDraft)

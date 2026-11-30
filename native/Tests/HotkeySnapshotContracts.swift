@@ -6,8 +6,7 @@ import Foundation
         var front = "com.hnc.Discord"
         var settings = Settings()
         let engine = HotkeyEngine(hotkey: .fn, destinationCapture: {
-            DictationDestination(bundleID: front, processID: 123, appName: "Synthetic", clipboardVersion: 7,
-                window: nil, field: nil, eventBoundField: false)
+            DictationDestination(bundleID: front, processID: 123, appName: "Synthetic", clipboardVersion: 7)
         })
         engine.captureConfiguration = { destination in
             DictationCapture(settings: settings, mode: RewriteRouting.resolve(bundleID: destination.bundleID, settings: settings), style: .default)

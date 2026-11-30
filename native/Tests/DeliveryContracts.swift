@@ -30,7 +30,17 @@ import Foundation
         precondition(sent == 1 && restored == 0, "newer clipboard must never be overwritten by delayed restore")
         let finalRace = await engine.deliver(expectedClipboard: clipboard, current: { true }, targetMatches: { focused }, clipboardVersion: { clipboard }, prepare: { clipboard += 1; focused = false; return clipboard }, dispatch: { sent += 1; return true }, restore: { restored += 1 }, wait: {})
         precondition(finalRace == .targetChanged && sent == 1 && restored == 1)
-        print("PASS: stale operation, target change, newer clipboard, final-dispatch focus race, ownership-guarded restore")
+        current = true
+        var checks = 0
+        let lateCancellation = await engine.deliver(expectedClipboard: clipboard, current: { current }, targetMatches: {
+            checks += 1
+            if checks == 2 { current = false }
+            return true
+        }, clipboardVersion: { clipboard }, prepare: { clipboard += 1; return clipboard }, dispatch: { sent += 1; return true }, restore: {}, wait: {})
+        guard lateCancellation != .pasteDispatched && sent == 1 else {
+            print("FAIL: cancellation during final focus query still dispatches stale paste"); exit(1)
+        }
+        print("PASS: stale operation, target change, newer clipboard, final-dispatch focus/cancellation races, ownership-guarded restore")
     }
     static func awaitResultIs(_ a: DeliveryStatus, _ b: DeliveryStatus) -> Bool { a == b }
 }

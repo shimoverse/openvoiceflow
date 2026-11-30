@@ -1,8 +1,8 @@
 # Privacy
 
-## Unreleased context-aware rewrite branch
+## Context-aware rewriting (native v0.6.7)
 
-The following describes this working tree, not an already published update. Off remains raw and makes no rewrite request. The optional Apple Foundation Models provider runs on-device, only after selection and an availability check; it uses one fresh tool-free session per take. No permission, Apple Intelligence setting or model download is enabled automatically. Other providers remain opt-in under the user's existing configuration.
+Off remains raw and makes no rewrite request. The optional Apple Foundation Models provider runs on-device, only after selection and an availability check; it uses one fresh tool-free session per take. No permission, Apple Intelligence setting or model download is enabled automatically. Other providers remain opt-in under the user's existing configuration.
 
 Routing reads exact app bundle identity, not browser content. The hotkey snapshot records PID/bundle and clipboard change count (not clipboard contents). At accepted start before audio, and again at release/delivery, Accessibility reads focused window/element identity, roles and editable/enabled capabilities only; it does not read field values, titles, selections, URLs, conversations or page bodies. Browser origin/composer detection is NOT implemented. Manual mode uses a named, captured app identity, including an explicit last-active-app disclosure when our own UI is frontmost; it applies across that browser’s windows/tabs, not to a detected website.
 
@@ -28,8 +28,8 @@ See [LICENSING.md](LICENSING.md).
 ## 1. TL;DR
 
 - **Your audio never leaves your Mac.** WhisperKit remains the default speech engine. If you explicitly select **Whistle (Beta)** in Settings, the app separately downloads Cactus's executable and model, then passes audio through a local FIFO to the executable in a network-denied macOS sandbox. No dictation audio is uploaded. Audio can remain briefly in memory for the app's Retry action; it is not saved as a recording.
-- **Cleanup is Off by default.** Out of the box, OpenVoiceFlow pastes the raw on-device transcript with no LLM step and no network call. You have to turn cleanup on yourself.
-- **Cloud cleanup is opt-in and bring-your-own-key.** If you enable **OpenRouter** cleanup, only the transcript text (plus your personal context — see below) is sent, under your own key, to a provider you contract with directly. You can instead run **Ollama** locally, or leave cleanup **Off**.
+- **Cleanup is Off by default.** Out of the box, OpenVoiceFlow pastes the raw on-device transcript with no rewrite request. You have to choose a provider yourself. Model downloads, signed updates, and opt-out aggregate usage sharing are separate network flows.
+- **Cloud cleanup is opt-in and bring-your-own-key.** If you choose **OpenRouter** or another cloud provider, the transcript text plus applicable personal context (see below) is sent under your own key. On supported Macs you can instead choose Apple's on-device model, run **Ollama** locally, or leave cleanup **Off**.
 - **No accounts, no cloud sync, no crash reporting.** OpenVoiceFlow has no sign-up and doesn't sync your settings or profile anywhere. It checks for updates through Sparkle (see §3).
 - **Since v0.5.7: an opt-out anonymous usage summary, on by default.** Word/time totals, which features you use, your country, and a display name you can change — powering an in-app leaderboard. Never audio, never dictated text, never your dictionary/snippets/profile content. Turn it off in Settings ▸ Privacy. See §7.
 - **Your keys are in the Keychain; your data is on your disk.** API keys are stored in the macOS **Keychain**. Settings, history, and your personal context live locally in the app's **Application Support** folder.

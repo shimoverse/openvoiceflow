@@ -1,8 +1,8 @@
 # On-device verification checklist
 
-## Context-aware rewrite — unreleased, not device-qualified
+## Context-aware rewrite — v0.6.7 release qualification
 
-Automated evidence is in `native/CONTEXT_REWRITE_VALIDATION.md` and `native/REWRITE_BLOCKER_VALIDATION.md` (including the final-review follow-up). Do not equate an unsigned build or synthetic contracts with shipping-app QA. This branch does not alter the installed app/settings.
+Automated development evidence is in `native/CONTEXT_REWRITE_VALIDATION.md` and `native/REWRITE_BLOCKER_VALIDATION.md` (including the final-review follow-up). Do not equate an unsigned build or synthetic contracts with installed, signed-app QA. Record signed artifact and device outcomes separately before publishing the appcast.
 
 Release blockers:
 - Physical Say-anything onboarding must still be verified with a real microphone. The actual controller/onboarding-code harness proves that recognized, undelivered speech advances the preview without marking completion, but does not prove acoustic capture or full-window timing.
@@ -13,7 +13,7 @@ Release blockers:
 - Evaluate changed cloud/Ollama prompts against the same corpus only under an explicitly authorized existing budget. No cloud generation was authorized for this implementation.
 - Continue app-by-app testing of start-bound auto-paste: final focus/current-operation/clipboard checks, permission loss, empty and non-text clipboard restoration, user copy during the 250 ms restoration wait, and delayed consumption after that wait. Report only “paste dispatched,” never confirmed insertion.
 
-Browser origin AND composer detection, consent UX, signing/notarization, Sparkle publication and version bumps are separate work. No browser detection or release is implemented here.
+Browser origin AND composer detection and consent UX remain separate future work. Version fields are coordinated in the release PR; signing/notarization, installed-app QA, and Sparkle publication are separate gates, not consequences of a green compile.
 
 
 CI compiles the app; these behaviors need a real Mac. Run them before calling

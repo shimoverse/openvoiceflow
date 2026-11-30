@@ -61,6 +61,31 @@ struct SlowCleanup: CleanupProvider {
         if correction.reason == nil { print("FAIL: real local output reversed spoken correction"); exit(1) }
         let number = await RewriteEngine.run("Send 42 to https://example.com/test", style: .default, context: "", mode: .aiPrompt, provider: FakeCleanup(response: "Send 43 to https://example.com/test"))
         precondition(number.reason != nil)
+        // User-reported released-app regression: a question was answered and Platinum became Gold.
+        let cardQuestion = "How much does the Robinhood Platinum credit card cost yearly?"
+        for mode in [RewriteMode.aiPrompt, .humanProse] {
+            for bad in [
+                "The Robinhood Gold Card has no annual fee. However, to be eligible for the card, you must have a Robinhood Gold subscription, which costs $5 per month or $50 per year.",
+                "How much does the Robinhood Gold credit card cost yearly?",
+                "How much does the Robinhood Platinum credit card cost yearly? It has no annual fee."
+            ] {
+                let result = await RewriteEngine.run(cardQuestion, style: .default, context: "", mode: mode, provider: FakeCleanup(response: bad))
+                if result.reason == nil || result.text != cardQuestion {
+                    print("FAIL: card question was answered or its product changed in \(mode)")
+                    exit(1)
+                }
+            }
+            let faithful = "What is the yearly cost of the Robinhood Platinum credit card?"
+            let accepted = await RewriteEngine.run(cardQuestion, style: .default, context: "", mode: mode, provider: FakeCleanup(response: faithful))
+            precondition(accepted.reason == nil && accepted.text == faithful, "faithful rephrasing must still work")
+        }
+        let assignment = "Send 42 to Sarah and 43 to Mira."
+        for changed in ["Send 43 to Sarah and 42 to Mira.", "Send 42 to Mira and 43 to Sarah."] {
+            let result = await RewriteEngine.run(assignment, style: .default, context: "", mode: .humanProse, provider: FakeCleanup(response: changed))
+            precondition(result.reason != nil && result.text == assignment, "swapped amount/recipient must fall back to raw")
+        }
+        let assignmentRewrite = await RewriteEngine.run(assignment, style: .default, context: "", mode: .humanProse, provider: FakeCleanup(response: "Please send 42 to Sarah and 43 to Mira."))
+        precondition(assignmentRewrite.reason == nil, "safe human rephrasing must be allowed")
         let missing = await RewriteEngine.run(raw, style: .default, context: "", mode: .aiPrompt, provider: OpenAICompatibleCleanup(backend: .openai, apiKey: ""))
         precondition(missing.reason == .missingKey && missing.text == raw)
         let huge = String(repeating: "hello ", count: 3000)

@@ -77,16 +77,31 @@ enum RewriteEngine {
         }
         let question = raw.contains("?") || ["what ", "why ", "how ", "where ", "when ", "can you ", "could you ", "is ", "are "].contains(where: raw.lowercased().hasPrefix)
         if question && !text.contains("?") && !["please ", "explain ", "describe ", "investigate ", "tell "].contains(where: lower.hasPrefix) { return false }
+        // A single spoken question must not acquire a trailing answer even
+        // when the provider retains the question mark at the beginning.
+        if raw.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?"),
+           raw.filter({ $0 == "?" }).count == 1, let mark = text.firstIndex(of: "?"),
+           !text[text.index(after: mark)...].trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).isEmpty { return false }
         // Corrections involving spoken numbers are ambiguous: preserve their order
         // rather than accepting an accidental reversal from the model.
         let numberWords: Set<String> = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "hundred", "thousand"]
         func spokenNumbers(_ s: String) -> [String] { s.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init).filter { numberWords.contains($0) } }
         guard spokenNumbers(raw) == spokenNumbers(text) else { return false }
-        // A changed code block, URL, or digit sequence is too risky to paste.
-        let pattern = #"https?://[^\s]+|\b\d+(?:[.,:]\d+)*\b|`[^`]+`"#
-        let regex = try! NSRegularExpression(pattern: pattern)
-        func tokens(_ s: String) -> [String] { regex.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { (s as NSString).substring(with: $0.range) }.sorted() }
-        return tokens(raw) == tokens(text)
+        // Protect ordered identifiers and amounts. A sorted set comparison
+        // would accept swapping two recipients' numbers or URLs.
+        let protected = try! NSRegularExpression(pattern: #"https?://[^\s]+|\b\d+(?:[.,:]\d+)*\b|`[^`]+`"#)
+        func tokens(_ s: String) -> [String] { protected.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { (s as NSString).substring(with: $0.range) } }
+        guard tokens(raw) == tokens(text) else { return false }
+        let capitalized = try! NSRegularExpression(pattern: #"\b[\p{Lu}][\p{L}\p{M}]+\b"#)
+        func namedTokens(_ s: String) -> [String] {
+            capitalized.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { match in
+                guard let range = Range(match.range, in: s) else { return nil }
+                // Sentence-initial words such as How/Please are not entities.
+                let prefix = s[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+                return prefix.isEmpty || prefix.hasSuffix(".") || prefix.hasSuffix("?") || prefix.hasSuffix("!") ? nil : String(s[range]).lowercased()
+            }
+        }
+        return namedTokens(raw) == namedTokens(text)
     }
 }
 

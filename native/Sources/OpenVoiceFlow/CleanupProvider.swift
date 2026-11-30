@@ -4,15 +4,14 @@ import Foundation
 /// Mirrors the Python `llm/` backends but with async/await `URLSession`.
 ///
 /// `context` is the personal-context fragment (profile + dictionary + snippet
-/// hints) built by the caller and injected into the system prompt, so the
-/// first dictation already knows the user's names, jargon, and corrections.
+/// hints) is sent as untrusted user data, never as trusted instructions.
 protocol CleanupProvider {
-    func cleanup(_ raw: String, style: Settings.Style, context: String) async throws -> String
+    func cleanup(_ raw: String, style: Settings.Style, context: String, mode: RewriteMode) async throws -> String
 }
 
 extension CleanupProvider {
     func cleanup(_ raw: String, style: Settings.Style) async throws -> String {
-        try await cleanup(raw, style: style, context: "")
+        try await cleanup(raw, style: style, context: "", mode: .humanProse)
     }
 }
 
@@ -22,6 +21,8 @@ enum CleanupFactory {
         switch settings.backend {
         case .none:
             return PassthroughCleanup()
+        case .onDevice:
+            return NativeRewrite()
         case .ollama:
             return OllamaCleanup(model: override.isEmpty ? "llama3.2" : override)
         default:
@@ -39,6 +40,7 @@ enum CleanupFactory {
         case .groq: return "llama-3.1-8b-instant"
         case .anthropic: return "claude-3-5-haiku-20241022"
         case .ollama: return "llama3.2"
+        case .onDevice: return "Apple system model"
         case .none: return ""
         }
     }
@@ -46,25 +48,7 @@ enum CleanupFactory {
 
 /// backend == none → raw whisper output, no network.
 struct PassthroughCleanup: CleanupProvider {
-    func cleanup(_ raw: String, style: Settings.Style, context: String) async throws -> String { raw }
-}
-
-private let systemPrompt = """
-You are a voice dictation cleanup assistant. Fix grammar, remove filler words \
-(um, uh, like, you know), handle corrections (phrases like 'no wait', 'I mean', \
-'actually'), and return ONLY the cleaned text — no explanations, no quotes. \
-Preserve the original meaning and tone. If the input is already clean, return \
-it unchanged.
-"""
-
-private func styleSuffix(_ style: Settings.Style) -> String {
-    switch style {
-    case .default: return ""
-    case .casual: return "\nUse a casual, friendly tone."
-    case .formal: return "\nUse formal language; avoid contractions."
-    case .code: return "\nPreserve technical terms and code references exactly."
-    case .email: return "\nFormat as professional email text."
-    }
+    func cleanup(_ raw: String, style: Settings.Style, context: String, mode: RewriteMode) async throws -> String { throw RewriteFailure.off }
 }
 
 /// Response body cap — a cleanup reply is a few KB; this bounds a hostile or
@@ -77,6 +61,7 @@ struct OpenAICompatibleCleanup: CleanupProvider {
     let apiKey: String
     /// Empty ⇒ the provider's default model (CleanupFactory.defaultModel).
     var modelOverride: String = ""
+    var transport: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
 
     private var endpoint: URL {
         switch backend {
@@ -92,21 +77,22 @@ struct OpenAICompatibleCleanup: CleanupProvider {
         modelOverride.isEmpty ? CleanupFactory.defaultModel(for: backend) : modelOverride
     }
 
-    func cleanup(_ raw: String, style: Settings.Style, context: String) async throws -> String {
-        guard !apiKey.isEmpty else { return raw }
+    func cleanup(_ raw: String, style: Settings.Style, context: String, mode: RewriteMode) async throws -> String {
+        guard !apiKey.isEmpty else { throw RewriteFailure.missingKey }
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
         req.timeoutInterval = 10
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let sys = systemPrompt + styleSuffix(style) + context
+        let sys = RewriteInstructions.trusted(mode: mode, style: style)
+        let input = RewriteInstructions.data(raw: raw, context: context)
         let body: [String: Any]
         if backend == .anthropic {
             req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             body = [
                 "model": model, "max_tokens": 1024, "system": sys,
-                "messages": [["role": "user", "content": raw]],
+                "messages": [["role": "user", "content": input]],
             ]
         } else {
             req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -114,20 +100,21 @@ struct OpenAICompatibleCleanup: CleanupProvider {
                 "model": model, "temperature": 0.1,
                 "messages": [
                     ["role": "system", "content": sys],
-                    ["role": "user", "content": raw],
+                    ["role": "user", "content": input],
                 ],
             ]
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: req)
-        guard data.count <= maxResponseBytes else { return raw }
+        let (data, response) = try await transport(req)
+        guard data.count <= maxResponseBytes else { throw RewriteFailure.malformedResponse }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            return raw  // fail open: never lose the user's words to a bad cleanup
+            throw RewriteFailure.providerError
         }
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw RewriteFailure.malformedResponse }
         let cleaned = backend == .anthropic ? parseAnthropic(json) : parseOpenAI(json)
-        return cleaned?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? raw
+        guard let cleaned = cleaned?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty else { throw RewriteFailure.malformedResponse }
+        return cleaned
     }
 
     private func parseOpenAI(_ json: [String: Any]?) -> String? {
@@ -142,24 +129,28 @@ struct OpenAICompatibleCleanup: CleanupProvider {
 struct OllamaCleanup: CleanupProvider {
     let model: String
     var baseURL = "http://localhost:11434"
+    var transport: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
 
-    func cleanup(_ raw: String, style: Settings.Style, context: String) async throws -> String {
+    func cleanup(_ raw: String, style: Settings.Style, context: String, mode: RewriteMode) async throws -> String {
         guard let url = URL(string: "\(baseURL)/api/generate"),
-              url.scheme == "http" || url.scheme == "https" else { return raw }
+              (url.scheme == "http" || url.scheme == "https"),
+              ["localhost", "127.0.0.1", "[::1]", "::1"].contains(url.host ?? "") else { throw RewriteFailure.providerError }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 120
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let prompt = systemPrompt + styleSuffix(style) + context + "\n\nInput:\n" + raw
+        let prompt = RewriteInstructions.data(raw: raw, context: context)
         req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": model, "prompt": prompt, "stream": false,
+            "model": model, "system": RewriteInstructions.trusted(mode: mode, style: style), "prompt": prompt, "stream": false,
             "options": ["temperature": 0.1],
         ])
-        let (data, _) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await transport(req)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw RewriteFailure.providerError }
         guard data.count <= maxResponseBytes,
-              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let resp = json["response"] as? String else { return raw }
-        return resp.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? raw
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let resp = json["response"] as? String else { throw RewriteFailure.malformedResponse }
+        guard let value = resp.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty else { throw RewriteFailure.malformedResponse }
+        return value
     }
 }
 

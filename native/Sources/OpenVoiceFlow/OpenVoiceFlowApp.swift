@@ -40,6 +40,9 @@ struct OpenVoiceFlowApp: App {
             MenuBarLabel(controller: delegate.controller, icon: icon)
         }
 
+        Window("Dictation results", id: "dictation-results") {
+            PendingResultsView(controller: delegate.controller)
+        }
         Window("OpenVoiceFlow", id: "dashboard") {
             DashboardView(controller: delegate.controller)
         }
@@ -203,6 +206,10 @@ private struct MenuContent: View {
         }
         Divider()
 
+        RewriteModeMenu(controller: controller, tracker: controller.rewriteTargets)
+        if !controller.lifecycle.pending.isEmpty {
+            Button("Review results / Copy…") { openWindow(id: "dictation-results") }
+        }
         // 6. Hotkey picker.
         Menu("Hotkey — \(controller.settings.hotkey.displayName)") {
             ForEach(Hotkey.allCases, id: \.self) { key in
@@ -232,10 +239,9 @@ private struct MenuContent: View {
 
         // 8. Cleanup picker (design order: on-device first).
         Menu("Cleanup — \(cleanupLabel(controller.settings.backend))") {
-            ForEach([Backend.ollama, .anthropic, .openai, .groq, .openrouter, .none], id: \.self) { backend in
+            ForEach([Backend.onDevice, .ollama, .anthropic, .openai, .groq, .openrouter, .none], id: \.self) { backend in
                 Button {
-                    controller.settings.backend = backend
-                    controller.settings.save()
+                    controller.chooseBackend(backend)
                 } label: {
                     if controller.settings.backend == backend {
                         Label(cleanupLabel(backend), systemImage: "checkmark")
@@ -290,6 +296,7 @@ private struct MenuContent: View {
 
     private func cleanupLabel(_ backend: Backend) -> String {
         switch backend {
+        case .onDevice: return NativeRewrite.available ? "On-device (Apple)" : "On-device (unavailable)"
         case .ollama: return "On-device · Ollama"
         case .anthropic: return "Anthropic"
         case .openai: return "OpenAI"

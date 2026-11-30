@@ -1,0 +1,117 @@
+import AppKit
+import ApplicationServices
+
+/// Standalone synthetic app only: no AppController, microphone, settings,
+/// history, Keychain or network. Exercises production AX + Paster end-to-end.
+@MainActor private final class DeliveryFixtureDelegate: NSObject, NSApplicationDelegate {
+    var status: Int32 = 1
+    private var window: NSWindow!
+    private let first = NSTextField()
+    private let second = NSTextField()
+    private let secure = NSSecureTextField()
+    private var previousApplication: NSRunningApplication?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard AXIsProcessTrusted() else {
+            print("BLOCKED: isolated fixture lacks Accessibility permission; no prompt or permission change requested")
+            exit(2)
+        }
+        previousApplication = NSWorkspace.shared.frontmostApplication
+        let menu = NSMenu()
+        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(NSMenuItem(title: "Paste", action: Selector(("paste:")), keyEquivalent: "v"))
+        editItem.submenu = editMenu
+        menu.addItem(editItem)
+        NSApp.mainMenu = menu
+        window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 560, height: 240),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "OpenVoiceFlow synthetic delivery QA"
+        let stack = NSStackView(views: [NSTextField(labelWithString: "Synthetic fixture — no microphone or user settings"), first, second, secure])
+        stack.orientation = .vertical; stack.spacing = 16; stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        window.contentView = stack
+        for field in [first, second, secure] { field.widthAnchor.constraint(equalToConstant: 500).isActive = true }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        Task { await runChecks() }
+    }
+    private func focus(_ field: NSTextField) async {
+        window.makeFirstResponder(field)
+        try? await Task.sleep(for: .milliseconds(80))
+    }
+    private func snapshotClipboard() -> [[String: Data]] {
+        (NSPasteboard.general.pasteboardItems ?? []).map { item in
+            Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type.rawValue, $0) } })
+        }
+    }
+    private func runChecks() async {
+        defer {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
+                previousApplication?.activate(options: [])
+            }
+            window?.orderOut(nil)
+            exit(status)
+        }
+        for _ in 0..<20 where NSWorkspace.shared.frontmostApplication?.processIdentifier != getpid() {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() else {
+            print("BLOCKED: synthetic fixture did not become frontmost; no paste attempted"); status = 2; return
+        }
+        await focus(first)
+        let clipboardBefore = snapshotClipboard()
+        let stable = DictationDestination.captureEvent().captureFocusedFieldAtStart().validatedAtRelease()
+        guard stable.matchesFocusedField() else {
+            print("BLOCKED: real AX focused-field identity/editability unavailable; no paste attempted"); status = 2; return
+        }
+        let result = await Paster.deliver("Synthetic stable-field paste.", to: stable, isCurrent: { true })
+        for _ in 0..<20 where first.stringValue != "Synthetic stable-field paste." {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard result == .pasteDispatched, first.stringValue == "Synthetic stable-field paste.", second.stringValue.isEmpty else {
+            print("FAIL: synthetic Cmd-V was not observed in the intended field; status=\(result), first=\(first.stringValue), second=\(second.stringValue)"); return
+        }
+        guard snapshotClipboard() == clipboardBefore else {
+            print("FAIL/BLOCKED: clipboard changed during QA; newer contents were not overwritten"); return
+        }
+        print("PASS REAL-MAC: stable NSTextField received synthetic text; other field unchanged; clipboard restored")
+
+        await focus(first)
+        let start = DictationDestination.captureEvent().captureFocusedFieldAtStart()
+        await focus(second)
+        let changedRelease = start.validatedAtRelease()
+        let before = NSPasteboard.general.changeCount
+        let blockedRelease = await Paster.deliver("MUST NOT PASTE", to: changedRelease, isCurrent: { true })
+        guard blockedRelease == .targetChanged, second.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
+            print("FAIL: release field switch was not blocked"); return
+        }
+        await focus(first)
+        let stableRelease = DictationDestination.captureEvent().captureFocusedFieldAtStart().validatedAtRelease()
+        await focus(second)
+        let blockedFinal = await Paster.deliver("MUST NOT PASTE", to: stableRelease, isCurrent: { true })
+        guard blockedFinal == .targetChanged, second.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
+            print("FAIL: final field switch was not blocked"); return
+        }
+        print("PASS REAL-MAC: same-app field switch at release and before final delivery blocked without clipboard mutation")
+
+        await focus(secure)
+        let secretTarget = DictationDestination.captureEvent().captureFocusedFieldAtStart().validatedAtRelease()
+        let blockedSecure = await Paster.deliver("MUST NOT PASTE", to: secretTarget, isCurrent: { true })
+        guard blockedSecure == .targetChanged, secure.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
+            print("FAIL: secure field was not blocked"); return
+        }
+        print("PASS REAL-MAC: empty NSSecureTextField rejected; no secure content read or entered")
+        status = 0
+    }
+}
+
+@main struct DeliveryAppFixture {
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let delegate = DeliveryFixtureDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+        exit(delegate.status)
+    }
+}

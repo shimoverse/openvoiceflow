@@ -5,10 +5,23 @@ import Security
 /// Support. API keys live in the Keychain (see `Keychain`), never on disk.
 struct Settings: Codable, Equatable {
     var hotkey: Hotkey = .fn
-    var backend: Backend = .none
+    // Persist a backend value the shipped decoder understands. Its unknown-enum
+    // failure resets the entire file, including privacy opt-outs. The extra opt-in
+    // marker is ignored (and dropped on save) by old versions: downgrade is raw.
+    private var storedBackend: Backend = .none
+    private var onDeviceRewrite = false
+    var backend: Backend {
+        get { storedBackend == .none && onDeviceRewrite ? .onDevice : storedBackend }
+        set {
+            storedBackend = newValue == .onDevice ? .none : newValue
+            onDeviceRewrite = newValue == .onDevice
+        }
+    }
     var whisperModel: String = "base.en"
     var language: String = "en"
     var style: Style = .default
+    var rewriteMode: RewriteMode = .automatic
+    var appRewriteModes: [String: RewriteMode] = [:]
     var autoPaste: Bool = true
     var soundFeedback: Bool = true
     /// Registered via SMAppService at launch and from the Settings toggle. A
@@ -54,17 +67,39 @@ struct Settings: Codable, Equatable {
 
     enum Style: String, Codable, CaseIterable { case `default`, casual, formal, code, email }
 
+    private enum CodingKeys: String, CodingKey {
+        case storedBackend = "backend"
+        case onDeviceRewrite, hotkey, whisperModel, language, style, rewriteMode, appRewriteModes
+        case autoPaste, soundFeedback, launchAtLogin, loginItemMigrated, liveTranscript, showInDock, didOnboard
+        case maxRecordingSeconds, cleanupModelOverride, automaticUpdates, hotkeyLearnedAt, echoInsertedText
+        case firstUseDate, shareAnalytics, csatNextPromptAt, csatSubmittedAt
+    }
+
     init() {}
+
+    /// Only an explicit UI choice calls this; decoding never enables rewriting.
+    @discardableResult
+    mutating func selectRewriteBackend(_ selected: Backend, available: Bool) -> Bool {
+        guard selected != .onDevice || available else { return false }
+        backend = selected
+        return true
+    }
 
     // Decode field-by-field so adding a new setting never fails the whole load
     // (a missing key falls back to its default instead of resetting everything).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         hotkey = try c.decodeIfPresent(Hotkey.self, forKey: .hotkey) ?? .fn
-        backend = try c.decodeIfPresent(Backend.self, forKey: .backend) ?? .none
+        let decodedBackend = try c.decodeIfPresent(Backend.self, forKey: .storedBackend) ?? .none
+        backend = decodedBackend // Also migrate the earlier development onDevice spelling.
+        if decodedBackend == .none, (try? c.decode(Bool.self, forKey: .onDeviceRewrite)) == true {
+            backend = .onDevice
+        }
         whisperModel = try c.decodeIfPresent(String.self, forKey: .whisperModel) ?? "base.en"
         language = try c.decodeIfPresent(String.self, forKey: .language) ?? "en"
         style = try c.decodeIfPresent(Style.self, forKey: .style) ?? .default
+        rewriteMode = (try? c.decode(RewriteMode.self, forKey: .rewriteMode)) ?? .automatic
+        appRewriteModes = (try? c.decode([String: RewriteMode].self, forKey: .appRewriteModes)) ?? [:]
         autoPaste = try c.decodeIfPresent(Bool.self, forKey: .autoPaste) ?? true
         soundFeedback = try c.decodeIfPresent(Bool.self, forKey: .soundFeedback) ?? true
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? true
@@ -95,17 +130,22 @@ struct Settings: Codable, Equatable {
         guard let data = try? Data(contentsOf: url),
               var decoded = try? JSONDecoder().decode(Settings.self, from: data)
         else { return Settings() }
+        // Earlier development builds persisted a backend the shipped decoder
+        // cannot read. Merely accepting it in memory does not make downgrade safe.
+        let stored = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        var needsSave = stored?["backend"] as? String == Backend.onDevice.rawValue
         if !decoded.loginItemMigrated {
             decoded.launchAtLogin = true
             decoded.loginItemMigrated = true
-            decoded.save()
+            needsSave = true
         }
         // 0.5.2 offered a model id that doesn't exist in the WhisperKit repo;
         // anyone who saved it was stuck failing every download. Idempotent.
         if decoded.whisperModel == "large-v3-turbo" {
             decoded.whisperModel = "large-v3-v20240930"
-            decoded.save()
+            needsSave = true
         }
+        if needsSave { decoded.save() } // Atomic canonical backend=none + explicit local marker.
         return decoded
     }
 
@@ -117,11 +157,11 @@ struct Settings: Codable, Equatable {
 
 /// The LLM cleanup backends (mirrors the Python app's set).
 enum Backend: String, Codable, CaseIterable {
-    case openrouter, openai, anthropic, groq, ollama, none
+    case openrouter, openai, anthropic, groq, ollama, onDevice, none
 
     var needsAPIKey: Bool {
         switch self {
-        case .ollama, .none: return false
+        case .ollama, .onDevice, .none: return false
         default: return true
         }
     }

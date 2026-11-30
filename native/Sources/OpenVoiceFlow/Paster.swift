@@ -2,78 +2,128 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 
-/// Inserts text at the cursor by placing it on the pasteboard and synthesizing
-/// ⌘V with `CGEventPost`.
-///
-/// This needs only **Accessibility** — unlike the Python app's
-/// `osascript … System Events` path, which additionally triggers an Apple
-/// Events (Automation) consent dialog and spawns a subprocess on every paste.
-enum Paster {
-    private static let vKeyCode: CGKeyCode = 0x09  // kVK_ANSI_V
+enum DeliveryStatus: Equatable { case pasteDispatched, copyAvailable, targetChanged }
 
-    /// Paste `text` at the current cursor and report whether the synthetic paste
-    /// could actually be delivered. Preserves the user's clipboard (including
-    /// non-text contents like images/files) on success by snapshotting and
-    /// restoring the pasteboard items.
-    ///
-    /// If the process isn't trusted for Accessibility, `CGEventPost` is silently
-    /// dropped — so rather than paste into the void *and* wipe the clipboard, we
-    /// leave the dictated text on the clipboard (no restore) and return `false`
-    /// so the caller can tell the user to press ⌘V.
-    @discardableResult
-    static func paste(_ text: String) -> Bool {
-        let pb = NSPasteboard.general
-
-        guard AXIsProcessTrusted() else {
-            // Can't synthesize ⌘V — keep the text on the clipboard for a manual paste.
-            pb.clearContents()
-            pb.setString(text, forType: .string)
-            return false
+/// Owns the final serialized transaction; tests inject clipboard/focus boundaries.
+@MainActor final class SafeDelivery {
+    private var busy = false
+    func deliver(expectedClipboard: Int, current: () -> Bool, targetMatches: () -> Bool,
+                 clipboardVersion: () -> Int, prepare: () -> Int?, dispatch: () -> Bool,
+                 restore: () -> Void, wait: () async -> Void) async -> DeliveryStatus {
+        guard !busy, current() else { return .copyAvailable }
+        guard targetMatches() else { return .targetChanged }
+        guard clipboardVersion() == expectedClipboard else { return .copyAvailable }
+        busy = true
+        defer { busy = false }
+        guard let ownership = prepare() else { return .copyAvailable }
+        guard targetMatches(), current(), clipboardVersion() == ownership else {
+            if clipboardVersion() == ownership { restore() }
+            return .targetChanged
         }
-
-        let saved = snapshot(pb)
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-
-        sendCommandV()
-
-        // Restore after the target app has had a moment to read the paste.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            restore(saved, to: pb)
+        guard dispatch() else {
+            if clipboardVersion() == ownership { restore() }
+            return .copyAvailable
         }
-        return true
+        await wait()
+        if clipboardVersion() == ownership { restore() }
+        return .pasteDispatched
     }
+}
 
-    private static func sendCommandV() {
-        guard let source = CGEventSource(stateID: .combinedSessionState) else { return }
-        let down = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true)
-        let up = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false)
-        down?.flags = .maskCommand
-        up?.flags = .maskCommand
-        down?.post(tap: .cgAnnotatedSessionEventTap)
-        up?.post(tap: .cgAnnotatedSessionEventTap)
-    }
+struct PasteboardWriteResult { let written: Bool; let ownership: Int }
 
-    // MARK: clipboard snapshot/restore (type-preserving)
+@MainActor protocol DictationPasteboard {
+    var changeCount: Int { get }
+    func snapshot() -> [[NSPasteboard.PasteboardType: Data]]?
+    func replace(with text: String) -> PasteboardWriteResult
+    func restore(_ saved: [[NSPasteboard.PasteboardType: Data]])
+}
 
-    private static func snapshot(_ pb: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
-        (pb.pasteboardItems ?? []).map { item in
-            var dict: [NSPasteboard.PasteboardType: Data] = [:]
+@MainActor private struct SystemDictationPasteboard: DictationPasteboard {
+    var changeCount: Int { NSPasteboard.general.changeCount }
+    func snapshot() -> [[NSPasteboard.PasteboardType: Data]]? {
+        var saved: [[NSPasteboard.PasteboardType: Data]] = []
+        for item in NSPasteboard.general.pasteboardItems ?? [] {
+            guard !item.types.isEmpty else { return nil }
+            var values: [NSPasteboard.PasteboardType: Data] = [:]
             for type in item.types {
-                if let data = item.data(forType: type) { dict[type] = data }
+                guard let data = item.data(forType: type) else { return nil }
+                values[type] = data
             }
-            return dict
+            saved.append(values)
         }
+        return saved
     }
-
-    private static func restore(_ saved: [[NSPasteboard.PasteboardType: Data]], to pb: NSPasteboard) {
-        guard !saved.isEmpty else { return }
-        pb.clearContents()
-        let items: [NSPasteboardItem] = saved.map { dict in
+    func replace(with text: String) -> PasteboardWriteResult {
+        let ownership = NSPasteboard.general.clearContents()
+        return PasteboardWriteResult(written: NSPasteboard.general.setString(text, forType: .string), ownership: ownership)
+    }
+    func restore(_ saved: [[NSPasteboard.PasteboardType: Data]]) {
+        NSPasteboard.general.clearContents()
+        let items = saved.map { values -> NSPasteboardItem in
             let item = NSPasteboardItem()
-            for (type, data) in dict { item.setData(data, forType: type) }
+            for (type, data) in values { item.setData(data, forType: type) }
             return item
         }
-        pb.writeObjects(items)
+        if !items.isEmpty { NSPasteboard.general.writeObjects(items) }
+    }
+}
+
+@MainActor enum Paster {
+    private static let delivery = SafeDelivery()
+
+    /// Explicit Copy is a user request to replace the clipboard, not permission
+    /// to destroy it if writing fails or a newer copy arrives during snapshotting.
+    static func copy(_ text: String, clipboard: DictationPasteboard? = nil) -> Bool {
+        let clipboard = clipboard ?? SystemDictationPasteboard()
+        let before = clipboard.changeCount
+        guard let saved = clipboard.snapshot(), clipboard.changeCount == before else { return false }
+        let write = clipboard.replace(with: text)
+        guard write.written else {
+            if clipboard.changeCount == write.ownership { clipboard.restore(saved) }
+            return false
+        }
+        return clipboard.changeCount == write.ownership
+    }
+    static func deliver(_ text: String, to target: DictationDestination,
+                        isCurrent: () -> Bool, access: DestinationAccess = .live,
+                        clipboard: DictationPasteboard? = nil,
+                        sendCommandV: (() -> Bool)? = nil,
+                        wait: (() async -> Void)? = nil) async -> DeliveryStatus {
+        let clipboard = clipboard ?? SystemDictationPasteboard()
+        var saved: [[NSPasteboard.PasteboardType: Data]] = []
+        return await delivery.deliver(expectedClipboard: target.clipboardVersion, current: isCurrent,
+            targetMatches: { target.matchesFocusedField(using: access) }, clipboardVersion: { clipboard.changeCount },
+            prepare: {
+                guard let snapshot = clipboard.snapshot() else { return nil }
+                saved = snapshot
+                // Lazy pasteboard providers can block while another process copies.
+                // Abort BEFORE replacing a newer value, not only before Cmd-V.
+                guard isCurrent(), clipboard.changeCount == target.clipboardVersion else { return nil }
+                let write = clipboard.replace(with: text)
+                guard write.written else {
+                    if clipboard.changeCount == write.ownership { clipboard.restore(saved) }
+                    return nil
+                }
+                return write.ownership
+            }, dispatch: {
+                (sendCommandV ?? postCommandV)()
+            }, restore: { clipboard.restore(saved) },
+            wait: {
+                if let wait { await wait() }
+                else {
+                    // Cmd-V is already posted. Cancellation must not shorten the
+                    // target's clipboard-read window and paste the restored data.
+                    await Task.detached { try? await Task.sleep(for: .milliseconds(250)) }.value
+                }
+            })
+    }
+    private static func postCommandV() -> Bool {
+        guard AXIsProcessTrusted(), let source = CGEventSource(stateID: .combinedSessionState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false) else { return false }
+        down.flags = .maskCommand; up.flags = .maskCommand
+        down.post(tap: .cgAnnotatedSessionEventTap); up.post(tap: .cgAnnotatedSessionEventTap)
+        return true
     }
 }

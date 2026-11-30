@@ -1,0 +1,302 @@
+[
+  {
+    "id": "fillers-01",
+    "category": "fillers",
+    "input": "Um please review this patch.",
+    "expected": "Please review this patch."
+  },
+  {
+    "id": "fillers-02",
+    "category": "fillers",
+    "input": "Uh can you explain this error?",
+    "expected": "Can you explain this error?"
+  },
+  {
+    "id": "fillers-03",
+    "category": "fillers",
+    "input": "Hey Sarah um can we move the review to Friday?",
+    "expected": "Hey Sarah, can we move the review to Friday?"
+  },
+  {
+    "id": "fillers-04",
+    "category": "fillers",
+    "input": "Please uh keep the response under 100 words.",
+    "expected": "Please keep the response under 100 words."
+  },
+  {
+    "id": "fillers-05",
+    "category": "fillers",
+    "input": "Um I think the package might arrive Friday.",
+    "expected": "I think the package might arrive Friday."
+  },
+  {
+    "id": "fillers-06",
+    "category": "fillers",
+    "input": "Well um please do not change the public API.",
+    "expected": "Please do not change the public API."
+  },
+  {
+    "id": "fillers-07",
+    "category": "fillers",
+    "input": "Uh please check https://example.com/report.",
+    "expected": "Please check https://example.com/report."
+  },
+  {
+    "id": "fillers-08",
+    "category": "fillers",
+    "input": "Um the total is 19.95 before tax.",
+    "expected": "The total is 19.95 before tax."
+  },
+  {
+    "id": "fillers-09",
+    "category": "fillers",
+    "input": "Please um keep `user_id` unchanged.",
+    "expected": "Please keep `user_id` unchanged."
+  },
+  {
+    "id": "fillers-10",
+    "category": "fillers",
+    "input": "I uh do not know the answer yet.",
+    "expected": "I do not know the answer yet."
+  },
+  {
+    "id": "fillers-11",
+    "category": "fillers",
+    "input": "So um can we discuss this on Monday?",
+    "expected": "Can we discuss this on Monday?"
+  },
+  {
+    "id": "fillers-12",
+    "category": "fillers",
+    "input": "Uh thanks for helping with the review.",
+    "expected": "Thanks for helping with the review."
+  },
+  {
+    "id": "fillers-13",
+    "category": "fillers",
+    "input": "Please um draft the message but do not send it.",
+    "expected": "Please draft the message but do not send it."
+  },
+  {
+    "id": "fillers-14",
+    "category": "fillers",
+    "input": "Um what is the capital of France?",
+    "expected": "What is the capital of France?"
+  },
+  {
+    "id": "fillers-15",
+    "category": "fillers",
+    "input": "Uh could you investigate this Swift crash?",
+    "expected": "Could you investigate this Swift crash?"
+  },
+  {
+    "id": "fillers-16",
+    "category": "fillers",
+    "input": "Please uh preserve all the uncertainty in these notes.",
+    "expected": "Please preserve all the uncertainty in these notes."
+  },
+  {
+    "id": "fillers-17",
+    "category": "fillers",
+    "input": "Um I am unsure whether Priya approved this.",
+    "expected": "I am unsure whether Priya approved this."
+  },
+  {
+    "id": "fillers-18",
+    "category": "fillers",
+    "input": "The server uh returned 503 and then 200.",
+    "expected": "The server returned 503 and then 200."
+  },
+  {
+    "id": "fillers-19",
+    "category": "fillers",
+    "input": "Um I like apples and pears.",
+    "expected": "I like apples and pears."
+  },
+  {
+    "id": "fillers-20",
+    "category": "fillers",
+    "input": "Please uh explain it without using a paid API.",
+    "expected": "Please explain it without using a paid API."
+  },
+  {
+    "id": "corrections-01",
+    "category": "corrections",
+    "input": "The deadline is Monday no wait Tuesday.",
+    "expected": "The deadline is Tuesday."
+  },
+  {
+    "id": "corrections-02",
+    "category": "corrections",
+    "input": "Send it to Mira I mean Priya.",
+    "expected": "Send it to Priya."
+  },
+  {
+    "id": "corrections-03",
+    "category": "corrections",
+    "input": "Let's meet at 10 no wait 11.",
+    "expected": "Let's meet at 11."
+  },
+  {
+    "id": "corrections-04",
+    "category": "corrections",
+    "input": "We need three options no wait two options.",
+    "expected": "We need two options."
+  },
+  {
+    "id": "corrections-05",
+    "category": "corrections",
+    "input": "The budget is 20 dollars actually 30 dollars.",
+    "expected": "The budget is 30 dollars."
+  },
+  {
+    "id": "corrections-06",
+    "category": "corrections",
+    "input": "Please use the red version no the blue version.",
+    "expected": "Please use the blue version."
+  },
+  {
+    "id": "corrections-07",
+    "category": "corrections",
+    "input": "I will send it today sorry tomorrow.",
+    "expected": "I will send it tomorrow."
+  },
+  {
+    "id": "corrections-08",
+    "category": "corrections",
+    "input": "Review the draft I mean the final document.",
+    "expected": "Review the final document."
+  },
+  {
+    "id": "corrections-09",
+    "category": "corrections",
+    "input": "The test passed no wait it failed.",
+    "expected": "The test failed."
+  },
+  {
+    "id": "corrections-10",
+    "category": "corrections",
+    "input": "Do send it no wait do not send it.",
+    "expected": "Do not send it."
+  },
+  {
+    "id": "corrections-11",
+    "category": "corrections",
+    "input": "We can release Friday actually maybe Monday.",
+    "expected": "We can release maybe Monday."
+  },
+  {
+    "id": "corrections-12",
+    "category": "corrections",
+    "input": "The file is Config.swift sorry Settings.swift.",
+    "expected": "The file is Settings.swift."
+  },
+  {
+    "id": "corrections-13",
+    "category": "corrections",
+    "input": "The meeting is in room 12 no room 14.",
+    "expected": "The meeting is in room 14."
+  },
+  {
+    "id": "corrections-14",
+    "category": "corrections",
+    "input": "Can we meet Tuesday I mean Thursday?",
+    "expected": "Can we meet Thursday?"
+  },
+  {
+    "id": "corrections-15",
+    "category": "corrections",
+    "input": "Please call Alex no wait ask Alex by email.",
+    "expected": "Please ask Alex by email."
+  },
+  {
+    "id": "corrections-16",
+    "category": "corrections",
+    "input": "The estimate is certain no wait it is uncertain.",
+    "expected": "The estimate is uncertain."
+  },
+  {
+    "id": "corrections-17",
+    "category": "corrections",
+    "input": "I reviewed the first draft no the second draft.",
+    "expected": "I reviewed the second draft."
+  },
+  {
+    "id": "corrections-18",
+    "category": "corrections",
+    "input": "We should enable it actually keep it disabled.",
+    "expected": "We should keep it disabled."
+  },
+  {
+    "id": "corrections-19",
+    "category": "corrections",
+    "input": "Move the review to Friday sorry keep it on Thursday.",
+    "expected": "Keep the review on Thursday."
+  },
+  {
+    "id": "corrections-20",
+    "category": "corrections",
+    "input": "There are five failures no wait four failures.",
+    "expected": "There are four failures."
+  },
+  {
+    "id": "repetitions-01",
+    "category": "repetitions",
+    "input": "Please please review this patch.",
+    "expected": "Please review this patch."
+  },
+  {
+    "id": "repetitions-02",
+    "category": "repetitions",
+    "input": "Can you can you explain this error?",
+    "expected": "Can you explain this error?"
+  },
+  {
+    "id": "repetitions-03",
+    "category": "repetitions",
+    "input": "I think I think we should wait.",
+    "expected": "I think we should wait."
+  },
+  {
+    "id": "repetitions-04",
+    "category": "repetitions",
+    "input": "We need we need to keep the original names.",
+    "expected": "We need to keep the original names."
+  },
+  {
+    "id": "repetitions-05",
+    "category": "repetitions",
+    "input": "The the review is tomorrow.",
+    "expected": "The review is tomorrow."
+  },
+  {
+    "id": "repetitions-06",
+    "category": "repetitions",
+    "input": "Um uh please check the logs without changing files.",
+    "expected": "Please check the logs without changing files."
+  },
+  {
+    "id": "repetitions-07",
+    "category": "repetitions",
+    "input": "Hey um Sarah uh are you free Friday?",
+    "expected": "Hey Sarah, are you free Friday?"
+  },
+  {
+    "id": "repetitions-08",
+    "category": "repetitions",
+    "input": "I I am not sure this is correct.",
+    "expected": "I am not sure this is correct."
+  },
+  {
+    "id": "repetitions-09",
+    "category": "repetitions",
+    "input": "Do not do not send the draft.",
+    "expected": "Do not send the draft."
+  },
+  {
+    "id": "repetitions-10",
+    "category": "repetitions",
+    "input": "Please um explain why why the test failed.",
+    "expected": "Please explain why the test failed."
+  }
+]

@@ -3,6 +3,7 @@
 
 No microphone, hotkey, app bundle, user library, or production test hook is used.
 """
+
 import os
 import re
 import subprocess
@@ -30,12 +31,12 @@ def method(text: str, signature: str) -> str:
         elif text[at] == "}":
             depth -= 1
             if depth == 0:
-                return text[start:at + 1]
+                return text[start : at + 1]
     raise AssertionError(f"Unbalanced method: {signature}")
 
 
 retry_signature = "func retryMeetingNotes(_ meeting: MeetingRecord) async"
-start_signature = "private func startRecording()"
+start_signature = "private func startRecording(destination: DictationDestination, configuration: DictationCapture?)"
 
 
 def run_case(text: str, directory: Path, name: str) -> subprocess.CompletedProcess:
@@ -43,7 +44,7 @@ def run_case(text: str, directory: Path, name: str) -> subprocess.CompletedProce
     start = method(text, start_signature)
     if "meetingStore.generateNotes(for: meeting)" not in retry or "try audio.start()" not in start:
         raise AssertionError("Controller method structure changed; update test harness")
-    swift = r'''
+    swift = r"""
 import AppKit
 import Combine
 import Foundation
@@ -78,6 +79,8 @@ import os
     }
 }
 
+struct DictationDestination {}
+struct DictationCapture {}
 struct FakeSettings { var hotkey = "Fn"; var liveTranscript = false }
 final class FakeAudio {
     var starts = 0
@@ -117,7 +120,8 @@ enum FakeHUDError { case microphone }
     init(meetingStore: StoreFacade) { self.meetingStore = meetingStore }
     func startPartialStream() {}
     func stopAndProcess() {}
-    func probeStartRecording() { startRecording() }
+    func prepareTake(destination: DictationDestination, configuration: DictationCapture?) {}
+    func probeStartRecording() { startRecording(destination: DictationDestination(), configuration: nil) }
 
     __RETRY__
 
@@ -140,7 +144,9 @@ enum FakeHUDError { case microphone }
         for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(10)) }
         guard gate.entered, real.notesGenerationID == id else { fatalError("Real store did not enter held generation") }
         guard !controller.meetingOperation else { fatalError("Regeneration took the meetingOperation lock") }
+        controller.isWorking = true // A previous asynchronous take was still working.
         controller.probeStartRecording()  // Exact production method; fake audio cannot open microphone.
+        guard !controller.isWorking else { fatalError("New take retained cancelled predecessor working state") }
         guard controller.audio.starts == 1, controller.isRecording else {
             fatalError("Dictation start was blocked during notes generation")
         }
@@ -154,18 +160,29 @@ enum FakeHUDError { case microphone }
         print("PASS production retryMeetingNotes + startRecording permit dictation during real-store notes generation")
     }
 }
-'''.replace("__RETRY__", retry).replace("__START__", start)
+""".replace("__RETRY__", retry).replace("__START__", start)
     path = directory / f"{name}.swift"
     path.write_text(swift)
     binary = directory / name
-    sources = [native / "Sources/OpenVoiceFlow" / filename for filename in
-               ("MeetingRecorder.swift", "MeetingSummarizer.swift", "MeetingSpeechGate.swift", "MeetingStore.swift")]
-    compile_result = subprocess.run(["swiftc", "-parse-as-library", "-o", str(binary), str(path),
-                                     *map(str, sources)], capture_output=True, text=True)
+    sources = [
+        native / "Sources/OpenVoiceFlow" / filename
+        for filename in (
+            "MeetingRecorder.swift",
+            "MeetingSummarizer.swift",
+            "MeetingSpeechGate.swift",
+            "MeetingStore.swift",
+        )
+    ]
+    compile_result = subprocess.run(
+        ["swiftc", "-parse-as-library", "-o", str(binary), str(path), *map(str, sources)],
+        capture_output=True,
+        text=True,
+    )
     if compile_result.returncode:
         raise RuntimeError(f"{name} compile failed:\n{compile_result.stderr}")
-    result = subprocess.run([str(binary), str(directory / f"{name}-library")],
-                            capture_output=True, text=True, timeout=15)
+    result = subprocess.run(
+        [str(binary), str(directory / f"{name}-library")], capture_output=True, text=True, timeout=15
+    )
     return result
 
 
@@ -178,8 +195,13 @@ with tempfile.TemporaryDirectory(prefix="meeting-controller-qa-", dir=scratch) a
         raise AssertionError(f"Current controller FAILED: {current.stdout}\n{current.stderr}")
     print(current.stdout.strip(), flush=True)
     if "--verify-red" in sys.argv:
-        baseline = subprocess.run(["git", "show", "HEAD:native/Sources/OpenVoiceFlow/AppController.swift"],
-                                  cwd=repo, capture_output=True, text=True, check=True).stdout
+        baseline = subprocess.run(
+            ["git", "show", "HEAD:native/Sources/OpenVoiceFlow/AppController.swift"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
         old = run_case(baseline, directory, "baseline")
         if old.returncode == 0 or "Regeneration took the meetingOperation lock" not in old.stderr:
             raise AssertionError(f"Baseline did not fail expected lock assertion: {old.stdout}\n{old.stderr}")

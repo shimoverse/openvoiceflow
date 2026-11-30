@@ -64,9 +64,11 @@ def test_guides_pin_released_source_and_state_network_privacy_boundary():
     settings = (ROOT / "native/Sources/OpenVoiceFlow/Settings.swift").read_text(encoding="utf-8")
     cleanup = (ROOT / "native/Sources/OpenVoiceFlow/CleanupProvider.swift").read_text(encoding="utf-8")
     ui = (ROOT / "native/Sources/OpenVoiceFlow/DashboardView.swift").read_text(encoding="utf-8")
-    assert 'var backend: Backend = .none' in settings
-    assert 'var shareAnalytics: Bool = true' in settings
-    assert 'on ? .anthropic : .none' in ui
+    # Backend default + downgrade privacy are executable native contracts in
+    # settings_downgrade_contract.py (CI), not a stored-property spelling check.
+    assert "var shareAnalytics: Bool = true" in settings
+    assert "Rewrite provider (explicit choice)" in ui
+    assert "controller.chooseBackend(b)" in ui
     assert 'baseURL = "http://localhost:11434"' in cleanup
     assert "snippet" in cleanup and "context" in cleanup
     assert "Share anonymous usage & leaderboard rank" in privacy

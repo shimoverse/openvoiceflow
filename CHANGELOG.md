@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   **The relicense is not retroactive.** Versions previously released under the MIT License or under the Personal and Reciprocal Source License 1.0 remain available under the terms that accompanied those copies; those grants cannot be withdrawn. Check the `LICENSE` file in the exact version you use. All third-party dependencies were verified license-compatible with the AGPL-3.0 (MIT, BSD-3-Clause, Apache-2.0, CC0). See [`LICENSING.md`](LICENSING.md) for the plain-language guide.
 
+## [0.6.7] — 2026-11-30
+
+### Added
+- **Optional on-device text rewriting** on supported Macs with Apple Intelligence available. Cleanup remains Off for existing installations until selected; local rewriting is experimental, especially for spoken corrections.
+- **Context-aware rewrite modes:** Discord and supported native AI apps default to a clearer prompt; Notes and Slack use a natural message style. Browsers use a visible manual Prompt/Human choice rather than reading pages to guess which field is an AI composer.
+- A private, in-memory results view offers Copy when the original target cannot be verified. Results stay available until dismissed or the app quits.
+
+### Fixed
+- Cleanup now treats dictated questions as text to edit rather than requests to answer. Detectably suspicious answers, changed names/numbers/URLs, and provider errors fall back to the complete raw transcript with a visible status. These checks reduce risk; they cannot guarantee every model rewrite preserves meaning.
+- Stable editable fields retain hold-Fn automatic paste. A changed, secure, or unverifiable target is not pasted into another field; clipboard restoration respects newer user changes. The onboarding speech check completes after recognition even when no text is pasted.
+- A local rewrite preference remains readable by older app versions without resetting other settings, including an analytics opt-out.
+
 ## [0.6.6] — 2026-11-09
 
 ### Fixed

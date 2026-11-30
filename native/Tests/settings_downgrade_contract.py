@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 import subprocess
+import os
 root = Path(__file__).resolve().parents[2]
 scratch = root / '.build/release-blockers/settings'
 scratch.mkdir(parents=True, exist_ok=True)
@@ -63,11 +64,38 @@ import Foundation
             let restored = try JSONDecoder().decode(Settings.self, from: data)
             precondition(restored.backend == backend)
         }
-        print("PASS: actual old decoder preserves every existing field and analytics opt-out; new/old save cycles and all backends")
+        // Exercise the real load/save path, not JSONDecoder alone. Fail BEFORE
+        // calling Settings.load if Foundation did not honor the disposable home.
+        let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["OVF_FIXTURE_HOME"]!)
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        guard support.path.hasPrefix(home.path + "/") else {
+            print("BLOCKED: Foundation ignored disposable HOME; real settings were NOT touched"); exit(2)
+        }
+        let directory = support.appendingPathComponent("OpenVoiceFlow")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("settings.json")
+        current.backend = .onDevice
+        var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as! [String:Any]
+        legacy["backend"] = "onDevice"
+        legacy.removeValue(forKey: "onDeviceRewrite")
+        try JSONSerialization.data(withJSONObject: legacy).write(to: file, options: .atomic)
+        let loaded = Settings.load()
+        precondition(loaded.backend == .onDevice && !loaded.shareAnalytics)
+        let normalized = try Data(contentsOf: file)
+        let downgraded: OldSettings
+        do { downgraded = try JSONDecoder().decode(OldSettings.self, from: normalized) }
+        catch { print("FAIL: Settings.load left legacy onDevice on disk; downgrade resets privacy preferences"); exit(1) }
+        precondition(downgraded.backend == .none && !downgraded.shareAnalytics && !downgraded.autoPaste && downgraded.language == "hi")
+        _ = Settings.load()
+        let unchanged = try Data(contentsOf: file)
+        precondition(unchanged == normalized, "normalized load must be idempotent")
+        print("PASS: actual old decoder preserves fields/opt-out; real Settings.load atomically normalizes legacy file in disposable HOME")
     }
 }
 ''')
 sources = root/'native/Sources/OpenVoiceFlow'
 files=[sources/(n+'.swift') for n in ('Settings','HotkeyEngine','CleanupProvider','RewriteRouting','NativeRewrite','DictationDestination','DictationCapture')]
 subprocess.run(['swiftc',*map(str,files),str(scratch/'OldSettings.swift'),str(scratch/'Probe.swift'),'-o',str(scratch/'probe')],check=True)
-raise SystemExit(subprocess.run([str(scratch/'probe')]).returncode)
+home=scratch/'home'; home.mkdir(parents=True,exist_ok=True)
+env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), OVF_FIXTURE_HOME=str(home))
+raise SystemExit(subprocess.run([str(scratch/'probe')],env=env).returncode)

@@ -130,17 +130,22 @@ struct Settings: Codable, Equatable {
         guard let data = try? Data(contentsOf: url),
               var decoded = try? JSONDecoder().decode(Settings.self, from: data)
         else { return Settings() }
+        // Earlier development builds persisted a backend the shipped decoder
+        // cannot read. Merely accepting it in memory does not make downgrade safe.
+        let stored = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        var needsSave = stored?["backend"] as? String == Backend.onDevice.rawValue
         if !decoded.loginItemMigrated {
             decoded.launchAtLogin = true
             decoded.loginItemMigrated = true
-            decoded.save()
+            needsSave = true
         }
         // 0.5.2 offered a model id that doesn't exist in the WhisperKit repo;
         // anyone who saved it was stuck failing every download. Idempotent.
         if decoded.whisperModel == "large-v3-turbo" {
             decoded.whisperModel = "large-v3-v20240930"
-            decoded.save()
+            needsSave = true
         }
+        if needsSave { decoded.save() } // Atomic canonical backend=none + explicit local marker.
         return decoded
     }
 

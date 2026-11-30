@@ -463,10 +463,10 @@ struct DashboardView: View {
             if !menuBarIconVisible { squeezedIconBanner }
             if !controller.lifecycle.pending.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Ready to copy").font(.headline)
-                    Text("Private, in-memory results. Copy is explicit; your clipboard is unchanged until you choose it. Keeps the latest 10 results until quit.").font(.caption)
+                    Text("Dictation results").font(.headline)
+                    Text("All session results are kept until you dismiss them or quit. Waiting results have not been copied or paste-dispatched; completed results remain available to copy again.").font(.caption)
                     ForEach(controller.lifecycle.pending) { item in
-                        DisclosureGroup(item.notice) {
+                        DisclosureGroup("\(item.completed ? "Completed" : "Waiting for Copy") · \(item.notice)") {
                             ScrollView { Text(item.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 160)
                             HStack {
                                 Button("Copy") { controller.copyPending(item) }

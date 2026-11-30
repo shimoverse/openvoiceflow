@@ -67,17 +67,31 @@ struct SlowCleanup: CleanupProvider {
             for bad in [
                 "The Robinhood Gold Card has no annual fee. However, to be eligible for the card, you must have a Robinhood Gold subscription, which costs $5 per month or $50 per year.",
                 "How much does the Robinhood Gold credit card cost yearly?",
-                "How much does the Robinhood Platinum credit card cost yearly? It has no annual fee."
+                "How much does the Robinhood Platinum credit card cost yearly? It has no annual fee.",
+                "It is free. How much does the Robinhood Platinum credit card cost yearly?",
+                "How much does the Robinhood Platinum credit card, which is free, cost yearly?",
+                "How much does the Robinhood Platinum credit card cost yearly since it is free?",
+                "How much does the Robinhood Platinum credit card cost yearly (it is complimentary)?"
             ] {
                 let result = await RewriteEngine.run(cardQuestion, style: .default, context: "", mode: mode, provider: FakeCleanup(response: bad))
                 if result.reason == nil || result.text != cardQuestion {
-                    print("FAIL: card question was answered or its product changed in \(mode)")
+                    print("FAIL: card question accepted answer/entity leakage in \(mode): \(bad)")
                     exit(1)
                 }
             }
             let faithful = "What is the yearly cost of the Robinhood Platinum credit card?"
             let accepted = await RewriteEngine.run(cardQuestion, style: .default, context: "", mode: mode, provider: FakeCleanup(response: faithful))
             precondition(accepted.reason == nil && accepted.text == faithful, "faithful rephrasing must still work")
+        }
+        // General, non-card case: a claim cannot be introduced merely by retaining '?'.
+        let deliveryQuestion = "When will the package arrive?"
+        for mode in [RewriteMode.aiPrompt, .humanProse] {
+            let injected = await RewriteEngine.run(deliveryQuestion, style: .default, context: "", mode: mode,
+                provider: FakeCleanup(response: "When will the package, which arrives tomorrow, arrive?"))
+            precondition(injected.reason == .suspiciousOutput && injected.text == deliveryQuestion)
+            let faithful = "Please explain the annual cost of the Robinhood Platinum credit card."
+            let accepted = await RewriteEngine.run(cardQuestion, style: .default, context: "", mode: mode, provider: FakeCleanup(response: faithful))
+            precondition(accepted.reason == nil && accepted.text == faithful, "faithful question-to-request rephrase must work")
         }
         let assignment = "Send 42 to Sarah and 43 to Mira."
         for changed in ["Send 43 to Sarah and 42 to Mira.", "Send 42 to Mira and 43 to Sarah."] {

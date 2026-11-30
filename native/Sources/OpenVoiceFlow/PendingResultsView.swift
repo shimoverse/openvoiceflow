@@ -14,6 +14,8 @@ struct PendingResultsView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     ForEach(controller.lifecycle.pending) { item in
                         VStack(alignment: .leading, spacing: 8) {
+                            Text(item.completed ? "Completed" : "Waiting for Copy")
+                                .font(.caption.bold()).foregroundStyle(.secondary)
                             Text(item.notice).font(.headline)
                             Text(item.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                             HStack {

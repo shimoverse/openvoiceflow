@@ -7,7 +7,7 @@ private final class SyntheticClipboard: DictationPasteboard {
     var writes = 0
     var failWrite = false
     var onSnapshot: (() -> Void)?
-    func snapshot() -> [[NSPasteboard.PasteboardType: Data]] {
+    func snapshot() -> [[NSPasteboard.PasteboardType: Data]]? {
         let saved = [[NSPasteboard.PasteboardType.string: Data(text.utf8)]]
         onSnapshot?()
         return saved

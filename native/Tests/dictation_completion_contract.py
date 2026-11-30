@@ -6,7 +6,7 @@ root=Path(__file__).resolve().parents[2]
 scratch=root/'.build/release-blockers/completion'
 scratch.mkdir(parents=True,exist_ok=True)
 source=(root/'native/Sources/OpenVoiceFlow/AppController.swift').read_text()
-def member(signature, optional=False):
+def member(signature, optional=False, source=source):
     if signature not in source and optional: return ''
     start=source.index(signature); opening=source.index('{',start); depth=0
     for end in range(opening,len(source)):
@@ -18,15 +18,34 @@ def member(signature, optional=False):
 methods='\n'.join(member(s,optional) for s,optional in [
     ('private func deliver(',False),('func copyPending(',False),('private func markFirstSuccess()',False),
     ('private func completePending(',True)])
+paster=(root/'native/Sources/OpenVoiceFlow/Paster.swift').read_text()
+copy_method=member('static func copy(', source=paster)
+copy_protocols=paster[paster.index('struct PasteboardWriteResult'):paster.index('@MainActor private struct SystemDictationPasteboard')]
 fixture=r'''
 import Foundation
 // External boundaries only. No user settings, clipboard, app data, network or microphone.
 final class NSPasteboard {
     static let general=NSPasteboard()
-    enum Kind { case string }
+    enum Kind: Hashable { case string }
+    typealias PasteboardType = Kind
+    var changeCount = 0
     var writes=0; var succeeds=true
-    func clearContents() {}
-    func setString(_ text: String, forType: Kind) -> Bool { writes+=1; return succeeds }
+    var text="original user clipboard"
+    func clearContents() -> Int { text=""; changeCount+=1; return changeCount }
+    func setString(_ text: String, forType: Kind) -> Bool { writes+=1; if succeeds { self.text=text }; return succeeds }
+}
+__COPY_PROTOCOLS__
+@MainActor struct SystemDictationPasteboard: DictationPasteboard {
+    var changeCount:Int { NSPasteboard.general.changeCount }
+    func snapshot() -> [[NSPasteboard.PasteboardType:Data]]? { [[.string:Data(NSPasteboard.general.text.utf8)]] }
+    func replace(with text:String) -> PasteboardWriteResult {
+        let ownership=NSPasteboard.general.clearContents()
+        return .init(written:NSPasteboard.general.setString(text,forType:.string),ownership:ownership)
+    }
+    func restore(_ saved:[[NSPasteboard.PasteboardType:Data]]) {
+        NSPasteboard.general.text=saved.first?[.string].map { String(decoding:$0,as:UTF8.self) } ?? ""
+        NSPasteboard.general.changeCount+=1
+    }
 }
 enum DeliveryStatus { case copyAvailable, targetChanged, pasteDispatched }
 struct DictationDestination { let appName: String }
@@ -36,6 +55,7 @@ struct FixtureSettings {
     func save() {}
 }
 @MainActor enum Paster {
+    __COPY_METHOD__
     static var result=DeliveryStatus.copyAvailable
     static var onDelivery: (() -> Void)?
     static func deliver(_ text:String,to:DictationDestination,isCurrent:()->Bool) async -> DeliveryStatus {
@@ -59,7 +79,7 @@ final class Counters {
 enum HUDState { case result(tail:String) }
 final class HUD {
     var notices:[String]=[]
-    func show(_ state:HUDState,autoHideAfter:Double) { if case let .result(tail)=state { notices.append(tail) } }
+    func show(_ state:HUDState,autoHideAfter:Double = 6) { if case let .result(tail)=state { notices.append(tail) } }
 }
 @MainActor final class AppController {
     struct Take { let id:UUID; let settings:FixtureSettings }
@@ -87,6 +107,7 @@ final class HUD {
         NSPasteboard.general.succeeds=false
         c.copyPending(item)
         require(c.usageCounters.count==0 && c.settings.firstUseDate==nil,"failed Copy marked completion")
+        require(NSPasteboard.general.text=="original user clipboard","failed explicit Copy destroyed the prior clipboard")
         NSPasteboard.general.succeeds=true
         c.copyPending(item)
         require(c.historyStore.rows==[item.text] && c.usageCounters.count==1 && c.analyticsClient.calls==1 && c.settings.firstUseDate != nil && c.lastTranscript==item.text,"explicit Copy must complete exactly once")
@@ -114,7 +135,8 @@ final class HUD {
         print("PASS: production controller pending vs delivered, failed/successful/repeated/stale Copy, opt-in sync, opt-out local count and superseded dispatch")
     }
 }
-'''.replace('__METHODS__',methods)
-(scratch/'Probe.swift').write_text(fixture)
-subprocess.run(['swiftc',str(root/'native/Sources/OpenVoiceFlow/DictationLifecycle.swift'),str(scratch/'Probe.swift'),'-o',str(scratch/'probe')],check=True)
-raise SystemExit(subprocess.run([str(scratch/'probe')]).returncode)
+'''.replace('__METHODS__',methods).replace('__COPY_PROTOCOLS__',copy_protocols).replace('__COPY_METHOD__',copy_method)
+if __name__ == '__main__':
+    (scratch/'Probe.swift').write_text(fixture)
+    subprocess.run(['swiftc',str(root/'native/Sources/OpenVoiceFlow/DictationLifecycle.swift'),str(scratch/'Probe.swift'),'-o',str(scratch/'probe')],check=True)
+    raise SystemExit(subprocess.run([str(scratch/'probe')]).returncode)

@@ -36,3 +36,27 @@ The fixture export initially suffered tool-output redaction of the harmless `nee
 - On-device rewrite quality remains experimental. No new local-generation eval or cloud evaluation was run here, and no semantic guarantee is inferred from prompt/validator tests.
 
 Local logs and generated harnesses: `.build/release-blockers/` (gitignored). Synthetic fixture sources and executable contracts are checked in. This is a local development fix, not release qualification.
+
+
+## Final-review follow-up (base `3ae4b8f`)
+
+The earlier sections describe their respective commits. This follow-up extends—not removes—the `198feec` exact Robinhood/entity-order/answer-continuation guards.
+
+### Reproduced runtime failures, then GREEN
+
+- **Prepended / embedded answer leakage:** the new negative suite failed on `It is free. How much does the Robinhood Platinum credit card cost yearly?`. It now also rejects answer clauses inside the question, parenthetical claims, and a non-card package-arrival claim, in both modes. Faithful question and question-to-request rephrases still pass. A general conservative question-edit gate disallows extra sentences and novel content words except a small editorial vocabulary/synonym set. It does not hardcode card facts. This can reject useful paraphrases; word overlap is NOT proof of semantic equivalence. No actual-model quality claim is made from these injected-output tests.
+- **On-disk migration:** before the fix, actual `Settings.load()` left `backend: "onDevice"` in the file and the actual old decoder rejected it. A disposable HOME plus CFFIXED_USER_HOME fixture verifies Foundation's data path is inside the test directory BEFORE calling load. Load now atomically saves the normalized legacy-compatible representation when required. Reading that file with the actual old decoder preserves analytics opt-out and other preferences; a second load is idempotent. No installed settings file is read or written.
+- **Onboarding recognition:** before the fix, successful ASR without an editable onboarding field never advanced the actual Say-anything observer. A separate ephemeral `lastRecognizedText` signal now feeds the onboarding fill/payoff after current, nonempty ASR. It resets on new take/retry/cancellation and never marks delivery or counts completion. The executable harness runs actual prepare/process/deliver methods plus the actual onboarding observer/fill/advance code. It covers copyAvailable, targetChanged, repeated identical recognition, superseded work and empty/whitespace recognition. ASR, AX, stores and clipboard remain injected; this is not physical Fn/microphone or whole-window QA. The harness delivers observations after @Published storage commits, matching SwiftUI onChange rather than a synchronous willSet sink.
+- **Failed explicit Copy:** the production controller regression reproduced clearing the prior clipboard when writing failed. Copy now uses the production clipboard transaction with an injected boundary. It snapshots before replacement, restores all saved items/types on owned failure, does not restore over newer data, and refuses incomplete/unreadable snapshots. Tests cover multi-type data, empty clipboard, newer-copy races and successful replacement. Failed Copy retains pending text and does not count completion. The same complete-snapshot requirement also protects automatic paste.
+- **Recovery UI:** real-Mac component RED reproduced missing waiting/completed distinction and the stale dashboard ten-result claim. GREEN renders explicit Waiting for Copy / Completed labels in both production recovery views. The dashboard now describes retention until explicit dismissal or quit. Completed still means copied or paste-dispatched, NOT observed insertion.
+
+### Final gates actually run
+
+- Full pytest, isolated HOME: **318 passed, 2 skipped**, including the expanded rewrite/delivery/native contracts. Skips remain the separate website checkout and optional legacy rumps dependency.
+- Full XcodeGen + unsigned Debug native build: **BUILD SUCCEEDED**. Versions, macOS deployment target and Sparkle identity are unchanged; generated project restored before commit.
+- `python3 native/Tests/recovery_results_ui.py`: **PASS REAL-MAC**, rendering production PendingResultsView and the extracted production dashboard recovery card with synthetic in-memory data. No installed controller, settings, clipboard or microphone is used by this UI fixture.
+- Focused runtime RED/GREEN evidence is recorded above; the original exact Robinhood regression and stable-field automatic-paste tests remain passing.
+
+New logs: `.build/release-blockers/final-review-pytest.log` and `final-review-build.log`. Fixtures and generated executables stay under this worktree. No push, release, installed-setting change, security approval, cloud spend or subagents.
+
+Residual risks remain: heuristic validation can miss semantic changes and increase raw fallbacks; actual local-model utility was not re-evaluated in this pass; synthetic Cmd-V has no consumption receipt beyond the cancellation-independent bounded wait; accepted-start/final-dispatch focus races remain. The fixture checks are not whole-app physical dictation QA. File normalization depends on a successful atomic filesystem write; session recognition/recovery are not durable across quit/crash.

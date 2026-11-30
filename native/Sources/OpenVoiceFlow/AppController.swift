@@ -92,6 +92,9 @@ final class AppController: ObservableObject {
     /// Most recent explicitly copied or paste-dispatched text. Pending availability
     /// alone is not completion, and dispatch is not proof of insertion.
     @Published private(set) var lastTranscript: String?
+    /// Ephemeral ASR preview for onboarding, NOT proof of Copy or insertion.
+    /// Cleared for each take/retry/cancellation; never records completion by itself.
+    @Published private(set) var lastRecognizedText: String?
     /// Live partial transcript, published only while `streamPartials` is on.
     /// Onboarding's ink fill is the sole consumer — see `streamPartials`.
     @Published private(set) var partialTranscript: String?
@@ -123,10 +126,9 @@ final class AppController: ObservableObject {
     private var lastTake: Take?
     private var producedRaw: (id: UUID, text: String, appName: String)?
 
-    func copyPending(_ item: DictationLifecycle.Pending) {
+    func copyPending(_ item: DictationLifecycle.Pending, clipboard: DictationPasteboard? = nil) {
         guard let stored = lifecycle.pending.first(where: { $0.id == item.id }) else { return }
-        NSPasteboard.general.clearContents()
-        guard NSPasteboard.general.setString(stored.text, forType: .string) else {
+        guard Paster.copy(stored.text, clipboard: clipboard) else {
             hud.show(.result(tail: "Copy unavailable — result retained"), autoHideAfter: 6)
             return
         }
@@ -267,6 +269,7 @@ final class AppController: ObservableObject {
 
     private func invalidateDictation() {
         recoverProduced()
+        lastRecognizedText = nil
         lifecycle.invalidate()
         take = nil
         lastTake = nil
@@ -488,6 +491,7 @@ final class AppController: ObservableObject {
 
     private func prepareTake(destination: DictationDestination, configuration: DictationCapture?) {
         recoverProduced()
+        lastRecognizedText = nil
         let id = lifecycle.begin()
         let snapshot = configuration?.settings ?? settings
         let mode = configuration?.mode ?? RewriteRouting.resolve(bundleID: destination.bundleID, settings: snapshot)
@@ -559,6 +563,7 @@ final class AppController: ObservableObject {
     private func retryLastTranscription() {
         guard !isRecording, !lastSamples.isEmpty, let original = lastTake else { return }
         recoverProduced()
+        lastRecognizedText = nil
         let retry = Take(id: lifecycle.begin(), destination: original.destination, settings: original.settings,
             mode: original.mode, style: original.style, context: original.context)
         take = retry
@@ -581,7 +586,8 @@ final class AppController: ObservableObject {
                 lifecycle.recover(raw, operation: take.id, notice: "Cancelled — raw transcript ready to copy", appName: take.destination.appName)
                 return
             }
-            guard !raw.isEmpty else { hud.show(.tooShort); return }
+            guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { hud.show(.tooShort); return }
+            lastRecognizedText = raw // Current ASR result; delivery/completion remains separate.
             producedRaw = (take.id, raw, take.destination.appName)
             let destination = take.destination
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }

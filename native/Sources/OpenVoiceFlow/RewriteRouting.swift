@@ -77,6 +77,7 @@ enum RewriteEngine {
         }
         let question = raw.contains("?") || ["what ", "why ", "how ", "where ", "when ", "can you ", "could you ", "is ", "are "].contains(where: raw.lowercased().hasPrefix)
         if question && !text.contains("?") && !["please ", "explain ", "describe ", "investigate ", "tell "].contains(where: lower.hasPrefix) { return false }
+        if question && !questionEditIsConservative(text, raw: raw) { return false }
         // A single spoken question must not acquire a trailing answer even
         // when the provider retains the question mark at the beginning.
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?"),
@@ -102,6 +103,35 @@ enum RewriteEngine {
             }
         }
         return namedTokens(raw) == namedTokens(text)
+    }
+
+    /// A retained '?' is not evidence that a response is still only a question.
+    /// Reject added sentences and novel content words, wherever inserted. The small
+    /// editorial vocabulary allows common rephrases, not factual answer terms.
+    /// This intentionally prefers raw for unrecognized paraphrases; word overlap
+    /// still cannot establish semantic equivalence or correct relationships.
+    private static func questionEditIsConservative(_ text: String, raw: String) -> Bool {
+        func sentences(_ value: String) -> Int {
+            let tokenizer = NLTokenizer(unit: .sentence)
+            tokenizer.string = value
+            var count = 0
+            tokenizer.enumerateTokens(in: value.startIndex..<value.endIndex) { _, _ in count += 1; return true }
+            return count
+        }
+        guard sentences(text) <= sentences(raw) else { return false }
+        let editorial: Set<String> = ["a", "an", "the", "what", "how", "much", "do", "does", "is", "are",
+            "can", "could", "you", "please", "explain", "describe", "tell", "me", "about", "of", "for",
+            "to", "in", "on", "at", "and", "this", "that", "it", "its", "s"]
+        let groups = [["annual", "annually", "yearly"], ["cost", "costs", "fee", "fees"],
+                      ["check", "review", "investigate"], ["why", "cause", "reason"]]
+        func words(_ value: String) -> [String] {
+            value.lowercased().split(whereSeparator: { !$0.isLetter }).map { token in
+                let word = String(token)
+                return groups.first(where: { $0.contains(word) })?.first ?? word
+            }
+        }
+        let source = Set(words(raw))
+        return words(text).allSatisfy { source.contains($0) || editorial.contains($0) }
     }
 }
 

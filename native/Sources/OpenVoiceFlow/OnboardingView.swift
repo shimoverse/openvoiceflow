@@ -474,7 +474,7 @@ struct OnboardingView: View {
         // Live partials reveal as they arrive; the final transcript completes
         // the fill and moves on to the payoff.
         .onChange(of: controller.partialTranscript) { _ in revealFromPartial() }
-        .onChange(of: controller.lastTranscript) { text in
+        .onChange(of: controller.lastRecognizedText) { text in
             guard text?.isEmpty == false else { return }
             helloDone = true
             completeFill()
@@ -488,7 +488,7 @@ struct OnboardingView: View {
     /// What the user has actually said so far: the live partial while holding,
     /// the final transcript once it lands.
     private var spokenText: String {
-        controller.lastTranscript ?? controller.partialTranscript ?? ""
+        controller.lastRecognizedText ?? controller.partialTranscript ?? ""
     }
 
     /// Reveal on a 300 ms beat while the key is held — one word per partial that
@@ -539,7 +539,7 @@ struct OnboardingView: View {
                 .kerning(0.77)
                 .foregroundStyle(DT.moss)
                 .accessibilityAddTraits(.isHeader)
-            Text("“\(controller.lastTranscript ?? Self.suggestion)”")
+            Text("“\(controller.lastRecognizedText ?? Self.suggestion)”")
                 .font(.system(size: 21, weight: .medium))
                 .lineSpacing(10.5)
                 .foregroundStyle(p.ink)
@@ -565,7 +565,7 @@ struct OnboardingView: View {
     /// "You spoke for 4 seconds. Typing that would have taken 18." — the same
     /// 40 wpm divisor the dashboard uses, so the two never disagree.
     private var spokenComparison: String? {
-        guard let text = controller.lastTranscript, !text.isEmpty else { return nil }
+        guard let text = controller.lastRecognizedText, !text.isEmpty else { return nil }
         let words = text.split(whereSeparator: \.isWhitespace).count
         let spoke = max(1, Int(speechSeconds.rounded()))
         let typed = max(1, Int((Double(words) / 40.0 * 60).rounded()))
@@ -578,7 +578,7 @@ struct OnboardingView: View {
     /// Includes the comparison, not just the sentence: a sighted user gets both
     /// lines at once, so the announcement shouldn't stop at the first.
     private var payoffAnnouncement: String {
-        let words = "Your first words: \(controller.lastTranscript ?? "")"
+        let words = "Your first words: \(controller.lastRecognizedText ?? "")"
         guard let comparison = spokenComparison else { return words }
         return words + ". " + comparison
     }

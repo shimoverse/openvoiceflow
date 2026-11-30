@@ -34,17 +34,25 @@ struct PasteboardWriteResult { let written: Bool; let ownership: Int }
 
 @MainActor protocol DictationPasteboard {
     var changeCount: Int { get }
-    func snapshot() -> [[NSPasteboard.PasteboardType: Data]]
+    func snapshot() -> [[NSPasteboard.PasteboardType: Data]]?
     func replace(with text: String) -> PasteboardWriteResult
     func restore(_ saved: [[NSPasteboard.PasteboardType: Data]])
 }
 
 @MainActor private struct SystemDictationPasteboard: DictationPasteboard {
     var changeCount: Int { NSPasteboard.general.changeCount }
-    func snapshot() -> [[NSPasteboard.PasteboardType: Data]] {
-        (NSPasteboard.general.pasteboardItems ?? []).map { item in
-            Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
+    func snapshot() -> [[NSPasteboard.PasteboardType: Data]]? {
+        var saved: [[NSPasteboard.PasteboardType: Data]] = []
+        for item in NSPasteboard.general.pasteboardItems ?? [] {
+            guard !item.types.isEmpty else { return nil }
+            var values: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types {
+                guard let data = item.data(forType: type) else { return nil }
+                values[type] = data
+            }
+            saved.append(values)
         }
+        return saved
     }
     func replace(with text: String) -> PasteboardWriteResult {
         let ownership = NSPasteboard.general.clearContents()
@@ -63,6 +71,20 @@ struct PasteboardWriteResult { let written: Bool; let ownership: Int }
 
 @MainActor enum Paster {
     private static let delivery = SafeDelivery()
+
+    /// Explicit Copy is a user request to replace the clipboard, not permission
+    /// to destroy it if writing fails or a newer copy arrives during snapshotting.
+    static func copy(_ text: String, clipboard: DictationPasteboard? = nil) -> Bool {
+        let clipboard = clipboard ?? SystemDictationPasteboard()
+        let before = clipboard.changeCount
+        guard let saved = clipboard.snapshot(), clipboard.changeCount == before else { return false }
+        let write = clipboard.replace(with: text)
+        guard write.written else {
+            if clipboard.changeCount == write.ownership { clipboard.restore(saved) }
+            return false
+        }
+        return clipboard.changeCount == write.ownership
+    }
     static func deliver(_ text: String, to target: DictationDestination,
                         isCurrent: () -> Bool, access: DestinationAccess = .live,
                         clipboard: DictationPasteboard? = nil,
@@ -73,7 +95,8 @@ struct PasteboardWriteResult { let written: Bool; let ownership: Int }
         return await delivery.deliver(expectedClipboard: target.clipboardVersion, current: isCurrent,
             targetMatches: { target.matchesFocusedField(using: access) }, clipboardVersion: { clipboard.changeCount },
             prepare: {
-                saved = clipboard.snapshot()
+                guard let snapshot = clipboard.snapshot() else { return nil }
+                saved = snapshot
                 // Lazy pasteboard providers can block while another process copies.
                 // Abort BEFORE replacing a newer value, not only before Cmd-V.
                 guard isCurrent(), clipboard.changeCount == target.clipboardVersion else { return nil }

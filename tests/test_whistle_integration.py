@@ -1,5 +1,6 @@
 """Executable integration contracts for opt-in Whistle selection and routing."""
 from pathlib import Path
+from tests.test_rewrite_native_contracts import run_rewrite_contracts
 
 ROOT = Path(__file__).resolve().parents[1] / "native" / "Sources" / "OpenVoiceFlow"
 
@@ -49,14 +50,13 @@ def test_stale_results_cannot_paste_after_aba_model_swap():
     assert 'try validate(model, generation: generation)' in transcriber
     assert transcriber.count('try validate(model, generation: generation)') >= 5
     assert 'modelSelectionGeneration += 1' in controller
-    assert 'try validateDictation(selectedModel, selection: selection, generation: generation)' in controller
-    assert controller.count('try validateDictation(selectedModel, selection: selection, generation: generation)') == 2
+    run_rewrite_contracts()  # UUID supersession + delivery rejects obsolete work.
 
 
 def test_unsupported_language_error_is_user_visible():
     text = (ROOT / "AppController.swift").read_text()
-    assert 'error is WhistleError' in text
-    assert 'lastError = error is WhistleError ? error.localizedDescription' in text
+    assert 'if case WhistleError.unsupportedLanguage = error' in text
+    assert 'lastError = WhistleError.unsupportedLanguage.localizedDescription' in text
 
 
 def test_unsupported_whistle_settings_choice_is_not_called_a_download_failure_or_retried():
@@ -98,8 +98,7 @@ def test_model_swap_during_cleanup_cannot_paste_old_dictation():
     text = (ROOT / "AppController.swift").read_text()
     assert 'dictationGeneration += 1' in text
     assert 'hud.hide() // A hot swap is a cancellation' in text
-    assert 'if generation == dictationGeneration { hud.hide() }' in text
-    assert 'guard generation == dictationGeneration, selection == modelSelectionGeneration else { return }' in text
+    run_rewrite_contracts()  # Exercises cancellation/supersession at final delivery.
 
 
 def test_picker_and_preparation_bind_whistle_language_and_readiness_to_selection():

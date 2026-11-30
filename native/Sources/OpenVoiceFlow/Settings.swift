@@ -9,6 +9,8 @@ struct Settings: Codable, Equatable {
     var whisperModel: String = "base.en"
     var language: String = "en"
     var style: Style = .default
+    var rewriteMode: RewriteMode = .automatic
+    var appRewriteModes: [String: RewriteMode] = [:]
     var autoPaste: Bool = true
     var soundFeedback: Bool = true
     /// Registered via SMAppService at launch and from the Settings toggle. A
@@ -56,6 +58,14 @@ struct Settings: Codable, Equatable {
 
     init() {}
 
+    /// Only an explicit UI choice calls this; decoding never enables rewriting.
+    @discardableResult
+    mutating func selectRewriteBackend(_ selected: Backend, available: Bool) -> Bool {
+        guard selected != .onDevice || available else { return false }
+        backend = selected
+        return true
+    }
+
     // Decode field-by-field so adding a new setting never fails the whole load
     // (a missing key falls back to its default instead of resetting everything).
     init(from decoder: Decoder) throws {
@@ -65,6 +75,8 @@ struct Settings: Codable, Equatable {
         whisperModel = try c.decodeIfPresent(String.self, forKey: .whisperModel) ?? "base.en"
         language = try c.decodeIfPresent(String.self, forKey: .language) ?? "en"
         style = try c.decodeIfPresent(Style.self, forKey: .style) ?? .default
+        rewriteMode = (try? c.decode(RewriteMode.self, forKey: .rewriteMode)) ?? .automatic
+        appRewriteModes = (try? c.decode([String: RewriteMode].self, forKey: .appRewriteModes)) ?? [:]
         autoPaste = try c.decodeIfPresent(Bool.self, forKey: .autoPaste) ?? true
         soundFeedback = try c.decodeIfPresent(Bool.self, forKey: .soundFeedback) ?? true
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? true
@@ -117,11 +129,11 @@ struct Settings: Codable, Equatable {
 
 /// The LLM cleanup backends (mirrors the Python app's set).
 enum Backend: String, Codable, CaseIterable {
-    case openrouter, openai, anthropic, groq, ollama, none
+    case openrouter, openai, anthropic, groq, ollama, onDevice, none
 
     var needsAPIKey: Bool {
         switch self {
-        case .ollama, .none: return false
+        case .ollama, .onDevice, .none: return false
         default: return true
         }
     }

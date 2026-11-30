@@ -461,6 +461,21 @@ struct DashboardView: View {
     private var home: some View {
         VStack(alignment: .leading, spacing: 14) {
             if !menuBarIconVisible { squeezedIconBanner }
+            if !controller.lifecycle.pending.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Ready to copy").font(.headline)
+                    Text("Private, in-memory results. Copy is explicit; your clipboard is unchanged until you choose it. Keeps the latest 10 results until quit.").font(.caption)
+                    ForEach(controller.lifecycle.pending) { item in
+                        DisclosureGroup(item.notice) {
+                            ScrollView { Text(item.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 160)
+                            HStack {
+                                Button("Copy") { controller.copyPending(item) }
+                                Button("Dismiss") { controller.dismissPending(item.id) }
+                            }
+                        }
+                    }
+                }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+            }
             HStack(alignment: .top, spacing: 14) {
                 timeBackCard.frame(maxWidth: .infinity)
                 firstWordsCard.frame(width: 300)
@@ -1246,7 +1261,7 @@ struct DashboardView: View {
         ("yi", "Yiddish"), ("yo", "Yoruba"),
     ]
     /// Cleanup providers offered when cleanup is on (excludes `.none`).
-    static let cleanupProviders: [Backend] = [.anthropic, .openai, .groq, .openrouter, .ollama]
+    static let cleanupProviders: [Backend] = [.none, .onDevice, .anthropic, .openai, .groq, .openrouter, .ollama]
 
     private var settingsPane: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -1435,7 +1450,33 @@ struct DashboardView: View {
 
     @ViewBuilder private var cleanupCard: some View {
         settingsCard("AI CLEANUP") {
-            settingsToggle("Clean up my dictation", isOn: cleanupEnabledBinding)
+            settingsRow("Rewrite provider (explicit choice)") {
+                Picker("Provider", selection: backendBinding) {
+                    ForEach(Self.cleanupProviders, id: \.self) { Text(providerLabel($0)).tag($0) }
+                }.frame(width: 220)
+            }
+            settingsRow("Default rewrite mode") {
+                Picker("Mode", selection: bind(\.rewriteMode)) {
+                    ForEach(RewriteMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                }.disabled(controller.settings.backend == .none)
+            }
+            DisclosureGroup("Per-app mode overrides") {
+                ForEach([("Discord", "com.hnc.Discord"), ("Slack", "com.tinyspeck.slackmacgap"),
+                         ("Notes", "com.apple.Notes"), ("Safari", "com.apple.Safari"),
+                         ("Chrome", "com.google.Chrome"), ("Brave", "com.brave.Browser"),
+                         ("Claude", "com.anthropic.claudefordesktop"), ("ChatGPT / Codex", "com.openai.codex")], id: \.1) { app in
+                    settingsRow(app.0) {
+                        Picker(app.0, selection: Binding(get: { controller.settings.appRewriteModes[app.1] ?? .automatic },
+                            set: { controller.setRewriteMode($0, for: app.1) })) {
+                            ForEach(RewriteMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }.labelsHidden().frame(width: 180)
+                    }
+                }
+            }.disabled(controller.settings.backend == .none)
+            Text("Browsers use Human by default. Choose AI Prompt from the menu for the target app; no website or page content is inspected.")
+                .font(.caption).foregroundStyle(ink2)
+            Text(NativeRewrite.available ? "Apple on-device rewrite is available (opt-in)." : "Apple on-device rewrite unavailable on this Mac. Off remains raw.")
+                .font(.caption).foregroundStyle(ink2)
             if controller.settings.backend != .none {
                 settingsRow("Provider") {
                     Picker("", selection: backendBinding) {
@@ -1466,7 +1507,7 @@ struct DashboardView: View {
                     }
                 }
             } else {
-                settingsRow("Off. Raw transcript, nothing leaves this Mac.") { EmptyView() }
+                settingsRow("Raw transcript — rewriting off") { EmptyView() }
             }
         }
     }
@@ -1477,7 +1518,8 @@ struct DashboardView: View {
         case .openai: return "OpenAI"
         case .groq: return "Groq"
         case .openrouter: return "OpenRouter"
-        case .ollama: return "Ollama (on-device)"
+        case .onDevice: return "On-device (Apple, experimental)"
+        case .ollama: return "Ollama (local)"
         case .none: return "Off"
         }
     }
@@ -1553,24 +1595,11 @@ struct DashboardView: View {
                 set: { modelPreparation.choose($0, controller: controller) })
     }
 
-    /// Cleanup on/off: off ⇒ `.none` (local raw), on ⇒ Anthropic by default.
-    private var cleanupEnabledBinding: Binding<Bool> {
-        Binding(
-            get: { controller.settings.backend != .none },
-            set: { on in
-                controller.settings.backend = on ? .anthropic : .none
-                usageCounters.record(.cleanupBackendChanged)
-                controller.settings.save()
-                reloadAPIKeyDraft()
-            }
-        )
-    }
-
     private var backendBinding: Binding<Backend> {
         Binding(
             get: { controller.settings.backend },
             set: { b in
-                controller.settings.backend = b
+                controller.chooseBackend(b)
                 usageCounters.record(.cleanupBackendChanged)
                 controller.settings.save()
                 reloadAPIKeyDraft()

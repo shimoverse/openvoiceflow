@@ -66,7 +66,8 @@ def test_guides_pin_released_source_and_state_network_privacy_boundary():
     ui = (ROOT / "native/Sources/OpenVoiceFlow/DashboardView.swift").read_text(encoding="utf-8")
     assert 'var backend: Backend = .none' in settings
     assert 'var shareAnalytics: Bool = true' in settings
-    assert 'on ? .anthropic : .none' in ui
+    assert 'Rewrite provider (explicit choice)' in ui
+    assert 'controller.chooseBackend(b)' in ui
     assert 'baseURL = "http://localhost:11434"' in cleanup
     assert "snippet" in cleanup and "context" in cleanup
     assert "Share anonymous usage & leaderboard rank" in privacy

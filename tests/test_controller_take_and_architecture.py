@@ -12,7 +12,7 @@ def method(name: str) -> str:
 
 
 def test_new_take_cancels_preceding_dictation_before_recording():
-    start = method("private func startRecording()")
+    start = method("private func startRecording(destination: DictationDestination, configuration: DictationCapture?)")
     assert start.index("dictationTask?.cancel()") < start.index("dictationGeneration += 1")
     assert start.index("dictationTask?.cancel()") < start.index("try audio.start()")
 

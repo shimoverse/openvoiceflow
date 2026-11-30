@@ -1,5 +1,16 @@
 # Privacy
 
+## Unreleased context-aware rewrite branch
+
+The following describes this working tree, not an already published update. Off remains raw and makes no rewrite request. The optional Apple Foundation Models provider runs on-device, only after selection and an availability check; it uses one fresh tool-free session per take. No permission, Apple Intelligence setting or model download is enabled automatically. Other providers remain opt-in under the user's existing configuration.
+
+Routing reads exact app bundle identity, not browser content. The hotkey snapshot records PID/bundle and clipboard change count (not clipboard contents). Later Accessibility enrichment reads focused window/element identity and roles only; it does not read field values, titles, selections, URLs, conversations or page bodies. Browser origin/composer detection is NOT implemented.
+
+Because field identity at key-down cannot currently be proven, dictation results are held for explicit Copy in this branch. The pending window keeps at most 10 results in memory until dismissal/quit. Superseded raw transcripts recover there, never to an automatic paste. Completed dictations still use existing local history; recovery is not a new cloud store. Explicit Copy replaces the clipboard only when requested. The guarded paste transaction is tested, but hotkey captures are not yet eligible for automatic delivery. Synthetic Cmd-V could never prove insertion and delayed target consumption remains an OS race.
+
+Transcripts and profile/dictionary/snippet hints are untrusted user-message data, never high-priority instructions. Selected cloud providers receive that data, but never destination identity or screen content. Ollama's system/prompt separation is best-effort, not a security guarantee. Errors/fallback reasons contain no transcript text. No new telemetry or external service is added; existing aggregate-analytics settings are not changed by this work.
+
+
 OpenVoiceFlow is a native macOS app that runs on your Mac. We wrote this document to be readable in one sitting: no legalese, no "we may collect" clauses that turn out to mean everything. If anything below is unclear or wrong, open a GitHub Discussion and we'll fix it.
 
 This policy applies to the native OpenVoiceFlow macOS app (`v0.4.0` and later, including the current `v0.6.x` line). For the older Python CLI (`v0.3.x` and earlier), check `git log PRIVACY.md` or the corresponding tagged release.

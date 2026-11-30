@@ -1,5 +1,18 @@
 ![OpenVoiceFlow](native/assets/readme-banner.png)
 
+## Unreleased native context-aware rewrite
+
+This working tree adds an explicit **On-device (Apple)** rewrite choice on supported macOS 26+ systems with Apple Intelligence available. macOS 14 remains supported; unavailable models leave the prior provider unchanged. Existing **Off** stays Off, labelled “Raw transcript — rewriting off”; there is no automatic cloud/local migration or model download.
+
+AI Prompt rewrites a request, never intentionally answers it. Discord and exact native Claude/ChatGPT-Codex bundle identities use that mode; Slack, Notes, browsers and unknown apps default to Human. Settings and the menu provide manual per-app overrides. Browsers have **no website detection**: no URL, title, page body, selected text or conversation is read.
+
+Important current limitation: this branch **holds hotkey results for explicit Copy**. Event-time app identity is captured without blocking Accessibility queries, but delayed field lookup cannot establish which field owned Fn-down. Until that identity gap is closed and device-tested, automatic paste is deliberately withheld, even if Auto Paste is enabled. Open the menu’s “Review results / Copy…” window. Your clipboard is not automatically replaced. Completed results follow existing local history; pending/cancelled recovery is bounded in-memory state.
+
+Rewriting has a bounded deadline, typed raw fallback, and conservative output checks. These reduce risk; they do not prove semantic equivalence. Local model quality remains experimental, not recommended or release-qualified. Cloud/Ollama remain explicit choices; their changed prompts require real-provider evaluation before release. No signed release or installed-app change is part of this work.
+
+Run `bash native/scripts/test-rewrite-contracts.sh` and `bash native/scripts/test-delivery-contracts.sh`. See `native/DEVICE_CHECKS.md` for uncompleted device/release gates.
+
+
 # OpenVoiceFlow
 
 **Free and open source voice dictation for macOS. Hold a key, talk, release — polished text lands in whatever app you're in. Your audio never leaves your Mac.**

@@ -1,0 +1,36 @@
+import Foundation
+
+@main struct DeliveryContracts {
+    static func main() async {
+        var clipboard = 7
+        var sent = 0
+        var restored = 0
+        var current = true
+        var focused = true
+        let engine = SafeDelivery()
+        func deliver(_ expected: Int = 7) async -> DeliveryStatus {
+            await engine.deliver(expectedClipboard: expected, current: { current }, targetMatches: { focused },
+                clipboardVersion: { clipboard }, prepare: { clipboard += 1; return clipboard },
+                dispatch: { sent += 1; return true }, restore: { restored += 1 },
+                wait: { clipboard += 1 })
+        }
+        current = false
+        let result0 = await deliver()
+        precondition(result0 == .copyAvailable)
+        precondition(clipboard == 7 && sent == 0)
+        current = true; focused = false
+        let result1 = await deliver()
+        precondition(result1 == .targetChanged)
+        focused = true
+        let result2 = await deliver(6)
+        precondition(result2 == .copyAvailable)
+        precondition(clipboard == 7 && sent == 0)
+        let result3 = await deliver()
+        precondition(result3 == .pasteDispatched)
+        precondition(sent == 1 && restored == 0, "newer clipboard must never be overwritten by delayed restore")
+        let finalRace = await engine.deliver(expectedClipboard: clipboard, current: { true }, targetMatches: { focused }, clipboardVersion: { clipboard }, prepare: { clipboard += 1; focused = false; return clipboard }, dispatch: { sent += 1; return true }, restore: { restored += 1 }, wait: {})
+        precondition(finalRace == .targetChanged && sent == 1 && restored == 1)
+        print("PASS: stale operation, target change, newer clipboard, final-dispatch focus race, ownership-guarded restore")
+    }
+    static func awaitResultIs(_ a: DeliveryStatus, _ b: DeliveryStatus) -> Bool { a == b }
+}

@@ -35,7 +35,7 @@ def method(text: str, signature: str) -> str:
 
 
 retry_signature = "func retryMeetingNotes(_ meeting: MeetingRecord) async"
-start_signature = "private func startRecording()"
+start_signature = "private func startRecording(destination: DictationDestination, configuration: DictationCapture?)"
 
 
 def run_case(text: str, directory: Path, name: str) -> subprocess.CompletedProcess:
@@ -78,6 +78,8 @@ import os
     }
 }
 
+struct DictationDestination {}
+struct DictationCapture {}
 struct FakeSettings { var hotkey = "Fn"; var liveTranscript = false }
 final class FakeAudio {
     var starts = 0
@@ -117,7 +119,8 @@ enum FakeHUDError { case microphone }
     init(meetingStore: StoreFacade) { self.meetingStore = meetingStore }
     func startPartialStream() {}
     func stopAndProcess() {}
-    func probeStartRecording() { startRecording() }
+    func prepareTake(destination: DictationDestination, configuration: DictationCapture?) {}
+    func probeStartRecording() { startRecording(destination: DictationDestination(), configuration: nil) }
 
     __RETRY__
 
@@ -140,7 +143,9 @@ enum FakeHUDError { case microphone }
         for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(10)) }
         guard gate.entered, real.notesGenerationID == id else { fatalError("Real store did not enter held generation") }
         guard !controller.meetingOperation else { fatalError("Regeneration took the meetingOperation lock") }
+        controller.isWorking = true // A previous asynchronous take was still working.
         controller.probeStartRecording()  // Exact production method; fake audio cannot open microphone.
+        guard !controller.isWorking else { fatalError("New take retained cancelled predecessor working state") }
         guard controller.audio.starts == 1, controller.isRecording else {
             fatalError("Dictation start was blocked during notes generation")
         }

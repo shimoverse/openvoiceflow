@@ -2,78 +2,63 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 
-/// Inserts text at the cursor by placing it on the pasteboard and synthesizing
-/// ⌘V with `CGEventPost`.
-///
-/// This needs only **Accessibility** — unlike the Python app's
-/// `osascript … System Events` path, which additionally triggers an Apple
-/// Events (Automation) consent dialog and spawns a subprocess on every paste.
-enum Paster {
-    private static let vKeyCode: CGKeyCode = 0x09  // kVK_ANSI_V
+enum DeliveryStatus: Equatable { case pasteDispatched, copyAvailable, targetChanged }
 
-    /// Paste `text` at the current cursor and report whether the synthetic paste
-    /// could actually be delivered. Preserves the user's clipboard (including
-    /// non-text contents like images/files) on success by snapshotting and
-    /// restoring the pasteboard items.
-    ///
-    /// If the process isn't trusted for Accessibility, `CGEventPost` is silently
-    /// dropped — so rather than paste into the void *and* wipe the clipboard, we
-    /// leave the dictated text on the clipboard (no restore) and return `false`
-    /// so the caller can tell the user to press ⌘V.
-    @discardableResult
-    static func paste(_ text: String) -> Bool {
+/// Owns the final serialized transaction; tests inject clipboard/focus boundaries.
+@MainActor final class SafeDelivery {
+    private var busy = false
+    func deliver(expectedClipboard: Int, current: () -> Bool, targetMatches: () -> Bool,
+                 clipboardVersion: () -> Int, prepare: () -> Int, dispatch: () -> Bool,
+                 restore: () -> Void, wait: () async -> Void) async -> DeliveryStatus {
+        guard !busy, current() else { return .copyAvailable }
+        guard targetMatches() else { return .targetChanged }
+        guard clipboardVersion() == expectedClipboard else { return .copyAvailable }
+        busy = true
+        defer { busy = false }
+        let ownership = prepare()
+        guard current(), targetMatches(), clipboardVersion() == ownership else {
+            if clipboardVersion() == ownership { restore() }
+            return .targetChanged
+        }
+        guard dispatch() else {
+            if clipboardVersion() == ownership { restore() }
+            return .copyAvailable
+        }
+        await wait()
+        // Restore only our temporary contents, never a newer user copy.
+        if clipboardVersion() == ownership { restore() }
+        return .pasteDispatched
+    }
+}
+@MainActor enum Paster {
+    private static let delivery = SafeDelivery()
+    static func deliver(_ text: String, to target: DictationDestination,
+                        isCurrent: () -> Bool) async -> DeliveryStatus {
         let pb = NSPasteboard.general
-
-        guard AXIsProcessTrusted() else {
-            // Can't synthesize ⌘V — keep the text on the clipboard for a manual paste.
-            pb.clearContents()
-            pb.setString(text, forType: .string)
-            return false
-        }
-
-        let saved = snapshot(pb)
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-
-        sendCommandV()
-
-        // Restore after the target app has had a moment to read the paste.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            restore(saved, to: pb)
-        }
-        return true
-    }
-
-    private static func sendCommandV() {
-        guard let source = CGEventSource(stateID: .combinedSessionState) else { return }
-        let down = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true)
-        let up = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false)
-        down?.flags = .maskCommand
-        up?.flags = .maskCommand
-        down?.post(tap: .cgAnnotatedSessionEventTap)
-        up?.post(tap: .cgAnnotatedSessionEventTap)
-    }
-
-    // MARK: clipboard snapshot/restore (type-preserving)
-
-    private static func snapshot(_ pb: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
-        (pb.pasteboardItems ?? []).map { item in
-            var dict: [NSPasteboard.PasteboardType: Data] = [:]
-            for type in item.types {
-                if let data = item.data(forType: type) { dict[type] = data }
-            }
-            return dict
-        }
-    }
-
-    private static func restore(_ saved: [[NSPasteboard.PasteboardType: Data]], to pb: NSPasteboard) {
-        guard !saved.isEmpty else { return }
-        pb.clearContents()
-        let items: [NSPasteboardItem] = saved.map { dict in
-            let item = NSPasteboardItem()
-            for (type, data) in dict { item.setData(data, forType: type) }
-            return item
-        }
-        pb.writeObjects(items)
+        var saved: [[NSPasteboard.PasteboardType: Data]] = []
+        return await delivery.deliver(expectedClipboard: target.clipboardVersion, current: isCurrent,
+            targetMatches: { target.matchesFocusedField() }, clipboardVersion: { pb.changeCount },
+            prepare: {
+                saved = (pb.pasteboardItems ?? []).map { item in
+                    Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
+                }
+                pb.clearContents(); pb.setString(text, forType: .string)
+                return pb.changeCount
+            }, dispatch: {
+                guard AXIsProcessTrusted(), let source = CGEventSource(stateID: .combinedSessionState),
+                      let down = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false) else { return false }
+                down.flags = .maskCommand; up.flags = .maskCommand
+                down.post(tap: .cgAnnotatedSessionEventTap); up.post(tap: .cgAnnotatedSessionEventTap)
+                return true
+            }, restore: {
+                pb.clearContents() // An originally empty clipboard is restored too.
+                let items = saved.map { values -> NSPasteboardItem in
+                    let item = NSPasteboardItem()
+                    for (type, data) in values { item.setData(data, forType: type) }
+                    return item
+                }
+                if !items.isEmpty { pb.writeObjects(items) }
+            }, wait: { try? await Task.sleep(for: .milliseconds(250)) })
     }
 }

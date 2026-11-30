@@ -134,5 +134,9 @@ jobs:
           bash native/scripts/test-meeting-notes-presentation.sh
       - name: Whistle native contracts (non-network, no vendor download)
         run: bash native/scripts/test-whistle-contracts.sh
+      - name: Rewrite, destination and private recovery contracts
+        run: |
+          bash native/scripts/test-rewrite-contracts.sh
+          bash native/scripts/test-delivery-contracts.sh
       - name: Update-check lifecycle contracts
         run: bash native/scripts/test-update-check-status.sh

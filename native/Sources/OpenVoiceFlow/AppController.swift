@@ -103,7 +103,51 @@ final class AppController: ObservableObject {
     /// re-transcribing a growing buffer every 300 ms costs real CPU, and the
     /// normal dictation path has no use for it (the HUD shows a coil, not text).
     var streamPartials = false
-    @Published var settings: Settings
+    @Published var settings: Settings {
+        didSet {
+            if oldValue.backend != settings.backend || oldValue.cleanupModelOverride != settings.cleanupModelOverride {
+                invalidateDictation()
+            }
+        }
+    }
+    @Published private(set) var lifecycle = DictationLifecycle()
+    @Published private(set) var modeSummary = "Raw transcript — rewriting off"
+    private struct Take {
+        let id: UUID
+        let destination: DictationDestination
+        let settings: Settings
+        let mode: RewriteMode
+        let style: Settings.Style
+        let context: String
+    }
+    private var take: Take?
+    private var lastTake: Take?
+    private var destinationTask: Task<DictationDestination, Never>?
+    private var producedRaw: (id: UUID, text: String)?
+
+    func copyPending(_ item: DictationLifecycle.Pending) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(item.text, forType: .string)
+    }
+    func dismissPending(_ id: UUID) { lifecycle.removePending(id) }
+    func chooseBackend(_ backend: Backend) {
+        guard settings.selectRewriteBackend(backend, available: NativeRewrite.available) else {
+            lastError = "On-device rewrite unavailable. Enable Apple Intelligence on a supported Mac; rewriting remains unchanged."
+            return
+        }
+        settings.save()
+    }
+    func setRewriteMode(_ mode: RewriteMode, for bundleID: String?) {
+        if let bundleID { settings.appRewriteModes[bundleID] = mode }
+        else { settings.rewriteMode = mode }
+        settings.save()
+    }
+    private func recoverProduced() {
+        if let producedRaw {
+            lifecycle.recover(producedRaw.text, operation: producedRaw.id, notice: "Cancelled — raw transcript ready to copy")
+            self.producedRaw = nil
+        }
+    }
     let modelPreparation = ModelPreparationStatus()
     let meetingStore = MeetingStore()
     @Published private(set) var meetingOperation = false
@@ -214,6 +258,11 @@ final class AppController: ObservableObject {
     private var dictationGeneration = 0
 
     private func invalidateDictation() {
+        recoverProduced()
+        lifecycle.invalidate()
+        take = nil
+        lastTake = nil
+        destinationTask?.cancel()
         dictationGeneration += 1
         maxRecordTask?.cancel()
         partialTask?.cancel()
@@ -250,7 +299,16 @@ final class AppController: ObservableObject {
         self.transcriber = Transcriber(model: settings.whisperModel)
         // Best-effort, once per installation — see ReferralAttributionCapture.
         ReferralAttributionCapture.captureIfNeeded(ownDeviceId: analyticsIdentity.identity.deviceId)
-        hotkey.onPress = { [weak self] in self?.startRecording() }
+        hotkey.captureConfiguration = { [weak self] destination in
+            guard let self else { return nil }
+            let snapshot = self.settings
+            return DictationCapture(settings: snapshot,
+                mode: RewriteRouting.resolve(bundleID: destination.bundleID, settings: snapshot),
+                style: self.styleStore.map[destination.appName].flatMap(Settings.Style.init(rawValue:)) ?? snapshot.style)
+        }
+        hotkey.onPress = { [weak self] destination, configuration in
+            self?.startRecording(destination: destination, configuration: configuration)
+        }
         hotkey.onRelease = { [weak self] in self?.stopAndProcess() }
         audio.onLevel = { [weak self] level in
             Task { @MainActor [weak self] in self?.hud.updateLevel(level) }
@@ -330,6 +388,7 @@ final class AppController: ObservableObject {
 
     func stopListening() {
         hotkey.stop()
+        invalidateDictation()
         isListening = false
         if isRecording { _ = audio.stop(); isRecording = false }
     }
@@ -394,11 +453,13 @@ final class AppController: ObservableObject {
 
     // MARK: dictation loop
 
-    private func startRecording() {
+    private func startRecording(destination: DictationDestination, configuration: DictationCapture?) {
         guard !isRecording, pausedUntil == nil, !meetingOperation, !meetingStore.isRecording, !meetingStore.isTranscribing, !meetingStore.isFinalizing else { return }
         dictationTask?.cancel()
         dictationTask = nil
         dictationGeneration += 1
+        isWorking = false
+        prepareTake(destination: destination, configuration: configuration)
         pressTime = Date()
         do {
             try audio.start()
@@ -418,6 +479,19 @@ final class AppController: ObservableObject {
         }
     }
 
+    private func prepareTake(destination: DictationDestination, configuration: DictationCapture?) {
+        recoverProduced()
+        let id = lifecycle.begin()
+        let snapshot = configuration?.settings ?? settings
+        let mode = configuration?.mode ?? RewriteRouting.resolve(bundleID: destination.bundleID, settings: snapshot)
+        let style = configuration?.style ?? snapshot.style
+        take = Take(id: id, destination: destination, settings: snapshot, mode: mode, style: style,
+            context: profileStore.promptFragment + dictionaryStore.promptFragment + snippetHints())
+        destinationTask = Task { await destination.enriched() }
+        modeSummary = snapshot.backend == .none ? "Raw transcript — rewriting off" : mode.label
+        hud.setModeLabel(modeSummary)
+    }
+
     private func stopAndProcess() {
         guard isRecording else { return }
         isRecording = false
@@ -435,9 +509,12 @@ final class AppController: ObservableObject {
         }
         lastSamples = samples
         hud.show(.transcribing)
+        guard let take else { return }
+        lastTake = take
         let generation = dictationGeneration
         let selection = modelSelectionGeneration
-        dictationTask = Task { await process(samples, generation: generation, selection: selection) }
+        let enrichment = destinationTask
+        dictationTask = Task { await process(samples, take: take, enrichment: enrichment, generation: generation, selection: selection) }
     }
 
     /// Re-transcribe the growing buffer on a 300 ms beat so the ink fill has
@@ -452,7 +529,7 @@ final class AppController: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(300))
                 guard let self, !Task.isCancelled, self.isRecording else { return }
                 let buffer = self.audio.snapshot()
-                guard let text = await self.transcriber.partial(buffer, language: self.settings.language),
+                guard let text = await self.transcriber.partial(buffer, language: self.take?.settings.language ?? self.settings.language),
                       !text.isEmpty else { continue }
                 if !Task.isCancelled {
                     self.partialTranscript = text
@@ -468,88 +545,85 @@ final class AppController: ObservableObject {
     }
 
     private func retryLastTranscription() {
-        guard !lastSamples.isEmpty else { return }
+        guard !isRecording, !lastSamples.isEmpty, let original = lastTake else { return }
+        recoverProduced()
+        let retry = Take(id: lifecycle.begin(), destination: original.destination, settings: original.settings,
+            mode: original.mode, style: original.style, context: original.context)
+        take = retry
         dictationGeneration += 1
         hud.show(.transcribing)
         let generation = dictationGeneration
         let selection = modelSelectionGeneration
         dictationTask?.cancel()
-        dictationTask = Task { await process(lastSamples, generation: generation, selection: selection) }
+        let samples = lastSamples
+        dictationTask = Task { await process(samples, take: retry, enrichment: nil, generation: generation, selection: selection) }
     }
 
-    private func process(_ samples: [Float], generation: Int, selection: Int) async {
-        guard generation == dictationGeneration, selection == modelSelectionGeneration else { return }
-        // Cancellation prevents subsequent paste/history; it cannot retract
-        // data already sent to a remote cleanup provider before the swap.
+    private func process(_ samples: [Float], take: Take, enrichment: Task<DictationDestination, Never>?, generation: Int, selection: Int) async {
+        guard lifecycle.isCurrent(take.id), generation == dictationGeneration, selection == modelSelectionGeneration else { return }
         isWorking = true
-        defer { if generation == dictationGeneration { isWorking = false } }
-        let selectedModel = settings.whisperModel
-        // The app the user dictated into — for per-app style + history.
-        let frontApp = NSWorkspace.shared.frontmostApplication?.localizedName ?? "Unknown"
+        defer { if lifecycle.isCurrent(take.id) { isWorking = false } }
         do {
-            let raw = try await transcriber.transcribe(samples, language: settings.language)
-            try validateDictation(selectedModel, selection: selection, generation: generation)
-            guard !raw.isEmpty else {
-                // Whisper heard nothing usable (very short/quiet) — a nudge, not an error.
-                hud.show(.tooShort)
+            let raw = try await transcriber.transcribe(samples, language: take.settings.language)
+            guard lifecycle.isCurrent(take.id), !Task.isCancelled else {
+                lifecycle.recover(raw, operation: take.id, notice: "Cancelled — raw transcript ready to copy")
                 return
             }
-
-            // Voice snippet: an exact trigger expands directly, no LLM call.
+            guard !raw.isEmpty else { hud.show(.tooShort); return }
+            producedRaw = (take.id, raw)
+            let destination = await enrichment?.value ?? take.destination
+            guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
             if let expansion = snippetStore.match(raw) {
-                deliver(expansion, app: frontApp)
+                await deliver(expansion, take: take, destination: destination, label: "Snippet expansion")
                 return
             }
-
-            hud.show(.cleaning)
-            // Per-app style overrides the manual default (design 03 "Styles").
-            let style = styleStore.styleForFrontmostApp(fallback: settings.style)
-            // Personal context: profile + dictionary + snippet hints.
-            let context = profileStore.promptFragment
-                + dictionaryStore.promptFragment
-                + snippetHints()
-            let provider = CleanupFactory.make(settings)
-            let cleaned = (try? await provider.cleanup(raw, style: style, context: context)) ?? raw
-            try validateDictation(selectedModel, selection: selection, generation: generation)
-            deliver(cleaned, app: frontApp)
-        } catch is CancellationError {
-            if generation == dictationGeneration { hud.hide() }
-        } catch WhistleError.cancelled {
-            if generation == dictationGeneration { hud.hide() }
+            let outcome: RewriteOutcome
+            if take.settings.backend == .none {
+                outcome = RewriteOutcome(text: raw, reason: .off)
+            } else {
+                hud.show(.cleaning)
+                outcome = await RewriteEngine.run(raw, style: take.style, context: take.context,
+                    mode: take.mode, provider: CleanupFactory.make(take.settings))
+            }
+            guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
+            let label = outcome.reason == .off ? "Raw transcript" : outcome.reason != nil ? "Rewrite unavailable — raw transcript" : take.mode.label
+            await deliver(outcome.text, take: take, destination: destination, label: label)
         } catch {
-            guard generation == dictationGeneration, selection == modelSelectionGeneration else { return }
-            log.error("dictation failed: \(error.localizedDescription)")
-            lastError = error is WhistleError ? error.localizedDescription : "Dictation failed"
+            guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
+            log.error("dictation failed") // Provider errors may contain dictated text; never log them.
+            if case WhistleError.unsupportedLanguage = error {
+                lastError = WhistleError.unsupportedLanguage.localizedDescription
+            } else {
+                lastError = "Dictation failed — audio available for Retry"
+            }
             hud.show(.error(.timeout))
         }
     }
 
-    private func validateDictation(_ model: String, selection: Int, generation: Int) throws {
-        try validateSelection(model, generation: selection)
-        guard generation == dictationGeneration else { throw CancellationError() }
-    }
-
-    /// Paste, log to history, bump stats, and flash the success HUD.
-    private func deliver(_ text: String, app: String) {
+    private func deliver(_ text: String, take: Take, destination: DictationDestination, label: String) async {
+        guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
+        let status: DeliveryStatus
+        if take.settings.autoPaste {
+            status = await Paster.deliver(text, to: destination, isCurrent: { self.lifecycle.isCurrent(take.id) && !Task.isCancelled })
+        } else { status = .copyAvailable }
+        guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
+        let notice: String
+        switch status {
+        case .pasteDispatched: notice = "\(label) — paste dispatched"
+        case .copyAvailable: notice = "\(label) ready to copy"
+        case .targetChanged: notice = "\(label) ready to copy — target unverified"
+        }
+        // Retain the result even after dispatch: synthetic Cmd-V is not proof of insertion.
+        lifecycle.recover(text, operation: take.id, notice: notice)
+        producedRaw = nil
         let words = text.split(whereSeparator: \.isWhitespace).count
-        // Paste (if enabled). If the synthetic ⌘V couldn't be delivered — e.g.
-        // Accessibility was revoked — Paster keeps the text on the clipboard and
-        // returns false, and we nudge the user to paste it manually.
-        let pasted = settings.autoPaste ? Paster.paste(text) : true
-        historyStore.record(app: app, text: text, words: words)
-        usageCounters.record(.dictationCompleted)
-        analyticsClient.syncIfDue(controller: self)
+        historyStore.record(app: destination.appName, text: text, words: words)
+        // No new telemetry events or outbound sync on this path.
         lastError = nil
         lastTranscript = text
         partialTranscript = nil
         markFirstSuccess()
-        if pasted {
-            hud.setShowChip(shouldShowHotkeyChip)
-            hud.show(.result(tail: Self.tail(of: text, words: words,
-                                             echo: settings.echoInsertedText)))
-        } else {
-            hud.show(.error(.pasteBlocked))
-        }
+        hud.show(.result(tail: notice), autoHideAfter: 6)
     }
 
     /// The last five words of what landed, ellipsised when truncated — proof

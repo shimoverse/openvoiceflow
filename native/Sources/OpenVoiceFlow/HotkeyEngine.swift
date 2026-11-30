@@ -70,15 +70,19 @@ enum Hotkey: String, CaseIterable, Codable {
 /// other apps. Requires Accessibility (and, in practice, Input Monitoring).
 final class HotkeyEngine {
     var hotkey: Hotkey
-    var onPress: () -> Void = {}
+    var captureConfiguration: ((DictationDestination) -> DictationCapture?)?
+    var onPress: (DictationDestination, DictationCapture?) -> Void = { _, _ in }
     var onRelease: () -> Void = {}
 
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var isDown = false
 
-    init(hotkey: Hotkey) {
+    private let destinationCapture: () -> DictationDestination
+
+    init(hotkey: Hotkey, destinationCapture: @escaping () -> DictationDestination = DictationDestination.captureEvent) {
         self.hotkey = hotkey
+        self.destinationCapture = destinationCapture
     }
 
     /// Whether the process is trusted for Accessibility (required for the tap).
@@ -141,7 +145,7 @@ final class HotkeyEngine {
         isDown = false
     }
 
-    private func handle(type: CGEventType, event: CGEvent) {
+    func handle(type: CGEventType, event: CGEvent) {
         // macOS can disable a slow tap; re-enable and move on.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
@@ -167,9 +171,12 @@ final class HotkeyEngine {
     private func setDown(_ down: Bool) {
         guard down != isDown else { return }  // debounce key-repeat
         isDown = down
-        // Callbacks are dispatched to main so UI/state mutate on the main actor.
+        let destination = down ? destinationCapture() : nil
+        let configuration = destination.flatMap { captureConfiguration?($0) }
+        // Capture identity BEFORE the asynchronous callback; never AX-query here.
         DispatchQueue.main.async { [weak self] in
-            down ? self?.onPress() : self?.onRelease()
+            if let destination { self?.onPress(destination, configuration) }
+            else { self?.onRelease() }
         }
     }
 }

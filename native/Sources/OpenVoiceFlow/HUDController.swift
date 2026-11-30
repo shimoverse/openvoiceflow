@@ -44,7 +44,7 @@ final class HUDController {
             switch self {
             case .microphone: return "No microphone."
             case .timeout: return "Took too long — audio kept."
-            case .pasteBlocked: return "Copied instead — press ⌘V"
+            case .pasteBlocked: return "Ready to copy in OpenVoiceFlow"
             }
         }
 
@@ -68,6 +68,7 @@ final class HUDController {
 
     /// The per-take ceiling (seconds), so the HUD countdown matches Settings.
     func setMaxSeconds(_ seconds: Double) { model.maxSeconds = seconds }
+    func setModeLabel(_ label: String) { model.modeLabel = label }
 
     /// Whether to draw the hotkey chip — true only for the first 7 days after
     /// the hotkey was learned (see `Settings.hotkeyLearnedAt`).
@@ -160,7 +161,7 @@ final class HUDController {
         // Sized for the widest state; the capsule sizes itself inside and the
         // panel background is clear, so narrower states simply centre.
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: DT.hudMax, height: DT.hudHeight),
+            contentRect: NSRect(x: 0, y: 0, width: max(DT.hudMax, 440), height: DT.hudHeight),
             styleMask: [.borderless, .nonactivatingPanel, .hudWindow],
             backing: .buffered, defer: false
         )
@@ -325,6 +326,7 @@ final class HUDModel: ObservableObject {
     /// Words heard so far this take (live partial). Empty until the first
     /// partial lands, cleared at the start of every take.
     @Published var liveTail: String = ""
+    @Published var modeLabel: String = "Raw transcript"
     /// Per-take ceiling (seconds); drives the amber "time left" countdown.
     var maxSeconds: Double = 300
     /// Chip visibility is decided by the controller from Settings.
@@ -423,7 +425,8 @@ private struct HUDView: View {
     /// Per-state widths: the capsule is only as wide as its content needs.
     private var stateWidth: CGFloat {
         switch model.state {
-        case .result: return 300
+        case .result: return 420
+        case .recording: return 340
         case .tooShort: return 244
         case .error: return DT.hudMax
         default: return DT.hudMin
@@ -436,6 +439,9 @@ private struct HUDView: View {
                 keyChip(hotkey)
             }
             waveform
+            if case .recording = model.state {
+                Text(model.modeLabel).font(.system(size: 10)).lineLimit(1)
+            }
             sideText
             if case .error(let err) = model.state {
                 Button(err.actionTitle) { perform(err) }
@@ -764,13 +770,13 @@ private struct HUDView: View {
         case .transcribing: return "Transcribing."
         case .cleaning: return "Cleaning up."
         // Announce what landed, not how much of it: the tail is the useful part.
-        case .result(let tail): return "Inserted: \(tail)"
+        case .result(let tail): return tail
         case .tooShort: return "Too short — hold a moment longer."
         case .error(let err):
             switch err {
             case .microphone: return "Microphone unavailable — dictation stopped."
             case .timeout: return "Transcription took too long."
-            case .pasteBlocked: return "Couldn't paste — copied instead."
+            case .pasteBlocked: return "Couldn't paste — ready to copy in OpenVoiceFlow."
             }
         case .hidden: return ""
         }

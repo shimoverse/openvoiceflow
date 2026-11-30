@@ -18,10 +18,12 @@ import Foundation
         state.recover("original full transcript", operation: first, notice: "Cancelled — copy available")
         precondition(state.pending.count == 1, "same operation must not duplicate private recovery")
         for _ in 0..<12 { state.recover("synthetic", operation: UUID(), notice: "Copy available") }
-        precondition(state.pending.count == 10, "private recovery must be bounded")
+        guard state.pending.count == 13, state.pending.contains(where: { $0.id == first && $0.text == "original full transcript" }) else {
+            print("FAIL: the eleventh uncopied result silently evicts earlier private text"); exit(1)
+        }
         let id = state.pending[0].id
         state.removePending(id)
         precondition(!state.pending.contains(where: { $0.id == id }))
-        print("PASS: lifecycle supersession, invalidation, retry, private recovery, deduplication and bounded retention")
+        print("PASS: lifecycle supersession, invalidation, retry, private recovery, deduplication and 13 uncopied results retained until explicit dismissal")
     }
 }

@@ -206,13 +206,7 @@ private struct MenuContent: View {
         }
         Divider()
 
-        Text(controller.settings.backend == .none ? "Raw transcript — rewriting off" : RewriteRouting.resolve(bundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, settings: controller.settings).label)
-        Menu("Rewrite mode for current app") {
-            let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-            ForEach(RewriteMode.allCases, id: \.self) { mode in
-                Button(mode.label) { controller.setRewriteMode(mode, for: bundleID) }
-            }
-        }.disabled(controller.settings.backend == .none)
+        RewriteModeMenu(controller: controller, tracker: controller.rewriteTargets)
         if !controller.lifecycle.pending.isEmpty {
             Button("Review results / Copy…") { openWindow(id: "dictation-results") }
         }

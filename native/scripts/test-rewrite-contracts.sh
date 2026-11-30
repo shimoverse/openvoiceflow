@@ -11,3 +11,8 @@ swiftc "$root"/native/Sources/OpenVoiceFlow/{Settings,HotkeyEngine,CleanupProvid
 "$scratch/hotkey"
 swiftc "$root"/native/Sources/OpenVoiceFlow/{Settings,HotkeyEngine,CleanupProvider,RewriteRouting,NativeRewrite,DictationDestination,DictationCapture}.swift "$root/native/Tests/ProviderTransportContracts.swift" -o "$scratch/transport"
 "$scratch/transport"
+python3 "$root/native/Tests/settings_downgrade_contract.py"
+python3 "$root/native/Tests/dictation_completion_contract.py"
+python3 "$root/native/Tests/manual_override_contract.py"
+swiftc "$root/native/Sources/OpenVoiceFlow/RewriteTargetTracker.swift" "$root/native/Tests/RewriteTargetContracts.swift" -o "$scratch/rewrite-target"
+"$scratch/rewrite-target"

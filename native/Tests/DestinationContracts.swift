@@ -97,15 +97,25 @@ private final class SyntheticClipboard: DictationPasteboard {
         let cancellationTarget = DictationDestination(bundleID: app.bundleID, processID: app.processID, appName: "Synthetic", clipboardVersion: clipboard.changeCount)
             .captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access)
         var task: Task<DeliveryStatus, Never>?
+        var consumer: Task<String, Never>?
         let started = Date()
         task = Task { @MainActor in
             await Paster.deliver("synthetic dictation", to: cancellationTarget, isCurrent: { true }, access: access,
-                clipboard: clipboard, sendCommandV: { task?.cancel(); return true })
+                clipboard: clipboard, sendCommandV: {
+                    task?.cancel()
+                    consumer = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(75))
+                        return clipboard.text
+                    }
+                    return true
+                })
         }
         _ = await task!.value
+        let consumed = await consumer!.value
+        precondition(consumed == "synthetic dictation", "cancelled dispatch restored before the delayed consumer read")
         guard Date().timeIntervalSince(started) >= 0.20, clipboard.text == "newer user copy" else {
             print("FAIL: cancellation shortened post-dispatch clipboard consumption wait"); exit(1)
         }
-        print("PASS: cancellation does not restore clipboard before the bounded consumption wait")
+        print("PASS: cancelled dispatch retains dictation for a 75 ms delayed consumer, then restores after the bounded wait")
     }
 }

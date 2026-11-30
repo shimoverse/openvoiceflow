@@ -89,9 +89,8 @@ final class AppController: ObservableObject {
     @Published private(set) var isWorking = false
     @Published private(set) var pausedUntil: Date?
     @Published private(set) var lastError: String?
-    /// The most recent delivered text. Lets the UI show what was actually heard
-    /// (onboarding's "say hello" confirms the loop works even when the paste
-    /// lands in another app).
+    /// Most recent explicitly copied or paste-dispatched text. Pending availability
+    /// alone is not completion, and dispatch is not proof of insertion.
     @Published private(set) var lastTranscript: String?
     /// Live partial transcript, published only while `streamPartials` is on.
     /// Onboarding's ink fill is the sole consumer — see `streamPartials`.
@@ -122,11 +121,18 @@ final class AppController: ObservableObject {
     }
     private var take: Take?
     private var lastTake: Take?
-    private var producedRaw: (id: UUID, text: String)?
+    private var producedRaw: (id: UUID, text: String, appName: String)?
 
     func copyPending(_ item: DictationLifecycle.Pending) {
+        guard let stored = lifecycle.pending.first(where: { $0.id == item.id }) else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(item.text, forType: .string)
+        guard NSPasteboard.general.setString(stored.text, forType: .string) else {
+            hud.show(.result(tail: "Copy unavailable — result retained"), autoHideAfter: 6)
+            return
+        }
+        completePending(stored.id, updateTranscript: true)
+        lifecycle.markCopied(stored.id)
+        hud.show(.result(tail: "Copied — paste manually"), autoHideAfter: 6)
     }
     func dismissPending(_ id: UUID) { lifecycle.removePending(id) }
     func chooseBackend(_ backend: Backend) {
@@ -137,16 +143,19 @@ final class AppController: ObservableObject {
         settings.save()
     }
     func setRewriteMode(_ mode: RewriteMode, for bundleID: String?) {
-        if let bundleID { settings.appRewriteModes[bundleID] = mode }
-        else { settings.rewriteMode = mode }
+        // This action is app-scoped. Unknown/self must never become a global edit.
+        guard let bundleID, !bundleID.isEmpty, bundleID != "app.openvoiceflow",
+              bundleID != Bundle.main.bundleIdentifier else { return }
+        settings.appRewriteModes[bundleID] = mode
         settings.save()
     }
     private func recoverProduced() {
         if let producedRaw {
-            lifecycle.recover(producedRaw.text, operation: producedRaw.id, notice: "Cancelled — raw transcript ready to copy")
+            lifecycle.recover(producedRaw.text, operation: producedRaw.id, notice: "Cancelled — raw transcript ready to copy", appName: producedRaw.appName)
             self.producedRaw = nil
         }
     }
+    let rewriteTargets = RewriteTargetTracker()
     let modelPreparation = ModelPreparationStatus()
     let meetingStore = MeetingStore()
     @Published private(set) var meetingOperation = false
@@ -569,11 +578,11 @@ final class AppController: ObservableObject {
         do {
             let raw = try await transcriber.transcribe(samples, language: take.settings.language)
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else {
-                lifecycle.recover(raw, operation: take.id, notice: "Cancelled — raw transcript ready to copy")
+                lifecycle.recover(raw, operation: take.id, notice: "Cancelled — raw transcript ready to copy", appName: take.destination.appName)
                 return
             }
             guard !raw.isEmpty else { hud.show(.tooShort); return }
-            producedRaw = (take.id, raw)
+            producedRaw = (take.id, raw, take.destination.appName)
             let destination = take.destination
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
             if let expansion = snippetStore.match(raw) {
@@ -609,24 +618,33 @@ final class AppController: ObservableObject {
         if take.settings.autoPaste {
             status = await Paster.deliver(text, to: destination, isCurrent: { self.lifecycle.isCurrent(take.id) && !Task.isCancelled })
         } else { status = .copyAvailable }
-        guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
         let notice: String
         switch status {
         case .pasteDispatched: notice = "\(label) — paste dispatched"
         case .copyAvailable: notice = "\(label) ready to copy"
         case .targetChanged: notice = "\(label) ready to copy — target unverified"
         }
-        // Retain the result even after dispatch: synthetic Cmd-V is not proof of insertion.
-        lifecycle.recover(text, operation: take.id, notice: notice)
+        let current = lifecycle.isCurrent(take.id) && !Task.isCancelled
+        // Dispatch is an honest completion even if a new take starts during the
+        // clipboard wait. Retain it privately; never overwrite the new take's HUD.
+        guard current || status == .pasteDispatched else { return }
+        lifecycle.recover(text, operation: take.id, notice: notice, appName: destination.appName)
+        if status == .pasteDispatched { completePending(take.id, updateTranscript: current) }
+        guard current else { return }
         producedRaw = nil
-        let words = text.split(whereSeparator: \.isWhitespace).count
-        historyStore.record(app: destination.appName, text: text, words: words)
-        // No new telemetry events or outbound sync on this path.
         lastError = nil
-        lastTranscript = text
         partialTranscript = nil
-        markFirstSuccess()
         hud.show(.result(tail: notice), autoHideAfter: 6)
+    }
+
+    private func completePending(_ id: UUID, updateTranscript: Bool) {
+        guard let result = lifecycle.markCompleted(id) else { return }
+        let words = result.text.split(whereSeparator: \.isWhitespace).count
+        historyStore.record(app: result.appName, text: result.text, words: words)
+        usageCounters.record(.dictationCompleted) // Existing local aggregate, including offline/opt-out.
+        markFirstSuccess()
+        if settings.shareAnalytics { analyticsClient.syncIfDue(controller: self) }
+        if updateTranscript { lastTranscript = result.text }
     }
 
     /// The last five words of what landed, ellipsised when truncated — proof

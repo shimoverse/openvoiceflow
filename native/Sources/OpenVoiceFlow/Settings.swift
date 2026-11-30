@@ -5,7 +5,18 @@ import Security
 /// Support. API keys live in the Keychain (see `Keychain`), never on disk.
 struct Settings: Codable, Equatable {
     var hotkey: Hotkey = .fn
-    var backend: Backend = .none
+    // Persist a backend value the shipped decoder understands. Its unknown-enum
+    // failure resets the entire file, including privacy opt-outs. The extra opt-in
+    // marker is ignored (and dropped on save) by old versions: downgrade is raw.
+    private var storedBackend: Backend = .none
+    private var onDeviceRewrite = false
+    var backend: Backend {
+        get { storedBackend == .none && onDeviceRewrite ? .onDevice : storedBackend }
+        set {
+            storedBackend = newValue == .onDevice ? .none : newValue
+            onDeviceRewrite = newValue == .onDevice
+        }
+    }
     var whisperModel: String = "base.en"
     var language: String = "en"
     var style: Style = .default
@@ -56,6 +67,14 @@ struct Settings: Codable, Equatable {
 
     enum Style: String, Codable, CaseIterable { case `default`, casual, formal, code, email }
 
+    private enum CodingKeys: String, CodingKey {
+        case storedBackend = "backend"
+        case onDeviceRewrite, hotkey, whisperModel, language, style, rewriteMode, appRewriteModes
+        case autoPaste, soundFeedback, launchAtLogin, loginItemMigrated, liveTranscript, showInDock, didOnboard
+        case maxRecordingSeconds, cleanupModelOverride, automaticUpdates, hotkeyLearnedAt, echoInsertedText
+        case firstUseDate, shareAnalytics, csatNextPromptAt, csatSubmittedAt
+    }
+
     init() {}
 
     /// Only an explicit UI choice calls this; decoding never enables rewriting.
@@ -71,7 +90,11 @@ struct Settings: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         hotkey = try c.decodeIfPresent(Hotkey.self, forKey: .hotkey) ?? .fn
-        backend = try c.decodeIfPresent(Backend.self, forKey: .backend) ?? .none
+        let decodedBackend = try c.decodeIfPresent(Backend.self, forKey: .storedBackend) ?? .none
+        backend = decodedBackend // Also migrate the earlier development onDevice spelling.
+        if decodedBackend == .none, (try? c.decode(Bool.self, forKey: .onDeviceRewrite)) == true {
+            backend = .onDevice
+        }
         whisperModel = try c.decodeIfPresent(String.self, forKey: .whisperModel) ?? "base.en"
         language = try c.decodeIfPresent(String.self, forKey: .language) ?? "en"
         style = try c.decodeIfPresent(Style.self, forKey: .style) ?? .default

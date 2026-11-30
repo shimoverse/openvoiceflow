@@ -2,11 +2,13 @@
 
 Status: **local, unsigned development implementation; not release-ready**. Base `6fb2388c0de214da4a2d5d3237a349f99a6f36d8`, branch `fix/context-aware-rewrite`. No push, PR, release, installed-app launch/settings change, cloud generation or paid API use. macOS deployment target 14.0, version/build fields and Sparkle identity remain unchanged.
 
+Latest P1/P2 follow-up evidence and superseding completion/retention semantics: [REWRITE_BLOCKER_VALIDATION.md](REWRITE_BLOCKER_VALIDATION.md).
+
 ## Delivered
 
 - Explicit optional Apple Foundation Models backend, available only when the system model is ready; old Off and cloud selections decode unchanged. A fresh tool-free local session per take, bounded input/output and a 20-second outcome deadline. Late provider results cannot mutate delivery state.
 - Exact bundle routing: Discord, native Claude and the locally verified ChatGPT/Codex identity `com.openai.codex` → AI Prompt; Slack, Notes, browsers and unknown identities → Human. Global/per-app overrides; raw-aware menu/Settings and recording HUD. No browser origin/title/composer detection.
-- Fn event captures app/PID, backend/model, mode and style before asynchronous UI dispatch, without AX calls. Immutable take IDs prevent obsolete results from delivering; retry retains the original snapshot. Local pending recovery has explicit Copy and bounded retention.
+- Fn event captures app/PID, backend/model, mode and style before asynchronous UI dispatch, without AX calls. Immutable take IDs prevent obsolete results from delivering; retry retains the original snapshot. Local pending recovery has explicit Copy/Dismiss and session-only retention without eviction; copy needed results before quitting.
 - Provider transport contracts preserve trusted/user-data separation and typed fallback; conservative output validation rejects observed answer/refusal, translation, correction reversal, uncertainty/negation loss and protected-token changes. No semantic guarantee is claimed.
 
 ## Significant incomplete acceptance criteria

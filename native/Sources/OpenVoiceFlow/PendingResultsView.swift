@@ -5,7 +5,7 @@ struct PendingResultsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Dictation results").font(.title2.bold())
-            Text("Copy is explicit. Results stay in memory until dismissed or quit; the latest 10 are retained. Ordinary completed dictations also follow your existing local history behavior.")
+            Text("Copy is explicit. No result is removed to make room for a new take. Results stay in memory until you dismiss them or quit; copy anything you need before quitting. Copied or paste-dispatched results also follow your existing local history behavior.")
                 .font(.caption).foregroundStyle(.secondary)
             if controller.lifecycle.pending.isEmpty {
                 Text("No results waiting to copy.").foregroundStyle(.secondary)

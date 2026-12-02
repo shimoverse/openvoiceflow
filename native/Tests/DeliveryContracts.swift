@@ -9,7 +9,7 @@ import Foundation
         var focused = true
         let engine = SafeDelivery()
         func deliver(_ expected: Int = 7) async -> DeliveryStatus {
-            await engine.deliver(expectedClipboard: expected, current: { current }, targetMatches: { focused },
+            await engine.deliver(expectedClipboard: expected, current: { current }, targetStatus: { focused ? nil : .targetChanged },
                 clipboardVersion: { clipboard }, prepare: { clipboard += 1; return clipboard },
                 dispatch: { sent += 1; return true }, restore: { restored += 1 },
                 wait: { clipboard += 1 })
@@ -28,19 +28,23 @@ import Foundation
         let result3 = await deliver()
         precondition(result3 == .pasteDispatched)
         precondition(sent == 1 && restored == 0, "newer clipboard must never be overwritten by delayed restore")
-        let finalRace = await engine.deliver(expectedClipboard: clipboard, current: { true }, targetMatches: { focused }, clipboardVersion: { clipboard }, prepare: { clipboard += 1; focused = false; return clipboard }, dispatch: { sent += 1; return true }, restore: { restored += 1 }, wait: {})
+        let finalRace = await engine.deliver(expectedClipboard: clipboard, current: { true }, targetStatus: { focused ? nil : .targetChanged }, clipboardVersion: { clipboard }, prepare: { clipboard += 1; focused = false; return clipboard }, dispatch: { sent += 1; return true }, restore: { restored += 1 }, wait: {})
         precondition(finalRace == .targetChanged && sent == 1 && restored == 1)
+        focused = true
+        let failedCommand = await engine.deliver(expectedClipboard: clipboard, current: { true }, targetStatus: { nil }, clipboardVersion: { clipboard }, prepare: { clipboard += 1; return clipboard }, dispatch: { false }, restore: { restored += 1 }, wait: {})
+        precondition(failedCommand == .copyAvailable && sent == 1 && restored == 2,
+            "a failed Cmd-V dispatch must never be reported as paste dispatched")
         current = true
         var checks = 0
-        let lateCancellation = await engine.deliver(expectedClipboard: clipboard, current: { current }, targetMatches: {
+        let lateCancellation = await engine.deliver(expectedClipboard: clipboard, current: { current }, targetStatus: {
             checks += 1
             if checks == 2 { current = false }
-            return true
+            return nil
         }, clipboardVersion: { clipboard }, prepare: { clipboard += 1; return clipboard }, dispatch: { sent += 1; return true }, restore: {}, wait: {})
         guard lateCancellation != .pasteDispatched && sent == 1 else {
             print("FAIL: cancellation during final focus query still dispatches stale paste"); exit(1)
         }
-        print("PASS: stale operation, target change, newer clipboard, final-dispatch focus/cancellation races, ownership-guarded restore")
+        print("PASS: stale operation, target change, newer clipboard, failed dispatch, final focus/cancellation races, ownership-guarded restore")
     }
     static func awaitResultIs(_ a: DeliveryStatus, _ b: DeliveryStatus) -> Bool { a == b }
 }

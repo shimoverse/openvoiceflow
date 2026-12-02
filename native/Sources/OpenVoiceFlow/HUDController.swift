@@ -25,10 +25,8 @@ final class HUDController {
         case recording(hotkey: Hotkey)
         case transcribing
         case cleaning
-        /// The tail of what was inserted — or a word count when the user has
-        /// turned `echoInsertedText` off. A count is a receipt; the tail is
-        /// proof, and it lets someone catch a bad transcription without looking
-        /// away from their cursor.
+        /// Result notice or transcription tail. Neither a sent paste command
+        /// nor its preview proves that the destination inserted text.
         case result(tail: String)
         /// Released too soon / nothing heard — a gentle nudge, not an error.
         case tooShort

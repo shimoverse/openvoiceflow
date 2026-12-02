@@ -91,6 +91,13 @@ fixture = fixture.replace(
     @Published var lastRecognizedText:String?""",
 )
 fixture = fixture.replace("__CONTROLLER_MEMBERS__", controller_members)
+fixture = fixture.replace(
+    "static var result=DeliveryStatus.copyAvailable",
+    "static var result=DeliveryStatus.copyAvailable\n    static var delivered:[String]=[]",
+).replace(
+    "onDelivery?(); return result",
+    "delivered.append(text); onDelivery?(); return result",
+)
 fixture += r"""
 @MainActor final class FixtureTranscriber {
     var text="These are my recognized words."
@@ -105,7 +112,7 @@ enum RewriteFailure { case off }
 struct RewriteOutcome { let text:String; let reason:RewriteFailure? }
 enum CleanupFactory { static func make(_ settings:FixtureSettings)->Int { 0 } }
 enum RewriteEngine {
-    static func run(_ raw:String,style:FixtureStyle,context:String,mode:RewriteMode,provider:Int) async ->RewriteOutcome { .init(text:raw,reason:.off) }
+    static func run(_ raw:String,style:FixtureStyle,context:String,mode:RewriteMode,provider:Int) async ->RewriteOutcome { .init(text:raw+" (rewritten)",reason:nil) }
 }
 enum DT { static var settle:Animation { .default } }
 @MainActor final class OnboardingProbe {
@@ -127,8 +134,10 @@ enum DT { static var settle:Animation { .default } }
         for status in [DeliveryStatus.copyAvailable,.targetChanged] {
             let c=AppController(); let view=OnboardingProbe(c)
             Paster.result=status
+            Paster.delivered=[]
             let subscription=c.$__SIGNAL__.dropFirst().receive(on: DispatchQueue.main).sink { view.onSignalChange($0) }
             await c.probeASR(); await flushViewUpdates()
+            require(Paster.delivered==[c.transcriber.text],"rewriting Off did not use the same production delivery path for raw text")
             require(view.step==4 && view.helloDone,"successful ASR with no editable onboarding field never advances actual Say-anything observer")
             require(c.lastTranscript==nil && c.settings.firstUseDate==nil && c.usageCounters.count==0 && c.analyticsClient.calls==0 && c.historyStore.rows.isEmpty,"recognition preview was counted as delivery")
             require(c.lifecycle.pending.first?.text==c.transcriber.text,"undelivered recognized text must remain available")
@@ -137,6 +146,12 @@ enum DT { static var settle:Animation { .default } }
             require(view.step==4 && view.helloDone,"repeated same text must still produce a new recognition signal")
             withExtendedLifetime(subscription) {}
         }
+        let rewritten=AppController(); rewritten.settings.backend = .onDevice
+        Paster.result = .targetChanged; Paster.delivered=[]
+        await rewritten.probeASR()
+        let expected=rewritten.transcriber.text+" (rewritten)"
+        require(Paster.delivered==[expected] && rewritten.lifecycle.pending.first?.text==expected,
+            "rewriting On did not use the same delivery path and preserve Copy fallback")
         let stale=AppController(); let staleView=OnboardingProbe(stale)
         let staleSubscription=stale.$__SIGNAL__.dropFirst().receive(on: DispatchQueue.main).sink { staleView.onSignalChange($0) }
         stale.transcriber.onTranscribe={ stale.lifecycle.invalidate() }
@@ -151,7 +166,7 @@ enum DT { static var settle:Animation { .default } }
             withExtendedLifetime(subscription) {}
         }
         withExtendedLifetime(staleSubscription) {}
-        print("PASS: actual ASR/controller → onboarding observer/fill advances without paste or false completion; repeated, stale and empty recognition guarded")
+        print("PASS: actual ASR/controller uses shared delivery for rewrite Off/On; onboarding advances without paste or false completion; repeated, stale and empty recognition guarded")
     }
 }
 """

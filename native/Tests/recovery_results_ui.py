@@ -85,18 +85,18 @@ struct DashboardRecoveryProbe:View {
         window.contentView=NSHostingView(rootView:PendingResultsView(controller:controller))
         try? await Task.sleep(for:.milliseconds(250))
         let pending=strings()
-        if !pending.contains(where:{$0.contains("Waiting for Copy")}) || !pending.contains(where:{$0.contains("Completed")}) {
-            failures.append("production PendingResultsView does not distinguish waiting and completed entries")
+        if !pending.contains(where:{$0.contains("Waiting for Copy")}) || !pending.contains(where:{$0.contains("Copied or paste dispatched")}) || pending.contains("Completed") {
+            failures.append("production PendingResultsView suggests unverified insertion instead of explicit Copy/paste-dispatch state")
         }
         window.contentView=NSHostingView(rootView:DashboardRecoveryProbe(controller:controller))
         try? await Task.sleep(for:.milliseconds(250))
         let dashboard=strings()
         if dashboard.contains(where:{$0.contains("latest 10")}) { failures.append("production dashboard still claims latest-10 eviction") }
-        if !dashboard.contains(where:{$0.contains("Waiting for Copy")}) || !dashboard.contains(where:{$0.contains("Completed")}) {
-            failures.append("production dashboard conflates waiting and completed results")
+        if !dashboard.contains(where:{$0.contains("Waiting for Copy")}) || !dashboard.contains(where:{$0.contains("Copied or paste dispatched")}) || dashboard.contains("Completed") {
+            failures.append("production dashboard suggests unverified insertion instead of explicit Copy/paste-dispatch state")
         }
         if !failures.isEmpty { failures.forEach { print("FAIL: \($0)") }; finish(1) }
-        print("PASS REAL-MAC: production pending window and dashboard recovery card distinguish waiting/completed and make no ten-result eviction claim")
+        print("PASS REAL-MAC: production pending window/dashboard distinguish waiting vs Copy/paste dispatched without claiming insertion")
         finish(0)
     }
 }

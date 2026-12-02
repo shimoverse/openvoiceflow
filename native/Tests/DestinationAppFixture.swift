@@ -9,6 +9,7 @@ import ApplicationServices
     private let first = NSTextField()
     private let second = NSTextField()
     private let secure = NSSecureTextField()
+    private let richText = NSTextView()
     private var previousApplication: NSRunningApplication?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -24,10 +25,14 @@ import ApplicationServices
         editItem.submenu = editMenu
         menu.addItem(editItem)
         NSApp.mainMenu = menu
-        window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 560, height: 240),
+        window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 560, height: 310),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "OpenVoiceFlow synthetic delivery QA"
-        let stack = NSStackView(views: [NSTextField(labelWithString: "Synthetic fixture — no microphone or user settings"), first, second, secure])
+        let richScroll = NSScrollView()
+        richScroll.documentView = richText
+        richScroll.hasVerticalScroller = false
+        richScroll.heightAnchor.constraint(equalToConstant: 60).isActive = true
+        let stack = NSStackView(views: [NSTextField(labelWithString: "Synthetic fixture — no microphone or user settings"), richScroll, first, second, secure])
         stack.orientation = .vertical; stack.spacing = 16; stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         window.contentView = stack
         for field in [first, second, secure] { field.widthAnchor.constraint(equalToConstant: 500).isActive = true }
@@ -35,7 +40,7 @@ import ApplicationServices
         NSApp.activate(ignoringOtherApps: true)
         Task { await runChecks() }
     }
-    private func focus(_ field: NSTextField) async {
+    private func focus(_ field: NSResponder) async {
         window.makeFirstResponder(field)
         try? await Task.sleep(for: .milliseconds(80))
     }
@@ -58,8 +63,29 @@ import ApplicationServices
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() else {
             print("BLOCKED: synthetic fixture did not become frontmost; no paste attempted"); status = 2; return
         }
-        await focus(first)
         let clipboardBefore = snapshotClipboard()
+        await focus(richText)
+        let richTarget = DictationDestination.captureEvent().captureFocusedFieldAtStart().validatedAtRelease()
+        guard richTarget.matchesFocusedField() else {
+            print("FAIL: focused editable NSTextView was classified as unverified"); return
+        }
+        let richStatus = await Paster.deliver("Synthetic rich editor paste.", to: richTarget, isCurrent: { true })
+        guard richStatus == .pasteDispatched, richText.string == "Synthetic rich editor paste.", snapshotClipboard() == clipboardBefore else {
+            print("FAIL: rich editor did not receive a safe paste and restore clipboard; status=\(richStatus)"); return
+        }
+        print("PASS REAL-MAC: focused NSTextView receives verified paste")
+        richText.isEditable = false
+        await focus(richText)
+        let readOnly = DictationDestination.captureEvent().captureFocusedFieldAtStart().validatedAtRelease()
+        let beforeReadOnly = NSPasteboard.general.changeCount
+        let blockedReadOnly = await Paster.deliver("MUST NOT PASTE", to: readOnly, isCurrent: { true })
+        guard blockedReadOnly == .fieldUnverified, richText.string == "Synthetic rich editor paste.",
+              NSPasteboard.general.changeCount == beforeReadOnly else {
+            print("FAIL: read-only NSTextView was treated as an editable target; status=\(blockedReadOnly)"); return
+        }
+        richText.isEditable = true
+        print("PASS REAL-MAC: read-only NSTextView cannot receive automatic paste")
+        await focus(first)
         let stable = DictationDestination.captureEvent().captureFocusedFieldAtStart().validatedAtRelease()
         guard stable.matchesFocusedField() else {
             print("BLOCKED: real AX focused-field identity/editability unavailable; no paste attempted"); status = 2; return
@@ -97,8 +123,8 @@ import ApplicationServices
         await focus(secure)
         let secretTarget = DictationDestination.captureEvent().captureFocusedFieldAtStart().validatedAtRelease()
         let blockedSecure = await Paster.deliver("MUST NOT PASTE", to: secretTarget, isCurrent: { true })
-        guard blockedSecure == .targetChanged, secure.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
-            print("FAIL: secure field was not blocked"); return
+        guard blockedSecure == .fieldUnverified, secure.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
+            print("FAIL: secure field was not blocked; status=\(blockedSecure)"); return
         }
         print("PASS REAL-MAC: empty NSSecureTextField rejected; no secure content read or entered")
         status = 0

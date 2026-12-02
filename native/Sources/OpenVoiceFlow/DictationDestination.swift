@@ -6,6 +6,8 @@ struct DestinationApplication: Equatable {
     let processID: pid_t
 }
 
+enum DestinationFailure: Equatable { case targetChanged, fieldUnverified, accessibilityMissing }
+
 /// Identity and capabilities only; never field values, titles or selected text.
 struct DestinationFocus {
     let window: AXUIElement
@@ -13,11 +15,13 @@ struct DestinationFocus {
     let role: String
     let subrole: String?
     let editable: Bool
-    let enabled: Bool
+    /// Some editable macOS text views omit AXEnabled entirely. An explicit
+    /// `false` still blocks delivery; editability must be proven separately.
+    let enabled: Bool?
 
     var acceptsPaste: Bool {
         ["AXTextField", "AXTextArea"].contains(role)
-            && subrole != "AXSecureTextField" && editable && enabled
+            && subrole != "AXSecureTextField" && editable && enabled != false
     }
     func sameIdentity(as other: Self) -> Bool {
         CFEqual(window, other.window) && CFEqual(field, other.field)
@@ -28,6 +32,12 @@ struct DestinationFocus {
 struct DestinationAccess {
     let frontmost: () -> DestinationApplication?
     let focused: (pid_t) -> DestinationFocus?
+    let trusted: () -> Bool
+
+    init(frontmost: @escaping () -> DestinationApplication?, focused: @escaping (pid_t) -> DestinationFocus?,
+         trusted: @escaping () -> Bool = { true }) {
+        self.frontmost = frontmost; self.focused = focused; self.trusted = trusted
+    }
 
     static let live = DestinationAccess(frontmost: {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
@@ -49,8 +59,19 @@ struct DestinationAccess {
         var windowPID: pid_t = 0; var fieldPID: pid_t = 0
         guard AXUIElementGetPid(window, &windowPID) == .success, windowPID == pid,
               AXUIElementGetPid(field, &fieldPID) == .success, fieldPID == pid,
-              let role = value(field, kAXRoleAttribute) as? String,
-              let enabled = value(field, kAXEnabledAttribute) as? Bool else { return nil }
+              let role = value(field, kAXRoleAttribute) as? String else { return nil }
+        var enabledValue: CFTypeRef?
+        let enabledResult = AXUIElementCopyAttributeValue(field, kAXEnabledAttribute as CFString, &enabledValue)
+        let enabled: Bool?
+        switch enabledResult {
+        case .success:
+            guard let flag = enabledValue as? Bool else { return nil }
+            enabled = flag
+        case .attributeUnsupported, .noValue:
+            enabled = nil
+        default:
+            return nil // A timeout/denial is not evidence that the field is enabled.
+        }
         var subroleValue: CFTypeRef?
         let subroleResult = AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &subroleValue)
         guard subroleResult == .success || subroleResult == .attributeUnsupported || subroleResult == .noValue else { return nil }
@@ -58,7 +79,7 @@ struct DestinationAccess {
         guard AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &editable) == .success else { return nil }
         return DestinationFocus(window: window, field: field, role: role, subrole: subroleValue as? String,
             editable: editable.boolValue, enabled: enabled)
-    })
+    }, trusted: { AXIsProcessTrusted() })
 }
 
 /// App identity is captured on Fn-down. Field identity is acquired at accepted
@@ -71,7 +92,7 @@ struct DictationDestination {
     let clipboardVersion: Int
     private let focus: DestinationFocus?
     private let release: ReleaseCheck
-    private enum ReleaseCheck { case unchecked, matched, failed }
+    private enum ReleaseCheck: Equatable { case unchecked, matched, failed(DestinationFailure) }
 
     init(bundleID: String?, processID: pid_t, appName: String, clipboardVersion: Int) {
         self.init(bundleID: bundleID, processID: processID, appName: appName,
@@ -92,27 +113,49 @@ struct DictationDestination {
             appName: app?.localizedName ?? "Unknown", clipboardVersion: NSPasteboard.general.changeCount)
     }
     func captureFocusedFieldAtStart(using access: DestinationAccess = .live) -> Self {
-        guard release == .unchecked, focus == nil, matchesApplication(using: access),
-              let current = access.focused(processID), current.acceptsPaste,
-              matchesApplication(using: access) else { return replacing(focus: nil, release: .failed) }
+        guard release == .unchecked, focus == nil else { return self }
+        let (current, failure) = inspect(using: access, matching: nil)
+        guard let current else { return replacing(focus: nil, release: .failed(failure ?? .fieldUnverified)) }
         return replacing(focus: current, release: .unchecked)
     }
     /// A failed release is sticky, including retry: returning to the old field
     /// later must not resurrect a take already known to have lost its target.
     func validatedAtRelease(using access: DestinationAccess = .live) -> Self {
-        guard release != .failed, sameFocusedField(using: access) else { return replacing(focus: focus, release: .failed) }
+        if case .failed = release { return self }
+        let (_, failure) = inspect(using: access, matching: focus)
+        if let failure { return replacing(focus: focus, release: .failed(failure)) }
         return replacing(focus: focus, release: .matched)
     }
     func matchesApplication(using access: DestinationAccess = .live) -> Bool {
         processID > 0 && access.frontmost() == DestinationApplication(bundleID: bundleID, processID: processID)
     }
     func matchesFocusedField(using access: DestinationAccess = .live) -> Bool {
-        release == .matched && sameFocusedField(using: access)
+        deliveryFailure(using: access) == nil
     }
-    private func sameFocusedField(using access: DestinationAccess) -> Bool {
-        guard let focus, focus.acceptsPaste, matchesApplication(using: access),
-              let current = access.focused(processID), current.acceptsPaste,
-              focus.sameIdentity(as: current) else { return false }
-        return matchesApplication(using: access)
+    func deliveryFailure(using access: DestinationAccess = .live) -> DestinationFailure? {
+        guard access.trusted() else { return .accessibilityMissing }
+        if case .failed(let failure) = release { return failure }
+        guard release == .matched, let focus else { return .fieldUnverified }
+        return inspect(using: access, matching: focus).1
+    }
+    private func inspect(using access: DestinationAccess, matching expected: DestinationFocus?) -> (DestinationFocus?, DestinationFailure?) {
+        guard access.trusted() else { return (nil, .accessibilityMissing) }
+        guard matchesApplication(using: access) else { return (nil, .targetChanged) }
+        var current = access.focused(processID)
+        if current == nil {
+            // AX can briefly report no focus during an editor's layout pass.
+            // Retry once without ever looking at a different frontmost app.
+            guard access.trusted() else { return (nil, .accessibilityMissing) }
+            guard matchesApplication(using: access) else { return (nil, .targetChanged) }
+            Thread.sleep(forTimeInterval: 0.04)
+            guard access.trusted() else { return (nil, .accessibilityMissing) }
+            guard matchesApplication(using: access) else { return (nil, .targetChanged) }
+            current = access.focused(processID)
+        }
+        guard access.trusted() else { return (nil, .accessibilityMissing) }
+        guard matchesApplication(using: access) else { return (nil, .targetChanged) }
+        guard let current, current.acceptsPaste else { return (nil, .fieldUnverified) }
+        guard expected == nil || expected?.sameIdentity(as: current) == true else { return (nil, .targetChanged) }
+        return (current, nil)
     }
 }

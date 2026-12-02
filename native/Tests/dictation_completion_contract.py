@@ -70,7 +70,7 @@ __COPY_PROTOCOLS__
         NSPasteboard.general.changeCount+=1
     }
 }
-enum DeliveryStatus { case copyAvailable, targetChanged, pasteDispatched }
+enum DeliveryStatus { case copyAvailable, targetChanged, fieldUnverified, accessibilityMissing, pasteDispatched }
 struct DictationDestination { let appName: String }
 struct FixtureSettings {
     var autoPaste=true; var shareAnalytics=true
@@ -143,6 +143,14 @@ final class HUD {
         let blocked=AppController(); Paster.result = .targetChanged
         _ = await blocked.probe()
         require(blocked.historyStore.rows.isEmpty && blocked.settings.firstUseDate==nil && blocked.analyticsClient.calls==0 && blocked.lastTranscript==nil && blocked.lifecycle.pending.count==1,"targetChanged falsely completed")
+        require(blocked.lifecycle.pending[0].notice.contains("focus changed") && blocked.lifecycle.pending[0].notice.contains("Copy"),"changed focus needs a specific recovery message")
+        let unavailable=AppController(); Paster.result = .fieldUnverified
+        _ = await unavailable.probe()
+        require(unavailable.lifecycle.pending.count==1 && unavailable.lifecycle.pending[0].notice.contains("editor") && unavailable.lifecycle.pending[0].notice.contains("Copy"),"unverifiable editor needs a clear Copy action")
+        let denied=AppController(); Paster.result = .accessibilityMissing
+        _ = await denied.probe()
+        require(denied.lifecycle.pending.count==1 && denied.lifecycle.pending[0].notice.contains("System Settings") && denied.lifecycle.pending[0].notice.contains("Accessibility") && denied.lifecycle.pending[0].notice.contains("before restarting"),"missing Accessibility must explain recovery and ephemeral result")
+        require(denied.historyStore.rows.isEmpty && denied.lastTranscript==nil,"missing Accessibility falsely marked paste dispatched")
         let pasted=AppController(); Paster.result = .pasteDispatched
         _ = await pasted.probe()
         require(pasted.usageCounters.count==1 && pasted.analyticsClient.calls==1 && pasted.lastTranscript=="synthetic text","paste dispatch did not complete")

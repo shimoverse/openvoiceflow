@@ -3,9 +3,8 @@ import SwiftUI
 
 /// The floating dictation HUD — phase-06 redesign.
 ///
-/// A non-activating `NSPanel` capsule, bottom-centre of the focused screen,
-/// 24 px above the bottom edge. It never steals focus; error actions use
-/// click-through hit-testing over their own bounds only.
+/// A non-activating `NSPanel` capsule at the bottom-right of the active screen.
+/// Routine states pass mouse events through; only actionable errors accept clicks.
 ///
 /// Two things changed in phase 06. It shrank from 290×44 to 172×38 at rest —
 /// at the old size it was a banner, and it is on screen during every single
@@ -13,11 +12,8 @@ import SwiftUI
 /// between five unrelated drawings, so it reads as one object doing different
 /// jobs.
 ///
-/// It stays bottom-centre. Following the caret would mean reading text position
-/// out of every app through the Accessibility API, and "I don't read what's on
-/// your screen" is a promise the permissions copy makes explicitly. Bottom
-/// centre costs no extra permission, never occludes the insertion point, and is
-/// in the same place every time — which is what "glanceable" actually means.
+/// It stays at the same bottom-right anchor as its width changes. Following the
+/// caret would read text position out of other apps through Accessibility.
 @MainActor
 final class HUDController {
     enum State: Equatable {
@@ -56,8 +52,10 @@ final class HUDController {
     }
 
     private var panel: NSPanel?
+    private var activeScreen: NSScreen?
     private let model = HUDModel()
     private var hideTask: Task<Void, Never>?
+    private var presentationGeneration = 0
 
     /// Live mic level (0…1) fed by AudioCapture at ~60 Hz.
     func updateLevel(_ rms: Double) {
@@ -78,22 +76,25 @@ final class HUDController {
     func updateLiveTail(_ text: String) { model.liveTail = text }
 
     func show(_ state: State, autoHideAfter seconds: Double? = nil) {
+        presentationGeneration += 1
         ensurePanel()
         model.transition(to: state)
         if case .recording = state {
-            positionOnActiveScreen()  // re-home between takes, never mid-take
             model.liveTail = ""       // last take's words must not open this one
         }
+        let kind = presentationKind(for: state)
+        positionOnActiveScreen(for: state, kind: kind)
+        panel?.ignoresMouseEvents = HUDPresentationPolicy.letsMouseThrough(kind)
         panel?.orderFrontRegardless()
         summonIfNeeded(state)
         hideTask?.cancel()
-        // Errors auto-dismiss after 6 s per spec; success holds for dwellSuccess;
-        // the "keep going" nudge is brief.
+        // Processing stays visible until it finishes; only receipts, nudges
+        // and actionable errors have a timer.
         let auto: Double? = {
             switch state {
-            case .error: return 6
-            case .tooShort: return seconds ?? 2.4
-            case .result: return seconds ?? DT.dwellSuccess
+            case .error: return seconds ?? HUDPresentationPolicy.dwell(for: .actionableError)
+            case .tooShort: return seconds ?? HUDPresentationPolicy.dwell(for: .shortNudge)
+            case .result: return seconds ?? HUDPresentationPolicy.dwell(for: .routineReceipt)
             default: return seconds
             }
         }()
@@ -106,10 +107,13 @@ final class HUDController {
     }
 
     func hide() {
+        presentationGeneration += 1
+        let generation = presentationGeneration
         hideTask?.cancel()
         model.transition(to: .hidden)
         // Dismiss: 160 ms fade + 4 px down (Reduce Motion: fade only).
         guard let panel else { return }
+        panel.ignoresMouseEvents = true
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.alphaValue = 0
             panel.orderOut(nil)
@@ -119,9 +123,12 @@ final class HUDController {
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.16
             panel.animator().alphaValue = 0
-        } completionHandler: { [weak panel] in
-            panel?.orderOut(nil)
-            panel?.alphaValue = 1
+        } completionHandler: { [weak self, weak panel] in
+            Task { @MainActor [weak self, weak panel] in
+                guard self?.presentationGeneration == generation else { return }
+                panel?.orderOut(nil)
+                panel?.alphaValue = 1
+            }
         }
     }
 
@@ -156,10 +163,10 @@ final class HUDController {
 
     private func ensurePanel() {
         guard panel == nil else { return }
-        // Sized for the widest state; the capsule sizes itself inside and the
-        // panel background is clear, so narrower states simply centre.
+        // Resize per state: an oversized transparent panel can still block
+        // underlying controls when its error action is clickable.
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: max(DT.hudMax, 440), height: DT.hudHeight),
+            contentRect: NSRect(x: 0, y: 0, width: HUDPresentationPolicy.width(for: .processing), height: DT.hudHeight),
             styleMask: [.borderless, .nonactivatingPanel, .hudWindow],
             backing: .buffered, defer: false
         )
@@ -169,23 +176,40 @@ final class HUDController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.becomesKeyOnlyIfNeeded = true
-        // Mouse events pass through except over the error action button.
-        panel.ignoresMouseEvents = false
+        panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         panel.hasShadow = true
         panel.contentView = NSHostingView(rootView: HUDView(model: model))
         self.panel = panel
     }
 
-    /// Bottom-center of the screen owning keyboard focus, 24 px above the
-    /// bottom of its visibleFrame (clears the Dock).
-    private func positionOnActiveScreen() {
+    private func presentationKind(for state: State) -> HUDPresentationPolicy.Kind {
+        switch state {
+        case .recording: return .recording
+        case .result: return .routineReceipt
+        case .tooShort: return .shortNudge
+        case .error: return .actionableError
+        case .hidden, .transcribing, .cleaning: return .processing
+        }
+    }
+
+    /// Re-home at the start of a take, then resize at the same corner even
+    /// when focus changes while transcription is in progress.
+    private func positionOnActiveScreen(for state: State, kind: HUDPresentationPolicy.Kind) {
         guard let panel else { return }
-        let screen = NSScreen.main
-            ?? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
+        if case .recording = state {
+            activeScreen = NSScreen.main
+                ?? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
+        }
+        if let activeScreen, !NSScreen.screens.contains(where: { $0 === activeScreen }) {
+            self.activeScreen = nil
+        }
+        let screen = activeScreen ?? NSScreen.main ?? NSScreen.screens.first
+        activeScreen = screen
         guard let frame = screen?.visibleFrame else { return }
-        let size = panel.frame.size
-        panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.minY + 24))
+        let size = CGSize(width: HUDPresentationPolicy.width(for: kind), height: DT.hudHeight)
+        let origin = HUDPresentationPolicy.origin(in: frame, size: size)
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
     }
 }
 
@@ -423,11 +447,11 @@ private struct HUDView: View {
     /// Per-state widths: the capsule is only as wide as its content needs.
     private var stateWidth: CGFloat {
         switch model.state {
-        case .result: return 420
-        case .recording: return 340
-        case .tooShort: return 244
-        case .error: return DT.hudMax
-        default: return DT.hudMin
+        case .result: return HUDPresentationPolicy.width(for: .routineReceipt)
+        case .recording: return HUDPresentationPolicy.width(for: .recording)
+        case .tooShort: return HUDPresentationPolicy.width(for: .shortNudge)
+        case .error: return HUDPresentationPolicy.width(for: .actionableError)
+        default: return HUDPresentationPolicy.width(for: .processing)
         }
     }
 

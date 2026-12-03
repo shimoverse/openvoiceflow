@@ -146,12 +146,14 @@ final class AppController: ObservableObject {
     func copyPending(_ item: DictationLifecycle.Pending, clipboard: DictationPasteboard? = nil) {
         guard let stored = lifecycle.pending.first(where: { $0.id == item.id }) else { return }
         guard Paster.copy(stored.text, clipboard: clipboard) else {
-            hud.show(.result(tail: "Copy unavailable — result retained"), autoHideAfter: 6)
+            hud.show(.result(tail: "Copy unavailable — result retained"),
+                     autoHideAfter: HUDPresentationPolicy.dwell(for: .copyRequired))
             return
         }
         completePending(stored.id, updateTranscript: true)
         lifecycle.markCopied(stored.id)
-        hud.show(.result(tail: "Copied — paste manually"), autoHideAfter: 6)
+        hud.show(.result(tail: "Copied — paste manually"),
+                 autoHideAfter: HUDPresentationPolicy.dwell(for: .routineReceipt))
     }
     func dismissPending(_ id: UUID) { lifecycle.removePending(id) }
     func chooseBackend(_ backend: Backend) {
@@ -827,7 +829,8 @@ final class AppController: ObservableObject {
         producedRaw = nil
         lastError = nil
         partialTranscript = nil
-        hud.show(.result(tail: notice), autoHideAfter: 6)
+        let dwell = HUDPresentationPolicy.dwell(for: status == .pasteDispatched ? .routineReceipt : .copyRequired)
+        hud.show(.result(tail: notice), autoHideAfter: dwell)
     }
 
     private func completePending(_ id: UUID, updateTranscript: Bool) {

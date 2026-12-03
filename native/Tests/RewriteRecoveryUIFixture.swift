@@ -81,6 +81,16 @@ import SwiftUI
               labels.contains(where: { $0.contains("same key") }) else {
             print("FAIL: a user cannot recheck the same key after restoring credits"); finish(1)
         }
+        let model = RewriteRecoveryIssue(backend: .openai, reason: .invalidModel, paused: true)
+        window.contentView = NSHostingView(rootView: RewriteRecoveryView(
+            issue: model, checking: false, modelOverride: "old-model", canCheck: false,
+            onCheck: { _, _ in self.finish(1) }, onDismiss: {}))
+        try? await Task.sleep(for: .milliseconds(150))
+        labels = []; visited = 0; checkEnabled = nil
+        visit(raw as! AXUIElement)
+        guard checkEnabled == false && labels.contains(where: { $0.contains("Finish this dictation") }) else {
+            print("FAIL: model recovery can interrupt a live dictation take"); finish(1)
+        }
         print("PASS REAL-MAC: production recovery view renders cause, fix, key entry, bounded test disclosure and raw/Copy path")
         finish(0)
     }

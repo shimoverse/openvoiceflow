@@ -166,7 +166,9 @@ private struct RewriteRecoveryPanelHost: View {
     var body: some View {
         RewriteRecoveryView(issue: issue, checking: controller.cloudChecking,
                             modelOverride: controller.settings.cleanupModelOverride,
+                            canCheck: !controller.isRecording && !controller.isWorking,
                             onCheck: { key, model in
+            guard !controller.isRecording && !controller.isWorking else { return }
             if let model, model != controller.settings.cleanupModelOverride {
                 controller.settings.cleanupModelOverride = model
                 controller.settings.save()

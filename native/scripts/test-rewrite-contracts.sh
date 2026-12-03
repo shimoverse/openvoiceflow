@@ -7,6 +7,7 @@ swiftc "$root"/native/Sources/OpenVoiceFlow/{Settings,HotkeyEngine,CleanupProvid
 "$scratch/rewrite"
 swiftc "$root/native/Sources/OpenVoiceFlow/DictationLifecycle.swift" "$root/native/Tests/DictationLifecycleContracts.swift" -o "$scratch/lifecycle"
 "$scratch/lifecycle"
+python3 "$root/native/Tests/queued_processing_contract.py"
 swiftc "$root"/native/Sources/OpenVoiceFlow/{Settings,HotkeyEngine,CleanupProvider,RewriteRouting,NativeRewrite,DictationDestination,DictationCapture}.swift "$root/native/Tests/HotkeySnapshotContracts.swift" -o "$scratch/hotkey"
 "$scratch/hotkey"
 python3 "$root/native/Tests/cloud_queued_start_contract.py"

@@ -6,15 +6,17 @@ import SwiftUI
 struct RewriteRecoveryView: View {
     let issue: RewriteRecoveryIssue
     let checking: Bool
+    let canCheck: Bool
     let onCheck: (String?, String?) -> Void
     let onDismiss: () -> Void
     @State private var newKey = ""
     @State private var modelDraft: String
 
-    init(issue: RewriteRecoveryIssue, checking: Bool, modelOverride: String,
+    init(issue: RewriteRecoveryIssue, checking: Bool, modelOverride: String, canCheck: Bool = true,
          onCheck: @escaping (String?, String?) -> Void, onDismiss: @escaping () -> Void) {
         self.issue = issue
         self.checking = checking
+        self.canCheck = canCheck
         self.onCheck = onCheck
         self.onDismiss = onDismiss
         self._modelDraft = State(initialValue: modelOverride)
@@ -42,12 +44,17 @@ struct RewriteRecoveryView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if !canCheck {
+                Text("Finish this dictation before checking the key or model again.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             HStack {
                 Button(checking ? "Checking…" : issue.paused ? "Check & turn on AI cleanup" : "Check again") {
                     onCheck(newKey.isEmpty ? nil : newKey,
                             issue.reason == .invalidModel ? modelDraft : nil)
                 }
-                .disabled(checking ||
+                .disabled(checking || !canCheck ||
                           ([RewriteFailure.missingKey, .invalidKey, .storageUnavailable].contains(issue.reason) &&
                            newKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 Spacer()

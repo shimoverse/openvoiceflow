@@ -80,8 +80,15 @@ import os
 }
 
 struct DictationDestination {}
-struct DictationCapture {}
-struct FakeSettings { var hotkey = "Fn"; var liveTranscript = false }
+enum Backend { case none }
+struct FakeSettings {
+    var backend = Backend.none
+    var cleanupModelOverride = ""
+    var whisperModel = ""
+    var hotkey = "Fn"
+    var liveTranscript = false
+}
+struct DictationCapture { let settings: FakeSettings }
 final class FakeAudio {
     var starts = 0
     func start() throws { starts += 1 }
@@ -98,6 +105,7 @@ enum FakeHUDState {
 enum FakeHUDError { case microphone }
 
 @MainActor final class AppController {
+    var isListening = true
     var isRecording = false
     var isWorking = false
     var pausedUntil: Date?

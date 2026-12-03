@@ -9,6 +9,7 @@ swiftc "$root/native/Sources/OpenVoiceFlow/DictationLifecycle.swift" "$root/nati
 "$scratch/lifecycle"
 swiftc "$root"/native/Sources/OpenVoiceFlow/{Settings,HotkeyEngine,CleanupProvider,RewriteRouting,NativeRewrite,DictationDestination,DictationCapture}.swift "$root/native/Tests/HotkeySnapshotContracts.swift" -o "$scratch/hotkey"
 "$scratch/hotkey"
+python3 "$root/native/Tests/cloud_queued_start_contract.py"
 swiftc "$root"/native/Sources/OpenVoiceFlow/{Settings,HotkeyEngine,CleanupProvider,RewriteRouting,NativeRewrite,DictationDestination,DictationCapture}.swift "$root/native/Tests/ProviderTransportContracts.swift" -o "$scratch/transport"
 "$scratch/transport"
 swiftc "$root"/native/Sources/OpenVoiceFlow/{Settings,HotkeyEngine,CleanupProvider,RewriteRouting,NativeRewrite,DictationDestination,DictationCapture,CloudRewriteGate}.swift "$root/native/Tests/CloudRewriteGateContracts.swift" -o "$scratch/cloud-gate"

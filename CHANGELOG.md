@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   **The relicense is not retroactive.** Versions previously released under the MIT License or under the Personal and Reciprocal Source License 1.0 remain available under the terms that accompanied those copies; those grants cannot be withdrawn. Check the `LICENSE` file in the exact version you use. All third-party dependencies were verified license-compatible with the AGPL-3.0 (MIT, BSD-3-Clause, Apache-2.0, CC0). See [`LICENSING.md`](LICENSING.md) for the plain-language guide.
 
+## [0.6.9] — 2026-12-03
+
+### Fixed
+- The floating dictation status now sits in the active screen's bottom-right corner rather than covering the middle of the screen. Routine states pass clicks through to the app beneath, and the panel fits its visible contents; explicit error actions remain clickable.
+- Routine completion feedback clears in under a second, copy-required feedback in two seconds, and the too-short nudge sooner. Transcribing and polishing stay visible until the work actually finishes; results remain available through Review results for Copy when a target cannot be verified.
+
 ## [0.6.8] — 2026-12-03
 
 ### Added

@@ -140,3 +140,5 @@ jobs:
           bash native/scripts/test-delivery-contracts.sh
       - name: Update-check lifecycle contracts
         run: bash native/scripts/test-update-check-status.sh
+      - name: Non-blocking dictation HUD contracts
+        run: bash native/scripts/test-hud-interaction.sh

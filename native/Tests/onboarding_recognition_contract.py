@@ -271,6 +271,7 @@ subprocess.run(
     [
         "swiftc",
         str(root / "native/Sources/OpenVoiceFlow/DictationLifecycle.swift"),
+        str(root / "native/Sources/OpenVoiceFlow/HUDPresentationPolicy.swift"),
         str(scratch / "Probe.swift"),
         "-o",
         str(scratch / "probe"),

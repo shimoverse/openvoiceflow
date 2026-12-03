@@ -102,7 +102,10 @@ final class Counters {
 enum HUDState { case result(tail:String) }
 final class HUD {
     var notices:[String]=[]
-    func show(_ state:HUDState,autoHideAfter:Double = 6) { if case let .result(tail)=state { notices.append(tail) } }
+    var dwells:[Double]=[]
+    func show(_ state:HUDState,autoHideAfter:Double = 6) {
+        if case let .result(tail)=state { notices.append(tail); dwells.append(autoHideAfter) }
+    }
 }
 @MainActor final class AppController {
     struct Take { let id:UUID; let settings:FixtureSettings }
@@ -126,6 +129,7 @@ final class HUD {
         require(c.historyStore.rows.isEmpty && c.usageCounters.count==0 && c.analyticsClient.calls==0 && c.settings.firstUseDate==nil && c.lastTranscript==nil,
             "copyAvailable marked insertion/first success/history before explicit Copy")
         require(c.lifecycle.pending.count==1 && c.hud.notices.last!.contains("ready to copy"),"pending text/accurate notice missing")
+        require(c.hud.dwells.last! <= 2.5,"copy fallback feedback must clear promptly")
         let item=c.lifecycle.pending[0]
         NSPasteboard.general.succeeds=false
         c.copyPending(item)
@@ -134,6 +138,7 @@ final class HUD {
         NSPasteboard.general.succeeds=true
         c.copyPending(item)
         require(c.historyStore.rows==[item.text] && c.usageCounters.count==1 && c.analyticsClient.calls==1 && c.settings.firstUseDate != nil && c.lastTranscript==item.text,"explicit Copy must complete exactly once")
+        require(c.hud.dwells.last! <= 1,"successful Copy receipt must clear quickly")
         c.copyPending(item)
         require(c.usageCounters.count==1 && c.analyticsClient.calls==1,"repeated Copy double-counted a take")
         c.lifecycle.removePending(item.id)
@@ -154,6 +159,7 @@ final class HUD {
         let pasted=AppController(); Paster.result = .pasteDispatched
         _ = await pasted.probe()
         require(pasted.usageCounters.count==1 && pasted.analyticsClient.calls==1 && pasted.lastTranscript=="synthetic text","paste dispatch did not complete")
+        require(pasted.hud.dwells.last! <= 1,"paste-dispatched receipt must clear quickly")
         pasted.copyPending(pasted.lifecycle.pending[0])
         require(pasted.usageCounters.count==1,"copy after dispatch double-counted")
         let privateTake=AppController(); privateTake.settings.shareAnalytics=false
@@ -176,6 +182,7 @@ if __name__ == "__main__":
         [
             "swiftc",
             str(root / "native/Sources/OpenVoiceFlow/DictationLifecycle.swift"),
+            str(root / "native/Sources/OpenVoiceFlow/HUDPresentationPolicy.swift"),
             str(scratch / "Probe.swift"),
             "-o",
             str(scratch / "probe"),

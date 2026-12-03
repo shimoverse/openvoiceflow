@@ -35,7 +35,20 @@ struct Settings {
 }
 enum NativeRewrite { static let available = true }
 @MainActor final class AppController {
-    var settings = Settings()
+    var settings = Settings() {
+        didSet {
+            if !preserveActiveTakeDuringCloudTransition &&
+                (oldValue.backend != settings.backend ||
+                 oldValue.cleanupModelOverride != settings.cleanupModelOverride) {
+                invalidateDictation()
+            }
+        }
+    }
+    var preserveActiveTakeDuringCloudTransition = false
+    var isRecording = false
+    var isWorking = false
+    var invalidations = 0
+    func invalidateDictation() { invalidations += 1; isRecording = false; isWorking = false }
     var lastError: String?
     var cloudStatusMessage: String?
     var cloudChecking = false
@@ -139,6 +152,44 @@ typealias RewriteRecoveryIssue = FakeIssue
         existing.beginCloudKeyEdit(for: .openai)
         guard existing.settings.backend == .openai && existing.settings.pausedCloudBackend == nil else {
             print("FAIL: editing and reverting an uncommitted key stranded the validated provider off")
+            exit(1)
+        }
+        existing.isRecording = true
+        let priorInvalidations = existing.invalidations
+        existing.chooseBackend(.openai)
+        guard existing.isRecording && existing.settings.backend == .openai &&
+              existing.invalidations == priorInvalidations && !existing.cloudChecking else {
+            print("FAIL: rechecking the already-active provider discarded a live recording")
+            exit(1)
+        }
+        existing.provideCloudKey("synthetic-test-only", for: .openai)
+        guard existing.isRecording && existing.settings.backend == .openai &&
+              existing.invalidations == priorInvalidations && !existing.cloudChecking else {
+            print("FAIL: submitting an unchanged key discarded a live recording")
+            exit(1)
+        }
+        existing.isRecording = false; existing.isWorking = true
+        existing.chooseBackend(.openai)
+        guard existing.isWorking && existing.invalidations == priorInvalidations else {
+            print("FAIL: rechecking the active provider cancelled in-progress transcription or delivery")
+            exit(1)
+        }
+        let pendingActivation = AppController()
+        var heldActivation: CheckedContinuation<FakeReason?, Never>?
+        pendingActivation.keyRead = { _ in "synthetic-test-only" }
+        pendingActivation.validateCloudProvider = { _, _, _ in
+            await withCheckedContinuation { heldActivation = $0 }
+        }
+        pendingActivation.chooseBackend(.openai)
+        for _ in 0..<30 where heldActivation == nil { try? await Task.sleep(for: .milliseconds(20)) }
+        guard let heldActivation else { print("FAIL: provider check did not start"); exit(1) }
+        pendingActivation.isRecording = true // Raw take began while the model check was pending.
+        let beforeActivation = pendingActivation.invalidations
+        heldActivation.resume(returning: nil)
+        for _ in 0..<30 where pendingActivation.cloudChecking { try? await Task.sleep(for: .milliseconds(20)) }
+        guard pendingActivation.settings.backend == .openai && pendingActivation.isRecording &&
+              pendingActivation.invalidations == beforeActivation else {
+            print("FAIL: model-check completion discarded a raw take recorded during validation")
             exit(1)
         }
         let entry = AppController()

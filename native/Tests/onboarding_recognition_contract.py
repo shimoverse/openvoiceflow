@@ -54,7 +54,7 @@ enum RewriteMode { case humanProse; var label:String { "Human" } }
 struct DictationCapture { let settings:FixtureSettings; let mode:RewriteMode; let style:FixtureStyle }
 enum RewriteRouting { static func resolve(bundleID:String?,settings:FixtureSettings)->RewriteMode { .humanProse } }
 struct FixtureSettings {
-    var language="en"; var backend=Backend.none; var pausedCloudBackend:Backend?; var pausedCloudReason:String?; var style=FixtureStyle.default
+    var language="en"; var backend=Backend.none; var pausedCloudBackend:Backend?; var pausedCloudReason:String?; var cleanupModelOverride=""; var style=FixtureStyle.default
 """,
 )
 fixture = fixture.replace(
@@ -82,6 +82,15 @@ fixture = fixture.replace(
     func probeASR() async {
         prepareTake(destination:DictationDestination(appName:"Onboarding"),configuration:nil)
         await process([0],take:take!,generation:dictationGeneration,selection:modelSelectionGeneration)
+    }
+    func startOverlappingTake() {
+        prepareTake(destination:DictationDestination(appName:"New take"),configuration:nil)
+        isRecording=true
+    }
+    func completeOverlappingTake() async {
+        guard let take else { return }
+        isRecording=false
+        await process([0],take:take,generation:dictationGeneration,selection:modelSelectionGeneration)
     }""",
 )
 fixture = fixture.replace(
@@ -92,6 +101,20 @@ fixture = fixture.replace(
     """    var lastError:String?; var partialTranscript:String?
     @Published var lastTranscript:String?
     @Published var lastRecognizedText:String?""",
+)
+fixture = fixture.replace(
+    "    var settings=FixtureSettings()",
+    """    var settings=FixtureSettings() {
+        didSet {
+            if !preserveActiveTakeDuringCloudTransition &&
+                (oldValue.backend != settings.backend || oldValue.cleanupModelOverride != settings.cleanupModelOverride) {
+                invalidateDictation()
+            }
+        }
+    }
+    var preserveActiveTakeDuringCloudTransition=false
+    var isRecording=false
+    func invalidateDictation() { lifecycle.invalidate(); isRecording=false }""",
 )
 fixture = fixture.replace("__CONTROLLER_MEMBERS__", controller_members)
 fixture = fixture.replace(
@@ -116,7 +139,9 @@ struct RewriteOutcome { let text:String; let reason:RewriteFailure? }
 enum CleanupFactory { static func make(_ settings:FixtureSettings)->Int { 0 } }
 enum RewriteEngine {
     static var nextFailure:RewriteFailure?
+    static var calls=0
     static func run(_ raw:String,style:FixtureStyle,context:String,mode:RewriteMode,provider:Int) async ->RewriteOutcome {
+        calls += 1
         if let reason=nextFailure { return .init(text:raw,reason:reason) }
         return .init(text:raw+" (rewritten)",reason:nil)
     }
@@ -202,6 +227,26 @@ enum DT { static var settle:Animation { .default } }
         require(billing.settings.backend == .none && billing.settings.pausedCloudBackend == .openai &&
                 billing.rewriteIssue?.reason == .insufficientCredits && billing.events == ["delivery", "recovery"],
                 "provider billing failure must switch cleanup off and present recovery AFTER raw delivery")
+        let overlap=AppController(); overlap.settings.backend = .openai
+        Paster.result = .pasteDispatched
+        RewriteEngine.nextFailure = .insufficientCredits
+        var newerID:UUID?
+        Paster.onDelivery = {
+            overlap.events.append("delivery")
+            overlap.startOverlappingTake()
+            newerID=overlap.take?.id
+        }
+        overlap.onRecoveryIssue = { _ in overlap.events.append("recovery") }
+        await overlap.probeASR()
+        require(overlap.settings.backend == .none && overlap.settings.pausedCloudBackend == .openai &&
+                overlap.events == ["delivery", "recovery"] && overlap.lifecycle.pending.first?.completed == true &&
+                overlap.lifecycle.current == newerID && overlap.isRecording,
+                "a new take during the paste wait must not lose an already-confirmed persistent provider failure")
+        overlap.isRecording=false; Paster.onDelivery=nil
+        let cloudCalls=RewriteEngine.calls
+        await overlap.completeOverlappingTake()
+        require(RewriteEngine.calls == cloudCalls && overlap.lifecycle.pending.first?.text == overlap.transcriber.text,
+                "new take captured before cloud pause must use raw speech, not retry the failed provider")
         let local=AppController(); local.settings.backend = .onDevice
         RewriteEngine.nextFailure = .unavailable
         Paster.onDelivery = { local.events.append("delivery") }

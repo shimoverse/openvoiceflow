@@ -49,6 +49,15 @@ providers = next(line.strip() for line in text.splitlines() if "static let clean
 assert "controller.provideCloudKey(" in members and "controller.beginCloudKeyEdit(" in members, (
     "Settings must validate a completed key instead of only storing every keystroke"
 )
+assert "guard !controller.isRecording && !controller.isWorking else { return }" in member(
+    "private var cloudModelBinding:"
+), "model edits must not discard an active take before the controller can reject a recheck"
+assert members.count(".disabled(controller.isRecording || controller.isWorking)") >= 2, (
+    "key and model inputs must be unavailable during active dictation"
+)
+assert "!controller.isRecording && !controller.isWorking" in member(
+    "private func submitCloudKey("
+), "key submission must not mark an unattempted draft as checked during recording"
 fixture = r"""
 import AppKit
 import SwiftUI
@@ -57,6 +66,8 @@ import ApplicationServices
 @MainActor final class FixtureController: ObservableObject {
     @Published var settings: Settings
     @Published var cloudChecking = false
+    @Published var isRecording = false
+    @Published var isWorking = false
     @Published var cloudStatusMessage: String?
     var validationCalls = 0
     init() { var value = Settings(); value.backend = .onDevice; settings = value }

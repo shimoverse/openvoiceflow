@@ -1485,6 +1485,7 @@ struct DashboardView: View {
                         SecureField("Paste your key", text: $apiKeyDraft)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 230)
+                            .disabled(controller.isRecording || controller.isWorking)
                             .focused($apiKeyFocused)
                             .onChange(of: apiKeyDraft) { _, new in
                                 guard new != loadedAPIKey else { return }
@@ -1495,7 +1496,8 @@ struct DashboardView: View {
                             }
                             .onSubmit { submitCloudKey() }
                         Button("Check & enable") { submitCloudKey() }
-                            .disabled(controller.cloudChecking || apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(controller.cloudChecking || controller.isRecording || controller.isWorking ||
+                                      apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
                 settingsRow("Model (optional)") {
@@ -1503,6 +1505,11 @@ struct DashboardView: View {
                               text: cloudModelBinding)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 230)
+                        .disabled(controller.isRecording || controller.isWorking)
+                }
+                if controller.isRecording || controller.isWorking {
+                    Text("Finish this dictation before checking a new key or model.")
+                        .font(.caption).foregroundStyle(ink2)
                 }
                 if controller.settings.pausedCloudBackend != nil {
                     Text("AI cleanup is off until this key and model check succeeds. Raw dictation still works.")
@@ -1538,7 +1545,8 @@ struct DashboardView: View {
     }
     private func submitCloudKey() {
         let backend = configuredRewriteBackend
-        guard backend.needsAPIKey, !controller.cloudChecking else { return }
+        guard backend.needsAPIKey, !controller.cloudChecking,
+              !controller.isRecording && !controller.isWorking else { return }
         loadedAPIKey = apiKeyDraft
         controller.provideCloudKey(apiKeyDraft, for: backend)
     }
@@ -1630,6 +1638,7 @@ struct DashboardView: View {
 
     private var cloudModelBinding: Binding<String> {
         Binding(get: { controller.settings.cleanupModelOverride }, set: { model in
+            guard !controller.isRecording && !controller.isWorking else { return }
             guard model != controller.settings.cleanupModelOverride else { return }
             let backend = configuredRewriteBackend
             controller.settings.cleanupModelOverride = model

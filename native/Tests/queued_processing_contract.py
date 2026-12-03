@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Production release/retry methods mark work before scheduling async processing."""
+import importlib.util
+import subprocess
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "completion", Path(__file__).with_name("dictation_completion_contract.py")
+)
+assert spec and spec.loader
+h = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(h)
+source = (root / "native/Sources/OpenVoiceFlow/AppController.swift").read_text()
+methods = "\n".join(
+    h.member(name, source=source)
+    for name in ("private func stopAndProcess()", "private func retryLastTranscription()")
+)
+scratch = root / ".build/cloud-recheck-lifecycle"
+scratch.mkdir(parents=True, exist_ok=True)
+fixture = r"""
+import Foundation
+struct Destination { func validatedAtRelease() -> Self { self } }
+struct Settings {}
+struct Mode {}
+struct Style {}
+struct Take {
+    let id: UUID
+    let destination: Destination
+    let settings: Settings
+    let mode: Mode
+    let style: Style
+    let context: String
+}
+final class Audio { func stop() -> [Float] { [0.1] } }
+enum HUDState { case tooShort, transcribing }
+final class HUD {
+    func hide() {}
+    func show(_ state: HUDState) {}
+}
+@MainActor final class AppController {
+    var isRecording = true
+    var isWorking = false
+    var maxRecordTask: Task<Void, Never>?
+    var partialTask: Task<Void, Never>?
+    var dictationTask: Task<Void, Never>?
+    var lastSamples: [Float] = []
+    var lastSpeechSeconds: Double = 0
+    var pressTime = Date().addingTimeInterval(-1)
+    var minSpeakSeconds: Double { 0.5 }
+    var take: Take?
+    var lastTake: Take?
+    var lifecycle = DictationLifecycle()
+    var dictationGeneration = 0
+    var modelSelectionGeneration = 0
+    var lastRecognizedText: String?
+    let audio = Audio()
+    let hud = HUD()
+    func recoverProduced() {}
+    func process(_ samples: [Float], take: Take, generation: Int, selection: Int) async {}
+    __METHODS__
+    func release() { stopAndProcess() }
+    func retry() { retryLastTranscription() }
+}
+@main struct Probe {
+    @MainActor static func main() {
+        let released = AppController()
+        released.take = Take(id: released.lifecycle.begin(), destination: .init(),
+                             settings: .init(), mode: .init(), style: .init(), context: "")
+        released.release()
+        precondition(released.isWorking && released.dictationTask != nil,
+                     "release must mark processing before returning to the UI event loop")
+        let retry = AppController()
+        retry.isRecording = false
+        retry.lastSamples = [0.1]
+        retry.lastTake = Take(id: retry.lifecycle.begin(), destination: .init(),
+                              settings: .init(), mode: .init(), style: .init(), context: "")
+        retry.retry()
+        precondition(retry.isWorking && retry.dictationTask != nil,
+                     "retry must mark processing before returning to the UI event loop")
+        print("PASS: release and retry atomically mark processing before async transcription")
+    }
+}
+""".replace("__METHODS__", methods)
+(scratch / "Probe.swift").write_text(fixture)
+subprocess.run(
+    ["swiftc", "-parse-as-library", str(root / "native/Sources/OpenVoiceFlow/DictationLifecycle.swift"),
+     str(scratch / "Probe.swift"), "-o", str(scratch / "probe")], check=True
+)
+raise SystemExit(subprocess.run([str(scratch / "probe")]).returncode)

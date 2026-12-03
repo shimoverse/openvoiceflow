@@ -46,6 +46,12 @@ import Foundation
         let keyIssue = gate.failDuringRewrite(.invalidKey, backend: .groq, epoch: active, settings: &settings)
         precondition(keyIssue?.paused == true && settings.backend == .none &&
                      settings.pausedCloudBackend == .groq, "a rejected key must turn AI cleanup off after raw delivery")
+        let oldFailure = gate.epoch
+        let newProvider = gate.begin(.openai, settings: &settings)
+        precondition(gate.finish(.openai, epoch: newProvider, failure: nil, keyStored: true, settings: &settings) == nil)
+        precondition(gate.failDuringRewrite(.invalidKey, backend: .groq, epoch: oldFailure,
+                                            settings: &settings) == nil && settings.backend == .openai,
+                     "a delayed failure from the old provider cannot pause a newer validated choice")
 
         let stale = gate.begin(.openrouter, settings: &settings)
         _ = gate.begin(.none, settings: &settings)

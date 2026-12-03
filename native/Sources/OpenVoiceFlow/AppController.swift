@@ -583,7 +583,15 @@ final class AppController: ObservableObject {
     // MARK: dictation loop
 
     private func startRecording(destination: DictationDestination, configuration: DictationCapture?) {
-        guard !isRecording, pausedUntil == nil, !meetingOperation, !meetingStore.isRecording, !meetingStore.isTranscribing, !meetingStore.isFinalizing else { return }
+        guard isListening, !isRecording, pausedUntil == nil, !meetingOperation,
+              !meetingStore.isRecording, !meetingStore.isTranscribing, !meetingStore.isFinalizing else { return }
+        // The hotkey captures configuration before its main-queue callback. An
+        // Off choice, model change, or stop must not revive that older take.
+        if let captured = configuration?.settings {
+            guard captured.backend == settings.backend,
+                  captured.cleanupModelOverride == settings.cleanupModelOverride,
+                  captured.whisperModel == settings.whisperModel else { return }
+        }
         dictationTask?.cancel()
         dictationTask = nil
         dictationGeneration += 1

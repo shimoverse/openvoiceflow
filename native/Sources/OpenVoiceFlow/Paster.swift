@@ -2,23 +2,34 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 
-enum DeliveryStatus: Equatable { case pasteDispatched, copyAvailable, targetChanged }
+enum DeliveryStatus: Equatable {
+    case pasteDispatched, copyAvailable, targetChanged, fieldUnverified, accessibilityMissing
+
+    init(_ failure: DestinationFailure) {
+        switch failure {
+        case .targetChanged: self = .targetChanged
+        case .fieldUnverified: self = .fieldUnverified
+        case .accessibilityMissing: self = .accessibilityMissing
+        }
+    }
+}
 
 /// Owns the final serialized transaction; tests inject clipboard/focus boundaries.
 @MainActor final class SafeDelivery {
     private var busy = false
-    func deliver(expectedClipboard: Int, current: () -> Bool, targetMatches: () -> Bool,
+    func deliver(expectedClipboard: Int, current: () -> Bool, targetStatus: () -> DeliveryStatus?,
                  clipboardVersion: () -> Int, prepare: () -> Int?, dispatch: () -> Bool,
                  restore: () -> Void, wait: () async -> Void) async -> DeliveryStatus {
         guard !busy, current() else { return .copyAvailable }
-        guard targetMatches() else { return .targetChanged }
+        if let failure = targetStatus() { return failure }
         guard clipboardVersion() == expectedClipboard else { return .copyAvailable }
         busy = true
         defer { busy = false }
         guard let ownership = prepare() else { return .copyAvailable }
-        guard targetMatches(), current(), clipboardVersion() == ownership else {
+        let failure = targetStatus()
+        guard failure == nil, current(), clipboardVersion() == ownership else {
             if clipboardVersion() == ownership { restore() }
-            return .targetChanged
+            return failure ?? .targetChanged
         }
         guard dispatch() else {
             if clipboardVersion() == ownership { restore() }
@@ -93,7 +104,7 @@ struct PasteboardWriteResult { let written: Bool; let ownership: Int }
         let clipboard = clipboard ?? SystemDictationPasteboard()
         var saved: [[NSPasteboard.PasteboardType: Data]] = []
         return await delivery.deliver(expectedClipboard: target.clipboardVersion, current: isCurrent,
-            targetMatches: { target.matchesFocusedField(using: access) }, clipboardVersion: { clipboard.changeCount },
+            targetStatus: { target.deliveryFailure(using: access).map(DeliveryStatus.init) }, clipboardVersion: { clipboard.changeCount },
             prepare: {
                 guard let snapshot = clipboard.snapshot() else { return nil }
                 saved = snapshot

@@ -791,11 +791,13 @@ final class AppController: ObservableObject {
         switch status {
         case .pasteDispatched: notice = "\(label) — paste dispatched"
         case .copyAvailable: notice = "\(label) ready to copy"
-        case .targetChanged: notice = "\(label) ready to copy — target unverified"
+        case .targetChanged: notice = "\(label) ready to copy — focus changed during dictation. Use Copy in Review results to paste manually."
+        case .fieldUnverified: notice = "\(label) ready to copy — this editor could not be verified for automatic paste. Use Copy in Review results."
+        case .accessibilityMissing: notice = "\(label) ready to copy — OpenVoiceFlow needs Accessibility access. In System Settings → Privacy & Security → Accessibility, turn on OpenVoiceFlow; if already on, turn it off and on. Use Copy before restarting: pending results disappear when you quit."
         }
         let current = lifecycle.isCurrent(take.id) && !Task.isCancelled
-        // Dispatch is an honest completion even if a new take starts during the
-        // clipboard wait. Retain it privately; never overwrite the new take's HUD.
+        // A dispatched paste command is recorded even if a new take starts during
+        // the clipboard wait. It is not proof of insertion. Keep the result private.
         guard current || status == .pasteDispatched else { return }
         lifecycle.recover(text, operation: take.id, notice: notice, appName: destination.appName)
         if status == .pasteDispatched { completePending(take.id, updateTranscript: current) }
@@ -816,9 +818,9 @@ final class AppController: ObservableObject {
         if updateTranscript { lastTranscript = result.text }
     }
 
-    /// The last five words of what landed, ellipsised when truncated — proof
-    /// rather than a receipt. Falls back to a count when the user has asked not
-    /// to have their text echoed.
+    /// The last five words of a result, ellipsised when truncated; this is
+    /// transcription feedback, not proof of insertion. Falls back to a count
+    /// when the user has asked not to have their text echoed.
     static func tail(of text: String, words: Int, echo: Bool) -> String {
         guard echo else { return words == 1 ? "1 word" : "\(words.grouped) words" }
         let parts = text.split(whereSeparator: \.isWhitespace)
@@ -826,8 +828,8 @@ final class AppController: ObservableObject {
         return "…" + parts.suffix(5).joined(separator: " ")
     }
 
-    /// Stamp the two "first time" dates once, on the first dictation that
-    /// actually worked.
+    /// Stamp the two "first time" dates once, on the first recorded Copy or
+    /// paste dispatch (which does not independently prove insertion).
     private func markFirstSuccess() {
         var changed = false
         if settings.firstUseDate == nil {

@@ -19,7 +19,10 @@ enum RewriteRouting {
     }
 }
 
-enum RewriteFailure: String, Error { case off, missingKey, unavailable, contextOverflow, timeout, providerError, malformedResponse, suspiciousOutput, cancelled }
+enum RewriteFailure: String, Error {
+    case off, missingKey, invalidKey, accessDenied, insufficientCredits, invalidModel, badRequest, rateLimited
+    case unavailable, contextOverflow, timeout, providerError, malformedResponse, storageUnavailable, suspiciousOutput, cancelled
+}
 struct RewriteOutcome {
     let text: String
     let reason: RewriteFailure?

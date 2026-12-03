@@ -17,6 +17,11 @@ struct Settings: Codable, Equatable {
             onDeviceRewrite = newValue == .onDevice
         }
     }
+    /// The cloud choice remains editable while the active backend is Off.
+    /// Older releases ignore these fields and still see backend=none, so a
+    /// downgrade cannot silently reactivate a rejected API key.
+    var pausedCloudBackend: Backend? = nil
+    var pausedCloudReason: String? = nil
     var whisperModel: String = "base.en"
     var language: String = "en"
     var style: Style = .default
@@ -69,7 +74,7 @@ struct Settings: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case storedBackend = "backend"
-        case onDeviceRewrite, hotkey, whisperModel, language, style, rewriteMode, appRewriteModes
+        case onDeviceRewrite, pausedCloudBackend, pausedCloudReason, hotkey, whisperModel, language, style, rewriteMode, appRewriteModes
         case autoPaste, soundFeedback, launchAtLogin, loginItemMigrated, liveTranscript, showInDock, didOnboard
         case maxRecordingSeconds, cleanupModelOverride, automaticUpdates, hotkeyLearnedAt, echoInsertedText
         case firstUseDate, shareAnalytics, csatNextPromptAt, csatSubmittedAt
@@ -95,6 +100,8 @@ struct Settings: Codable, Equatable {
         if decodedBackend == .none, (try? c.decode(Bool.self, forKey: .onDeviceRewrite)) == true {
             backend = .onDevice
         }
+        pausedCloudBackend = backend == .none ? (try? c.decode(Backend.self, forKey: .pausedCloudBackend)) : nil
+        pausedCloudReason = pausedCloudBackend == nil ? nil : (try? c.decode(String.self, forKey: .pausedCloudReason))
         whisperModel = try c.decodeIfPresent(String.self, forKey: .whisperModel) ?? "base.en"
         language = try c.decodeIfPresent(String.self, forKey: .language) ?? "en"
         style = try c.decodeIfPresent(Style.self, forKey: .style) ?? .default
@@ -172,19 +179,25 @@ enum Backend: String, Codable, CaseIterable {
 enum Keychain {
     private static let service = "app.openvoiceflow.apikeys"
 
-    static func setKey(_ key: String?, for backend: Backend) {
-        let account = backend.rawValue
+    @discardableResult
+    static func setKey(_ key: String?, for backend: Backend) -> Bool {
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: backend.rawValue,
         ]
-        SecItemDelete(base as CFDictionary)
-        guard let key, !key.isEmpty, let data = key.data(using: .utf8) else { return }
+        guard let key, !key.isEmpty else {
+            let status = SecItemDelete(base as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        guard let data = key.data(using: .utf8) else { return false }
+        let status = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
         var add = base
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(add as CFDictionary, nil)
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
     static func key(for backend: Backend) -> String? {

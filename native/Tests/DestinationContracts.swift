@@ -39,6 +39,50 @@ private final class SyntheticClipboard: DictationPasteboard {
             await Paster.deliver("synthetic dictation", to: target, isCurrent: { true }, access: access,
                 clipboard: clipboard, sendCommandV: { dispatches += 1; return true }, wait: {})
         }
+        var transientReads = 0
+        let flaky = DestinationAccess(frontmost: { front }, focused: { _ in
+            transientReads += 1
+            return transientReads == 1 ? nil : focused
+        })
+        let recovered = event().captureFocusedFieldAtStart(using: flaky).validatedAtRelease(using: flaky)
+        precondition(recovered.matchesFocusedField(using: access), "transient missing AX focus at start must recover while the same app and field remain focused")
+        var releaseReads = 0
+        let flakyRelease = DestinationAccess(frontmost: { front }, focused: { _ in
+            releaseReads += 1
+            return releaseReads == 1 ? nil : focused
+        })
+        let releasedAfterRetry = event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: flakyRelease)
+        precondition(releasedAfterRetry.matchesFocusedField(using: access) && releaseReads >= 2,
+            "transient AX focus loss at release must recover only when the original field remains focused")
+        var finalReads = 0
+        let flakyFinal = DestinationAccess(frontmost: { front }, focused: { _ in
+            finalReads += 1
+            return finalReads == 1 ? nil : focused
+        })
+        precondition(releasedAfterRetry.matchesFocusedField(using: flakyFinal) && finalReads >= 2,
+            "final pre-dispatch focus check must also retry one transient miss")
+        var changedFieldReads = 0
+        let changedFieldAfterRetry = DestinationAccess(frontmost: { front }, focused: { _ in
+            changedFieldReads += 1
+            return changedFieldReads == 1 ? nil : DestinationFocus(window: window, field: secondField,
+                role: "AXTextField", subrole: nil, editable: true, enabled: true)
+        })
+        let wrongField = event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: changedFieldAfterRetry)
+        precondition(wrongField.deliveryFailure(using: access) == .targetChanged && changedFieldReads == 2,
+            "a different field after a transient release miss must fail sticky")
+        var appRetryReads = 0
+        let changedAppDuringRetry = DestinationAccess(frontmost: { front }, focused: { _ in
+            appRetryReads += 1; front = DestinationApplication(bundleID: "qa.other", processID: 9000)
+            return nil
+        })
+        let wrongApp = event().captureFocusedFieldAtStart(using: changedAppDuringRetry)
+        precondition(wrongApp.deliveryFailure(using: access) == .targetChanged && appRetryReads == 1,
+            "do not retry AX lookup when the frontmost app changed")
+        front = app
+        focused = DestinationFocus(window: window, field: firstField, role: "AXTextArea", subrole: nil, editable: true, enabled: nil)
+        let ordinaryTextView = event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access)
+        precondition(ordinaryTextView.matchesFocusedField(using: access), "editable text area without AXEnabled must remain eligible")
+        focused = DestinationFocus(window: window, field: firstField, role: "AXTextField", subrole: nil, editable: true, enabled: true)
         let captured = event().captureFocusedFieldAtStart(using: access)
         let stable = captured.validatedAtRelease(using: access)
         let result = await deliver(stable)
@@ -46,6 +90,22 @@ private final class SyntheticClipboard: DictationPasteboard {
             print("FAIL: stable accepted-start field must dispatch and preserve clipboard"); exit(1)
         }
         print("PASS: stable same-app/window/field dispatches through production Paster")
+        let missingAccess = DestinationAccess(frontmost: { front }, focused: { _ in
+            preconditionFailure("revoked access must not read the focused field")
+        }, trusted: { false })
+        let beforeRevoked = clipboard.changeCount
+        let revoked = await Paster.deliver("synthetic dictation", to: stable, isCurrent: { true }, access: missingAccess,
+            clipboard: clipboard, sendCommandV: { dispatches += 1; return true }, wait: {})
+        precondition(revoked == .accessibilityMissing && clipboard.changeCount == beforeRevoked && dispatches == 1,
+            "revoked Accessibility after release must report a distinct recoverable status without mutating clipboard")
+        var trustReads = 0
+        let revokedDuringLookup = DestinationAccess(frontmost: { front }, focused: { _ in nil }, trusted: {
+            trustReads += 1
+            return trustReads != 2
+        })
+        let interrupted = event().captureFocusedFieldAtStart(using: revokedDuringLookup)
+        precondition(interrupted.deliveryFailure(using: access) == .accessibilityMissing,
+            "a transient Accessibility loss during AX lookup needs the permission-recovery reason, not focus changed")
 
         var pending = DictationLifecycle()
         func blocked(_ target: DictationDestination, _ label: String) async {
@@ -66,13 +126,19 @@ private final class SyntheticClipboard: DictationPasteboard {
         await blocked(event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access), "secure field")
         focused = DestinationFocus(window: window, field: firstField, role: "AXTextField", subrole: nil, editable: false, enabled: true)
         await blocked(event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access), "noneditable field")
+        focused = DestinationFocus(window: window, field: firstField, role: "AXTextArea", subrole: nil, editable: true, enabled: false)
+        await blocked(event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access), "explicitly disabled field")
         focused = nil
-        await blocked(event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access), "denied/unverifiable AX")
+        let unreadable = event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access)
+        let unreadableStatus = await deliver(unreadable)
+        precondition(unreadableStatus == .fieldUnverified && clipboard.changeCount == beforeRevoked && dispatches == 1,
+            "unreadable focused field must report field-unverified without dispatch")
+        pending.recover("synthetic dictation", operation: UUID(), notice: "Ready to copy")
         front = DestinationApplication(bundleID: "qa.other", processID: 9000)
         let queryCount = queries
         await blocked(event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access), "different event/start app")
         precondition(queries == queryCount, "do not inspect a different app's field")
-        precondition(pending.pending.count == 7 && pending.pending.allSatisfy { $0.text == "synthetic dictation" })
+        precondition(pending.pending.count == 8 && pending.pending.allSatisfy { $0.text == "synthetic dictation" })
         print("PASS: changed/secure/noneditable/unverifiable targets retain Copy without clipboard mutation; failed release stays failed")
 
         front = app

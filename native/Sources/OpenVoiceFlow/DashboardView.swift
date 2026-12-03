@@ -466,9 +466,9 @@ struct DashboardView: View {
             if !controller.lifecycle.pending.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Dictation results").font(.headline)
-                    Text("All session results are kept until you dismiss them or quit. Waiting results have not been copied or paste-dispatched; completed results remain available to copy again.").font(.caption)
+                    Text("All session results are kept until you dismiss them or quit. Waiting results have not been copied or paste-dispatched; copied or dispatched results remain available to copy again.").font(.caption)
                     ForEach(controller.lifecycle.pending) { item in
-                        DisclosureGroup("\(item.completed ? "Completed" : "Waiting for Copy") · \(item.notice)") {
+                        DisclosureGroup("\(item.completed ? "Copied or paste dispatched" : "Waiting for Copy") · \(item.notice)") {
                             ScrollView { Text(item.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 160)
                             HStack {
                                 Button("Copy") { controller.copyPending(item) }

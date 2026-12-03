@@ -108,13 +108,54 @@ struct OpenAICompatibleCleanup: CleanupProvider {
 
         let (data, response) = try await transport(req)
         guard data.count <= maxResponseBytes else { throw RewriteFailure.malformedResponse }
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw RewriteFailure.providerError
-        }
+        guard let http = response as? HTTPURLResponse else { throw RewriteFailure.providerError }
+        guard (200..<300).contains(http.statusCode) else { throw Self.classify(http.statusCode, data: data) }
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw RewriteFailure.malformedResponse }
         let cleaned = backend == .anthropic ? parseAnthropic(json) : parseOpenAI(json)
         guard let cleaned = cleaned?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty else { throw RewriteFailure.malformedResponse }
         return cleaned
+    }
+
+    /// An explicit key-entry/Retry probe. It uses the selected model and a
+    /// fixed, harmless input—not dictation or personal context. Providers may
+    /// bill a few tokens; callers must not run this on every keystroke/launch.
+    func validateConfiguration() async -> RewriteFailure? {
+        guard !apiKey.isEmpty else { return .missingKey }
+        var req = URLRequest(url: endpoint)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 10
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any]
+        if backend == .anthropic {
+            req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            body = ["model": model, "max_tokens": 8, "system": "Reply with OK.",
+                    "messages": [["role": "user", "content": "OK"]]]
+        } else {
+            req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            body = ["model": model, "max_tokens": 8,
+                    "messages": [["role": "user", "content": "Reply with OK."]]]
+        }
+        do {
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, response) = try await transport(req)
+            guard data.count <= maxResponseBytes else { return .malformedResponse }
+            guard let http = response as? HTTPURLResponse else { return .providerError }
+            guard (200..<300).contains(http.statusCode) else { return Self.classify(http.statusCode, data: data) }
+            guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .malformedResponse }
+            // A very small output budget can legitimately truncate the reply.
+            // HTTP success plus the provider's response envelope proves this key,
+            // account and selected model accepted the request—not rewrite quality.
+            if backend == .anthropic {
+                guard json["content"] is [[String: Any]] else { return .malformedResponse }
+            } else {
+                guard json["choices"] is [[String: Any]] else { return .malformedResponse }
+            }
+            return nil
+        } catch is CancellationError { return .cancelled }
+        catch let reason as RewriteFailure { return reason }
+        catch let error as URLError where error.code == .timedOut { return .timeout }
+        catch { return .providerError }
     }
 
     private func parseOpenAI(_ json: [String: Any]?) -> String? {
@@ -122,6 +163,29 @@ struct OpenAICompatibleCleanup: CleanupProvider {
     }
     private func parseAnthropic(_ json: [String: Any]?) -> String? {
         ((json?["content"] as? [[String: Any]])?.first?["text"]) as? String
+    }
+    /// Interpret only bounded provider error *codes*, never a freeform error
+    /// message that could echo a key, dictated text, or account details.
+    private static func classify(_ status: Int, data: Data) -> RewriteFailure {
+        let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let error = payload?["error"] as? [String: Any]
+        let declaredCode = error?["code"] as? String
+        let rawCode = (declaredCode?.isEmpty == false ? declaredCode : nil) ?? (error?["type"] as? String) ?? ""
+        let code = rawCode.count <= 64 ? rawCode.lowercased() : ""
+        let creditCodes = ["insufficient_quota", "insufficient_credits", "credits_exhausted", "payment_required"]
+        if status == 402 || ([403, 429].contains(status) && creditCodes.contains(code)) {
+            return .insufficientCredits
+        }
+        switch status {
+        case 401: return .invalidKey
+        case 403: return .accessDenied
+        case 404: return .invalidModel
+        case 429: return .rateLimited
+        case 400 where ["model_not_found", "model_unavailable", "invalid_model", "model_deprecated"].contains(code):
+            return .invalidModel
+        case 400: return .badRequest
+        default: return .providerError
+        }
     }
 }
 

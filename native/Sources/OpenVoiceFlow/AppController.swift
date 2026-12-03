@@ -114,6 +114,21 @@ final class AppController: ObservableObject {
     }
     @Published private(set) var lifecycle = DictationLifecycle()
     @Published private(set) var modeSummary = "Raw transcript — rewriting off"
+    @Published private(set) var rewriteIssue: RewriteRecoveryIssue?
+    var onRecoveryIssue: ((RewriteRecoveryIssue) -> Void)?
+    var onRecoveryResolved: (() -> Void)?
+    private var cloudGate = CloudRewriteGate()
+    @Published private(set) var cloudStatusMessage: String?
+    @Published private(set) var cloudChecking = false
+    private var validationTask: Task<Void, Never>?
+    var keyRead: (Backend) -> String? = { Keychain.key(for: $0) }
+    var keyWrite: (String, Backend) -> Bool = { key, backend in
+        let saved = Keychain.setKey(key.isEmpty ? nil : key, for: backend)
+        return saved && (key.isEmpty ? Keychain.key(for: backend) == nil : Keychain.key(for: backend) == key)
+    }
+    var validateCloudProvider: (Backend, String, String) async -> RewriteFailure? = { backend, key, model in
+        await OpenAICompatibleCleanup(backend: backend, apiKey: key, modelOverride: model).validateConfiguration()
+    }
     private struct Take {
         let id: UUID
         let destination: DictationDestination
@@ -138,11 +153,115 @@ final class AppController: ObservableObject {
     }
     func dismissPending(_ id: UUID) { lifecycle.removePending(id) }
     func chooseBackend(_ backend: Backend) {
-        guard settings.selectRewriteBackend(backend, available: NativeRewrite.available) else {
+        guard backend != .onDevice || NativeRewrite.available else {
             lastError = "On-device rewrite unavailable. Enable Apple Intelligence on a supported Mac; rewriting remains unchanged."
             return
         }
+        validationTask?.cancel()
+        let recheckingActiveCloud = backend.needsAPIKey && settings.backend == backend
+        let epoch = cloudGate.begin(backend, settings: &settings)
         settings.save()
+        rewriteIssue = nil
+        cloudChecking = false
+        lastError = nil
+        if backend.needsAPIKey {
+            let key = keyRead(backend) ?? ""
+            guard !key.isEmpty else {
+                let issue = cloudGate.finish(backend, epoch: epoch, failure: .missingKey,
+                                             keyStored: false, settings: &settings)
+                settings.save()
+                cloudStatusMessage = "Enter an API key to enable AI cleanup. Raw dictation remains on."
+                rewriteIssue = issue
+                if let issue { onRecoveryIssue?(issue) }
+                return
+            }
+            runCloudValidation(key, for: backend, epoch: epoch, storeNew: false,
+                               previouslyValidated: recheckingActiveCloud)
+        } else {
+            cloudStatusMessage = nil
+            onRecoveryResolved?()
+        }
+    }
+    private func runCloudValidation(_ key: String, for backend: Backend, epoch: Int, storeNew: Bool,
+                                    previouslyValidated: Bool = false) {
+        validationTask?.cancel()
+        cloudChecking = true
+        cloudStatusMessage = "Checking API key and selected model…"
+        let model = settings.cleanupModelOverride
+        validationTask = Task { [weak self] in
+            guard let self else { return }
+            let failure = await validateCloudProvider(backend, key, model)
+            guard !Task.isCancelled, epoch == cloudGate.epoch,
+                  settings.pausedCloudBackend == backend else { return }
+            let matchesSavedKey = keyRead(backend) == key
+            let stored = failure == nil ? (storeNew ? keyWrite(key, backend) : matchesSavedKey)
+                                        : (!storeNew && matchesSavedKey)
+            let issue = cloudGate.finish(backend, epoch: epoch, failure: failure,
+                                         keyStored: stored, previouslyValidated: previouslyValidated,
+                                         settings: &settings)
+            settings.save()
+            cloudChecking = false
+            if let issue {
+                cloudStatusMessage = issue.paused
+                    ? "\(issue.title). AI cleanup is off; raw dictation still works."
+                    : "\(issue.title). The previous key stays on; this check can be retried later."
+                rewriteIssue = issue
+                onRecoveryIssue?(issue)
+            } else {
+                cloudStatusMessage = "Key and model accepted — AI cleanup on."
+                rewriteIssue = nil
+                onRecoveryResolved?()
+            }
+        }
+    }
+    /// Editing an active cloud key keeps the saved key in use until a new key
+    /// is submitted. Pending setup stays raw; partial drafts are never saved
+    /// or sent to a provider.
+    func beginCloudKeyEdit(for backend: Backend) {
+        guard backend.needsAPIKey else { return }
+        validationTask?.cancel()
+        if settings.backend == backend {
+            cloudStatusMessage = "Your saved key stays active until the new key is checked."
+            return
+        }
+        let changed = settings.backend != .none || settings.pausedCloudBackend != backend || settings.pausedCloudReason != nil
+        _ = cloudGate.begin(backend, settings: &settings)
+        if changed { settings.save() }
+        cloudChecking = false
+        cloudStatusMessage = "Enter the complete API key to check it. Raw dictation remains on."
+        rewriteIssue = nil
+    }
+    /// One bounded, potentially metered check after key entry or explicit
+    /// Retry. Failed drafts never replace a previously saved working key.
+    func provideCloudKey(_ key: String, for backend: Backend) {
+        guard backend.needsAPIKey else { return }
+        validationTask?.cancel()
+        let savedKey = keyRead(backend)
+        let recheckingActiveCloud = !key.isEmpty && settings.backend == backend && savedKey == key
+        let epoch = cloudGate.begin(backend, settings: &settings)
+        settings.save()
+        guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            let removed = keyWrite("", backend)
+            let issue = cloudGate.finish(backend, epoch: epoch, failure: removed ? .missingKey : .storageUnavailable,
+                                         keyStored: false, settings: &settings)
+            settings.save()
+            cloudChecking = false
+            cloudStatusMessage = removed
+                ? "API key removed. Enter a new key to enable AI cleanup; raw dictation remains on."
+                : "Could not remove the API key. Unlock Keychain and try again; AI cleanup remains off."
+            rewriteIssue = issue
+            if let issue { onRecoveryIssue?(issue) }
+            return
+        }
+        runCloudValidation(key, for: backend, epoch: epoch, storeNew: savedKey != key,
+                           previouslyValidated: recheckingActiveCloud)
+    }
+    func presentPausedCloudRecovery() {
+        guard let backend = settings.pausedCloudBackend, backend.needsAPIKey else { return }
+        let reason = RewriteFailure(rawValue: settings.pausedCloudReason ?? "") ?? .missingKey
+        let issue = RewriteRecoveryIssue(backend: backend, reason: reason, paused: true)
+        rewriteIssue = issue
+        onRecoveryIssue?(issue)
     }
     func setRewriteMode(_ mode: RewriteMode, for bundleID: String?) {
         // This action is app-scoped. Unknown/self must never become a global edit.
@@ -464,7 +583,15 @@ final class AppController: ObservableObject {
     // MARK: dictation loop
 
     private func startRecording(destination: DictationDestination, configuration: DictationCapture?) {
-        guard !isRecording, pausedUntil == nil, !meetingOperation, !meetingStore.isRecording, !meetingStore.isTranscribing, !meetingStore.isFinalizing else { return }
+        guard isListening, !isRecording, pausedUntil == nil, !meetingOperation,
+              !meetingStore.isRecording, !meetingStore.isTranscribing, !meetingStore.isFinalizing else { return }
+        // The hotkey captures configuration before its main-queue callback. An
+        // Off choice, model change, or stop must not revive that older take.
+        if let captured = configuration?.settings {
+            guard captured.backend == settings.backend,
+                  captured.cleanupModelOverride == settings.cleanupModelOverride,
+                  captured.whisperModel == settings.whisperModel else { return }
+        }
         dictationTask?.cancel()
         dictationTask = nil
         dictationGeneration += 1
@@ -595,6 +722,7 @@ final class AppController: ObservableObject {
                 await deliver(expansion, take: take, destination: destination, label: "Snippet expansion")
                 return
             }
+            let cloudEpoch = cloudGate.epoch
             let outcome: RewriteOutcome
             if take.settings.backend == .none {
                 outcome = RewriteOutcome(text: raw, reason: .off)
@@ -604,8 +732,17 @@ final class AppController: ObservableObject {
                     mode: take.mode, provider: CleanupFactory.make(take.settings))
             }
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
-            let label = outcome.reason == .off ? "Raw transcript" : outcome.reason != nil ? "Rewrite unavailable — raw transcript" : take.mode.label
+            let label: String
+            if let reason = outcome.reason, reason != .off {
+                let issue = RewriteRecoveryIssue(backend: take.settings.backend, reason: reason, paused: reason.pausesCloud)
+                label = "\(issue.title) — raw transcript"
+            } else {
+                label = outcome.reason == .off ? "Raw transcript" : take.mode.label
+            }
             await deliver(outcome.text, take: take, destination: destination, label: label)
+            if let reason = outcome.reason {
+                handleRewriteFailure(reason, backend: take.settings.backend, epoch: cloudEpoch, takeID: take.id)
+            }
         } catch {
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
             log.error("dictation failed") // Provider errors may contain dictated text; never log them.
@@ -616,6 +753,32 @@ final class AppController: ObservableObject {
             }
             hud.show(.error(.timeout))
         }
+    }
+
+    /// A recovery window cannot take focus until the guarded raw paste/Copy
+    /// transaction finishes. A stale provider failure cannot override a newer
+    /// key, selected provider, or cancelled take.
+    private func handleRewriteFailure(_ reason: RewriteFailure, backend: Backend, epoch: Int, takeID: UUID) {
+        guard lifecycle.isCurrent(takeID), !Task.isCancelled, backend != .none,
+              reason != .off, reason != .cancelled else { return }
+        let issue: RewriteRecoveryIssue
+        if backend.needsAPIKey {
+            guard let cloudIssue = cloudGate.failDuringRewrite(reason, backend: backend, epoch: epoch,
+                                                               settings: &settings) else { return }
+            issue = cloudIssue
+        } else {
+            guard settings.backend == backend else { return }
+            let paused = reason == .unavailable
+            if paused {
+                settings.backend = .none
+                settings.pausedCloudBackend = nil
+                settings.pausedCloudReason = nil
+            }
+            issue = RewriteRecoveryIssue(backend: backend, reason: reason, paused: paused)
+        }
+        settings.save()
+        rewriteIssue = issue
+        onRecoveryIssue?(issue)
     }
 
     private func deliver(_ text: String, take: Take, destination: DictationDestination, label: String) async {

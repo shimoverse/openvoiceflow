@@ -37,12 +37,18 @@ members = "\n".join(
     member(s)
     for s in [
         "@ViewBuilder private var cleanupCard:",
+        "private var configuredRewriteBackend:",
+        "private func submitCloudKey(",
         "private func providerLabel(",
         "private var backendBinding:",
+        "private var cloudModelBinding:",
         "private func bind<V>",
     ]
 )
 providers = next(line.strip() for line in text.splitlines() if "static let cleanupProviders:" in line)
+assert "controller.provideCloudKey(" in members and "controller.beginCloudKeyEdit(" in members, (
+    "Settings must validate a completed key instead of only storing every keystroke"
+)
 fixture = r"""
 import AppKit
 import SwiftUI
@@ -50,9 +56,14 @@ import ApplicationServices
 
 @MainActor final class FixtureController: ObservableObject {
     @Published var settings: Settings
+    @Published var cloudChecking = false
+    @Published var cloudStatusMessage: String?
+    var validationCalls = 0
     init() { var value = Settings(); value.backend = .onDevice; settings = value }
     func chooseBackend(_ backend: Backend) { settings.backend = backend }
     func setRewriteMode(_ mode: RewriteMode, for id: String?) {}
+    func beginCloudKeyEdit(for backend: Backend) { settings.backend = .none; settings.pausedCloudBackend = backend }
+    func provideCloudKey(_ key: String, for backend: Backend) { validationCalls += 1 }
 }
 struct FixtureCounters {
     enum Event { case cleanupBackendChanged }
@@ -61,6 +72,8 @@ struct FixtureCounters {
 struct SettingsProbe: View {
     @ObservedObject var controller: FixtureController
     @State private var apiKeyDraft = ""
+    @State private var loadedAPIKey = ""
+    @FocusState private var apiKeyFocused: Bool
     let usageCounters = FixtureCounters()
     var ink2: Color { .secondary }
     __PROVIDERS__
@@ -107,7 +120,38 @@ struct SettingsProbe: View {
             visit(raw as! AXUIElement)
             // One provider + one default-mode picker; per-app disclosure is closed.
             guard popupCount == 2 else { print("FAIL: rendered cleanup card has \(popupCount) popup pickers; expected exactly provider + mode (2)"); finish(1) }
-            print("PASS REAL-MAC: production cleanup card renders one provider and one mode picker")
+            controller.settings.backend = .none
+            controller.settings.pausedCloudBackend = .openai
+            try? await Task.sleep(for: .milliseconds(250))
+            var labels: [String] = []
+            var count = 0
+            func collect(_ element: AXUIElement) {
+                count += 1
+                guard count <= 2000 else { return }
+                for attr in [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute] {
+                    var value: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(element, attr as CFString, &value) == .success,
+                       let string = value as? String { labels.append(string) }
+                }
+                var children: CFTypeRef?
+                if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children) == .success,
+                   let children = children as? [AXUIElement] { children.forEach(collect) }
+            }
+            collect(raw as! AXUIElement)
+            for expected in ["Paste your key", "Check & enable", "AI cleanup is off", "may consume API credits"] {
+                guard labels.contains(where: { $0.contains(expected) }) else {
+                    print("FAIL: paused provider has no actionable key check: \(expected)"); finish(1)
+                }
+            }
+            controller.settings.pausedCloudReason = "insufficientCredits"
+            try? await Task.sleep(for: .milliseconds(150))
+            labels = []; count = 0
+            collect(raw as! AXUIElement)
+            guard labels.contains(where: { $0.contains("API credits unavailable") }) &&
+                  labels.contains(where: { $0.contains("billing") }) else {
+                print("FAIL: restarting with paused cleanup hides the saved credit problem and fix"); finish(1)
+            }
+            print("PASS REAL-MAC: production cleanup card renders one provider/mode picker and an actionable paused cloud setup")
             finish(0)
         }
     }
@@ -149,6 +193,7 @@ files = [
         "HotkeyEngine",
         "CleanupProvider",
         "RewriteRouting",
+        "CloudRewriteGate",
         "NativeRewrite",
         "DictationDestination",
         "DictationCapture",

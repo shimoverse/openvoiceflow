@@ -22,6 +22,22 @@ import Foundation
 @main struct Probe {
     static func main() throws {
         precondition(Settings().backend == .none, "New installs must stay raw")
+        var paused = Settings()
+        paused.backend = .none
+        paused.pausedCloudBackend = .openai
+        paused.pausedCloudReason = "insufficientCredits"
+        paused.shareAnalytics = false
+        let pausedData = try JSONEncoder().encode(paused)
+        let restoredPaused = try JSONDecoder().decode(Settings.self, from: pausedData)
+        precondition(restoredPaused == paused && restoredPaused.backend == .none,
+                     "a failed cloud setup must remain off while retaining the provider and safe reason")
+        let previousRelease = try JSONDecoder().decode(OldSettings.self, from: pausedData)
+        precondition(previousRelease.backend == .none && !previousRelease.shareAnalytics,
+                     "downgrading must never reactivate failed cloud cleanup or lose privacy opt-outs")
+        let oldSaved = try JSONEncoder().encode(previousRelease)
+        let afterDowngrade = try JSONDecoder().decode(Settings.self, from: oldSaved)
+        precondition(afterDowngrade.backend == .none && !afterDowngrade.shareAnalytics,
+                     "old release round trip must remain raw and private")
         var current = Settings()
         current.backend = .onDevice
         current.shareAnalytics = false

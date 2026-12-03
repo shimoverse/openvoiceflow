@@ -29,6 +29,8 @@ struct DashboardView: View {
     @State private var showShare = false
     @ObservedObject private var modelPreparation: ModelPreparationStatus
     @State private var apiKeyDraft = ""       // mirrors the Keychain key for the selected backend
+    @State private var loadedAPIKey = ""     // prevents a programmatic refresh from retesting the key
+    @FocusState private var apiKeyFocused: Bool
     @State private var showDeleteHistory = false
     @State private var leaderboardNameDraft: String
     @State private var leaderboardNameValidationError: String?
@@ -1477,33 +1479,68 @@ struct DashboardView: View {
                 .font(.caption).foregroundStyle(ink2)
             Text(NativeRewrite.available ? "Apple on-device rewrite is available (opt-in)." : "Apple on-device rewrite unavailable on this Mac. Off remains raw.")
                 .font(.caption).foregroundStyle(ink2)
-            if controller.settings.backend != .none {
-                if controller.settings.backend.needsAPIKey {
-                    settingsRow("API key") {
+            if configuredRewriteBackend.needsAPIKey {
+                settingsRow("API key") {
+                    HStack(spacing: 8) {
                         SecureField("Paste your key", text: $apiKeyDraft)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 230)
+                            .focused($apiKeyFocused)
                             .onChange(of: apiKeyDraft) { _, new in
-                                Keychain.setKey(new, for: controller.settings.backend)
+                                guard new != loadedAPIKey else { return }
+                                controller.beginCloudKeyEdit(for: configuredRewriteBackend)
                             }
-                    }
-                    settingsRow("Model (optional)") {
-                        TextField(
-                            CleanupFactory.defaultModel(for: controller.settings.backend),
-                            text: bind(\.cleanupModelOverride)
-                        )
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 230)
-                    }
-                } else if controller.settings.backend == .ollama {
-                    settingsRow("Endpoint") {
-                        Text("localhost:11434 · fully local").foregroundStyle(ink2)
+                            .onChange(of: apiKeyFocused) { _, focused in
+                                if !focused && apiKeyDraft != loadedAPIKey { submitCloudKey() }
+                            }
+                            .onSubmit { submitCloudKey() }
+                        Button("Check & enable") { submitCloudKey() }
+                            .disabled(controller.cloudChecking || apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
-            } else {
+                settingsRow("Model (optional)") {
+                    TextField(CleanupFactory.defaultModel(for: configuredRewriteBackend),
+                              text: cloudModelBinding)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 230)
+                }
+                if controller.settings.pausedCloudBackend != nil {
+                    Text("AI cleanup is off until this key and model check succeeds. Raw dictation still works.")
+                        .font(.caption).foregroundStyle(ink2)
+                    if let code = controller.settings.pausedCloudReason,
+                       let reason = RewriteFailure(rawValue: code) {
+                        let issue = RewriteRecoveryIssue(backend: configuredRewriteBackend, reason: reason, paused: true)
+                        Text("\(issue.title). \(issue.guidance)")
+                            .font(.caption).foregroundStyle(ink2)
+                    }
+                }
+                if let status = controller.cloudStatusMessage {
+                    Text(status).font(.caption).foregroundStyle(ink2)
+                }
+                Text("Finish entering the key with Return, leave the field, or choose Check & enable. The check sends one small provider request and may consume API credits; no dictated words are sent.")
+                    .font(.caption).foregroundStyle(ink2)
+                if !loadedAPIKey.isEmpty {
+                    Text("To remove the saved key, clear this field and press Return or leave it.")
+                        .font(.caption).foregroundStyle(ink2)
+                }
+            } else if configuredRewriteBackend == .ollama {
+                settingsRow("Endpoint") {
+                    Text("localhost:11434 · fully local").foregroundStyle(ink2)
+                }
+            } else if configuredRewriteBackend == .none {
                 settingsRow("Raw transcript — rewriting off") { EmptyView() }
             }
         }
+    }
+
+    private var configuredRewriteBackend: Backend {
+        controller.settings.pausedCloudBackend ?? controller.settings.backend
+    }
+    private func submitCloudKey() {
+        let backend = configuredRewriteBackend
+        guard backend.needsAPIKey, !controller.cloudChecking else { return }
+        loadedAPIKey = apiKeyDraft
+        controller.provideCloudKey(apiKeyDraft, for: backend)
     }
 
     private func providerLabel(_ b: Backend) -> String {
@@ -1538,7 +1575,9 @@ struct DashboardView: View {
     }
 
     private func reloadAPIKeyDraft() {
-        apiKeyDraft = Keychain.key(for: controller.settings.backend) ?? ""
+        let backend = configuredRewriteBackend
+        loadedAPIKey = backend.needsAPIKey ? (Keychain.key(for: backend) ?? "") : ""
+        apiKeyDraft = loadedAPIKey
     }
 
     // MARK: bindings
@@ -1589,13 +1628,22 @@ struct DashboardView: View {
                 set: { modelPreparation.choose($0, controller: controller) })
     }
 
+    private var cloudModelBinding: Binding<String> {
+        Binding(get: { controller.settings.cleanupModelOverride }, set: { model in
+            guard model != controller.settings.cleanupModelOverride else { return }
+            let backend = configuredRewriteBackend
+            controller.settings.cleanupModelOverride = model
+            controller.chooseBackend(.none)
+            controller.beginCloudKeyEdit(for: backend)
+            controller.settings.save()
+        })
+    }
     private var backendBinding: Binding<Backend> {
         Binding(
-            get: { controller.settings.backend },
+            get: { configuredRewriteBackend },
             set: { b in
                 controller.chooseBackend(b)
                 usageCounters.record(.cleanupBackendChanged)
-                controller.settings.save()
                 reloadAPIKeyDraft()
             }
         )

@@ -57,6 +57,7 @@ struct OpenVoiceFlowApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = AppController()
     private var onboardingWindow: NSWindow?
+    private var rewriteRecoveryWindow: NSPanel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // First thing, before anything else stands up: if this is a launch
@@ -67,6 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // triggered, in which case the install DMG may still be mounted —
         // sweep it away rather than leave a stray disk-image icon.
         FirstLaunchRelocator.ejectStaleInstallVolumesIfAny()
+        controller.onRecoveryIssue = { [weak self] issue in self?.showRewriteRecovery(issue) }
+        controller.onRecoveryResolved = { [weak self] in self?.rewriteRecoveryWindow?.orderOut(nil) }
         // The app launches as an accessory (LSUIElement) so the dashboard scene
         // stays dormant; promoting to .regular here adds the Dock icon without
         // auto-presenting that window. Settings ▸ Show in Dock flips it back.
@@ -132,6 +135,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         onboardingWindow = window
+    }
+
+    private func showRewriteRecovery(_ issue: RewriteRecoveryIssue) {
+        let panel = rewriteRecoveryWindow ?? NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 400),
+            styleMask: [.titled, .closable, .nonactivatingPanel],
+            backing: .buffered, defer: false
+        )
+        panel.title = "AI cleanup needs attention"
+        panel.isReleasedWhenClosed = false
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.contentView = NSHostingView(rootView: RewriteRecoveryPanelHost(
+            controller: controller, issue: issue,
+            onDismiss: { [weak self] in self?.rewriteRecoveryWindow?.orderOut(nil) }
+        ))
+        panel.center()
+        rewriteRecoveryWindow = panel
+        // Delivery has finished. A nonactivating panel is visible without
+        // stealing the editor's focus or pretending a paste was inserted.
+        panel.orderFrontRegardless()
+    }
+}
+
+private struct RewriteRecoveryPanelHost: View {
+    @ObservedObject var controller: AppController
+    let issue: RewriteRecoveryIssue
+    let onDismiss: () -> Void
+    var body: some View {
+        RewriteRecoveryView(issue: issue, checking: controller.cloudChecking,
+                            modelOverride: controller.settings.cleanupModelOverride,
+                            onCheck: { key, model in
+            if let model, model != controller.settings.cleanupModelOverride {
+                controller.settings.cleanupModelOverride = model
+                controller.settings.save()
+            }
+            if let key { controller.provideCloudKey(key, for: issue.backend) }
+            else { controller.chooseBackend(issue.backend) }
+        }, onDismiss: onDismiss)
     }
 }
 
@@ -207,6 +249,10 @@ private struct MenuContent: View {
         Divider()
 
         RewriteModeMenu(controller: controller, tracker: controller.rewriteTargets)
+        if let paused = controller.settings.pausedCloudBackend {
+            Text("AI cleanup paused — \(cleanupLabel(paused))")
+            Button("Fix AI cleanup…") { controller.presentPausedCloudRecovery() }
+        }
         if !controller.lifecycle.pending.isEmpty {
             Button("Review results / Copy…") { openWindow(id: "dictation-results") }
         }
@@ -238,7 +284,7 @@ private struct MenuContent: View {
         }
 
         // 8. Cleanup picker (design order: on-device first).
-        Menu("Cleanup — \(cleanupLabel(controller.settings.backend))") {
+        Menu(cleanupMenuTitle) {
             ForEach([Backend.onDevice, .ollama, .anthropic, .openai, .groq, .openrouter, .none], id: \.self) { backend in
                 Button {
                     controller.chooseBackend(backend)
@@ -290,8 +336,16 @@ private struct MenuContent: View {
         if controller.isWorking {
             return "On-device transcription"
         }
+        if controller.settings.pausedCloudBackend != nil { return "Raw dictation · AI cleanup paused" }
         if !controller.isListening { return "Check Setup & Permissions below" }
         return "Hold \(controller.settings.hotkey.glyph) to dictate"
+    }
+
+    private var cleanupMenuTitle: String {
+        if let paused = controller.settings.pausedCloudBackend {
+            return "Cleanup — Paused (\(cleanupLabel(paused)))"
+        }
+        return "Cleanup — \(cleanupLabel(controller.settings.backend))"
     }
 
     private func cleanupLabel(_ backend: Backend) -> String {

@@ -33,7 +33,8 @@ view_members = "\n".join(
     for s in ("private var spokenText:", "private func completeFill()", "private func advanceToPayoff()")
 )
 controller_members = "\n".join(
-    h.member(s) for s in ("private func prepareTake(", "private func process(", "private func recoverProduced()")
+    h.member(s, optional=s == "private func handleRewriteFailure(")
+    for s in ("private func prepareTake(", "private func process(", "private func recoverProduced()", "private func handleRewriteFailure(")
 )
 fixture = h.fixture.split("@main struct Probe {")[0]
 fixture = fixture.replace("import Foundation", "import Foundation\nimport SwiftUI\nimport Combine", 1)
@@ -47,13 +48,13 @@ fixture = fixture.replace(
 )
 fixture = fixture.replace(
     "struct FixtureSettings {",
-    """enum Backend { case none, onDevice }
+    """enum Backend { case none, onDevice, openai; var needsAPIKey:Bool { self == .openai } }
 enum FixtureStyle { case `default` }
 enum RewriteMode { case humanProse; var label:String { "Human" } }
 struct DictationCapture { let settings:FixtureSettings; let mode:RewriteMode; let style:FixtureStyle }
 enum RewriteRouting { static func resolve(bundleID:String?,settings:FixtureSettings)->RewriteMode { .humanProse } }
 struct FixtureSettings {
-    var language="en"; var backend=Backend.none; var style=FixtureStyle.default
+    var language="en"; var backend=Backend.none; var pausedCloudBackend:Backend?; var pausedCloudReason:String?; var style=FixtureStyle.default
 """,
 )
 fixture = fixture.replace(
@@ -73,6 +74,8 @@ fixture = fixture.replace(
     var take:Take?
     let transcriber=FixtureTranscriber()
     var dictationGeneration=0; var modelSelectionGeneration=0; var isWorking=false; var modeSummary=""
+    var cloudGate=FixtureCloudGate(); var rewriteIssue:FixtureIssue?; var onRecoveryIssue:((FixtureIssue)->Void)?
+    var events:[String]=[]
     let profileStore=ContextStore(); let dictionaryStore=ContextStore(); let snippetStore=SnippetStore(); let log=FixtureLog()
     func snippetHints()->String { "" }
     __CONTROLLER_MEMBERS__
@@ -101,11 +104,27 @@ struct ContextStore { let promptFragment="" }
 struct SnippetStore { func match(_ raw:String)->String? { nil } }
 struct FixtureLog { func error(_ text:String) {} }
 enum WhistleError:Error { case unsupportedLanguage }
-enum RewriteFailure { case off }
+enum RewriteFailure { case off, insufficientCredits, unavailable, cancelled; var pausesCloud:Bool { self == .insufficientCredits } }
 struct RewriteOutcome { let text:String; let reason:RewriteFailure? }
 enum CleanupFactory { static func make(_ settings:FixtureSettings)->Int { 0 } }
 enum RewriteEngine {
-    static func run(_ raw:String,style:FixtureStyle,context:String,mode:RewriteMode,provider:Int) async ->RewriteOutcome { .init(text:raw,reason:.off) }
+    static var nextFailure:RewriteFailure?
+    static func run(_ raw:String,style:FixtureStyle,context:String,mode:RewriteMode,provider:Int) async ->RewriteOutcome { .init(text:raw,reason:nextFailure) }
+}
+struct FixtureIssue {
+    let reason:RewriteFailure
+    init(reason:RewriteFailure) { self.reason=reason }
+    init(backend:Backend,reason:RewriteFailure,paused:Bool) { self.reason=reason }
+    var title:String { reason == .insufficientCredits ? "API credits unavailable" : "Rewrite unavailable" }
+}
+typealias RewriteRecoveryIssue = FixtureIssue
+struct FixtureCloudGate {
+    var epoch=0
+    mutating func failDuringRewrite(_ reason:RewriteFailure,backend:Backend,epoch:Int,settings:inout FixtureSettings)->FixtureIssue? {
+        guard backend == .openai && reason == .insufficientCredits && epoch == self.epoch else { return nil }
+        settings.backend = .none; settings.pausedCloudBackend = backend
+        return FixtureIssue(reason:reason)
+    }
 }
 enum DT { static var settle:Animation { .default } }
 @MainActor final class OnboardingProbe {
@@ -150,6 +169,30 @@ enum DT { static var settle:Animation { .default } }
             require(view.step==3 && !view.helloDone && c.lastRecognizedText==nil,"empty recognition advanced onboarding")
             withExtendedLifetime(subscription) {}
         }
+        let billing=AppController(); billing.settings.backend = .openai
+        Paster.result = .pasteDispatched
+        RewriteEngine.nextFailure = .insufficientCredits
+        Paster.onDelivery = { billing.events.append("delivery") }
+        billing.onRecoveryIssue = { _ in billing.events.append("recovery") }
+        await billing.probeASR()
+        require(billing.lifecycle.pending.first?.completed == true &&
+                billing.historyStore.rows == [billing.transcriber.text],
+                "raw fallback must finish delivery before pausing a failed provider")
+        require(billing.lifecycle.pending.first?.notice.contains("credits unavailable") == true &&
+                billing.lifecycle.pending.first?.notice.contains("raw transcript") == true,
+                "review results must identify the actual provider problem rather than only saying rewrite unavailable")
+        require(billing.settings.backend == .none && billing.settings.pausedCloudBackend == .openai &&
+                billing.rewriteIssue?.reason == .insufficientCredits && billing.events == ["delivery", "recovery"],
+                "provider billing failure must switch cleanup off and present recovery AFTER raw delivery")
+        let local=AppController(); local.settings.backend = .onDevice
+        RewriteEngine.nextFailure = .unavailable
+        Paster.onDelivery = { local.events.append("delivery") }
+        local.onRecoveryIssue = { _ in local.events.append("recovery") }
+        await local.probeASR()
+        require(local.lifecycle.pending.first?.completed == true && local.settings.backend == .none &&
+                local.rewriteIssue?.reason == .unavailable && local.events == ["delivery", "recovery"],
+                "a genuinely unavailable on-device model must pause cleanup after retaining the raw take")
+        Paster.onDelivery = nil; RewriteEngine.nextFailure = nil
         withExtendedLifetime(staleSubscription) {}
         print("PASS: actual ASR/controller → onboarding observer/fill advances without paste or false completion; repeated, stale and empty recognition guarded")
     }

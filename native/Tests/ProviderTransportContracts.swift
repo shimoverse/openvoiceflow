@@ -21,13 +21,33 @@ import Foundation
                 precondition(result.text == raw && result.reason == .suspiciousOutput)
             }
         }
-        for status in [401, 429, 500] {
+        for (status, code, expected) in [
+            (401, "invalid_api_key", "invalidKey"),
+            (401, "insufficient_quota", "invalidKey"),
+            (402, "insufficient_credits", "insufficientCredits"),
+            (403, "permission_denied", "accessDenied"),
+            (404, "model_not_found", "invalidModel"),
+            (400, "invalid_request_error", "badRequest"),
+            (429, "insufficient_quota", "insufficientCredits"),
+            (429, "rate_limit_exceeded", "rateLimited"),
+            (500, "server_error", "providerError"),
+        ] {
             let provider = OpenAICompatibleCleanup(backend: .openai, apiKey: "synthetic-test-only", transport: { request in
-                (Data("private error never displayed".utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+                let error = ["error": ["code": code, "message": "private error never displayed"]]
+                return (try JSONSerialization.data(withJSONObject: error), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
             })
             let result = await RewriteEngine.run(raw, style: .default, context: "", mode: .aiPrompt, provider: provider)
-            precondition(result.text == raw && result.reason == .providerError)
+            precondition(result.text == raw && result.reason?.rawValue == expected,
+                         "HTTP \(status) / \(code) must retain raw and classify safe recovery, not print the provider body")
         }
+        let emptyCode = OpenAICompatibleCleanup(backend: .openai, apiKey: "synthetic-test-only", transport: { request in
+            let response: [String: Any] = ["error": ["code": "", "type": "insufficient_quota", "message": "private error"]]
+            return (try JSONSerialization.data(withJSONObject: response),
+                    HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: nil)!)
+        })
+        let emptyCodeResult = await RewriteEngine.run(raw, style: .default, context: "", mode: .aiPrompt, provider: emptyCode)
+        precondition(emptyCodeResult.reason == .insufficientCredits && emptyCodeResult.text == raw,
+                     "an empty provider code must not hide a structured insufficient-quota type")
         for malformed in ["not json", "{}", "{\"choices\":[]}"] {
             let provider = OpenAICompatibleCleanup(backend: .openai, apiKey: "synthetic-test-only", transport: { request in
                 (Data(malformed.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
@@ -35,6 +55,39 @@ import Foundation
             let result = await RewriteEngine.run(raw, style: .default, context: "", mode: .humanProse, provider: provider)
             if result.reason != .malformedResponse { print("FAIL: malformed response did not retain its typed fallback reason"); exit(1) }
         }
+        for backend in [Backend.openai, .openrouter, .groq, .anthropic] {
+            let provider = OpenAICompatibleCleanup(backend: backend, apiKey: "synthetic-test-only", transport: { request in
+                let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+                precondition(body["max_tokens"] as? Int == 8, "one bounded validation request, not an uncapped rewrite")
+                let encoded = String(decoding: request.httpBody!, as: UTF8.self)
+                precondition(!encoded.contains("referenceData") && !encoded.contains("private dictation"),
+                             "never send a user's dictation or profile to validate a key")
+                let reply: [String: Any] = backend == .anthropic
+                    ? ["content": [["text": "OK"]]]
+                    : ["choices": [["message": ["content": "OK"]]]]
+                return (try JSONSerialization.data(withJSONObject: reply), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            })
+            let validation = await provider.validateConfiguration()
+            precondition(validation == nil,
+                         "a small successful model request must validate the selected provider")
+        }
+        let missingKey = OpenAICompatibleCleanup(backend: .openai, apiKey: "", transport: { _ in
+            preconditionFailure("empty keys must not make a network request")
+        })
+        let missingValidation = await missingKey.validateConfiguration()
+        precondition(missingValidation == .missingKey)
+        let noCredits = OpenAICompatibleCleanup(backend: .openrouter, apiKey: "synthetic-test-only", transport: { request in
+            (Data("{\"error\":{\"message\":\"private provider text\"}}".utf8), HTTPURLResponse(url: request.url!, statusCode: 402, httpVersion: nil, headerFields: nil)!)
+        })
+        let creditValidation = await noCredits.validateConfiguration()
+        precondition(creditValidation?.rawValue == "insufficientCredits",
+                     "preflight must identify no credits without showing a provider's private error body")
+        let shortBudget = OpenAICompatibleCleanup(backend: .openai, apiKey: "synthetic-test-only", transport: { request in
+            let reply: [String: Any] = ["choices": [["message": ["content": NSNull()], "finish_reason": "length"]]]
+            return (try JSONSerialization.data(withJSONObject: reply), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+        let shortValidation = await shortBudget.validateConfiguration()
+        precondition(shortValidation == nil, "a 2xx truncated probe proves access even if eight output tokens yielded no text")
         let ollama = OllamaCleanup(model: "synthetic", transport: { request in
             let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
             precondition(!(body["system"] as! String).contains(hostile))

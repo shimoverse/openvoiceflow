@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   **The relicense is not retroactive.** Versions previously released under the MIT License or under the Personal and Reciprocal Source License 1.0 remain available under the terms that accompanied those copies; those grants cannot be withdrawn. Check the `LICENSE` file in the exact version you use. All third-party dependencies were verified license-compatible with the AGPL-3.0 (MIT, BSD-3-Clause, Apache-2.0, CC0). See [`LICENSING.md`](LICENSING.md) for the plain-language guide.
 
+## [0.6.8] — 2026-12-03
+
+### Added
+- Cloud AI cleanup checks the selected API key and model when you finish entering them. The small check does not include dictated words and may use a few provider tokens. If a key, account, credits, or model need attention, the app explains what happened and how to retry while keeping your raw words available.
+
+### Fixed
+- Automatic paste works again in ordinary editable fields that omit an optional macOS Accessibility status. The app still refuses password, read-only, changed, and unverifiable targets; Review results keeps the text available for Copy. “Paste dispatched” reports the keyboard command, not a claim that the destination inserted the text.
+- A lasting cloud configuration problem pauses AI cleanup until a successful check, while raw dictation continues. A temporary provider failure uses the original words for that take without disabling a previously working key. Key replacement errors preserve the saved Keychain item.
+- Rechecking a key, correcting a model, or receiving an older provider failure no longer discards an active dictation take. A hotkey callback queued before cleanup was turned Off or listening stopped cannot start a stale take.
+
 ## [0.6.7] — 2026-11-30
 
 ### Added

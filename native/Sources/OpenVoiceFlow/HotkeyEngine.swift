@@ -77,6 +77,7 @@ final class HotkeyEngine {
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var isDown = false
+    private var callbackGeneration = 0
 
     private let destinationCapture: () -> DictationDestination
 
@@ -136,6 +137,7 @@ final class HotkeyEngine {
     deinit { stop() }
 
     func stop() {
+        callbackGeneration += 1
         if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
         if let runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
@@ -173,10 +175,12 @@ final class HotkeyEngine {
         isDown = down
         let destination = down ? destinationCapture() : nil
         let configuration = destination.flatMap { captureConfiguration?($0) }
+        let generation = callbackGeneration
         // Capture identity BEFORE the asynchronous callback; never AX-query here.
         DispatchQueue.main.async { [weak self] in
-            if let destination { self?.onPress(destination, configuration) }
-            else { self?.onRelease() }
+            guard let self, self.callbackGeneration == generation else { return }
+            if let destination { self.onPress(destination, configuration) }
+            else { self.onRelease() }
         }
     }
 }

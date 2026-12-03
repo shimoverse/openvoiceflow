@@ -33,6 +33,24 @@ import Foundation
         engine.handle(type: .flagsChanged, event: event)
         await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
         precondition(releases == 1)
+        let restarted = HotkeyEngine(hotkey: .fn, destinationCapture: {
+            DictationDestination(bundleID: "com.hnc.Discord", processID: 123, appName: "Synthetic", clipboardVersion: 7)
+        })
+        var acceptedPresses = 0
+        restarted.onPress = { _, _ in acceptedPresses += 1 }
+        event.flags = .maskSecondaryFn
+        restarted.handle(type: .flagsChanged, event: event)
+        restarted.stop() // A queued press must not survive the old listener.
+        restarted.handle(type: .flagsChanged, event: event) // New listener event before either callback drains.
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        precondition(acceptedPresses == 1, "stop/restart must discard the old press but deliver the new one")
+        event.flags = []
+        restarted.handle(type: .flagsChanged, event: event)
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        event.flags = .maskSecondaryFn
+        restarted.handle(type: .flagsChanged, event: event)
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        precondition(acceptedPresses == 2, "later press after stopping must still be delivered")
         print("PASS: Fn hold/release debounce, event-to-main app switch, immutable backend/mode, unverified field fails closed")
     }
 }

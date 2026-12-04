@@ -28,6 +28,9 @@ struct Settings: Codable, Equatable {
     var rewriteMode: RewriteMode = .automatic
     var appRewriteModes: [String: RewriteMode] = [:]
     var autoPaste: Bool = true
+    /// Explicit opt-in: VS Code may keep rendering its accessibility tree until exit.
+    /// Effective only with autoPaste and existing macOS Accessibility permission.
+    var prepareVSCodeAccessibility: Bool = false
     /// Leave the final (possibly rewritten) dictation on the system clipboard.
     /// Separate from autoPaste: Copy remains useful when no editor is eligible.
     var copyToClipboard: Bool = true
@@ -78,7 +81,7 @@ struct Settings: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case storedBackend = "backend"
         case onDeviceRewrite, pausedCloudBackend, pausedCloudReason, hotkey, whisperModel, language, style, rewriteMode, appRewriteModes
-        case autoPaste, copyToClipboard, soundFeedback, launchAtLogin, loginItemMigrated, liveTranscript, showInDock, didOnboard
+        case autoPaste, prepareVSCodeAccessibility, copyToClipboard, soundFeedback, launchAtLogin, loginItemMigrated, liveTranscript, showInDock, didOnboard
         case maxRecordingSeconds, cleanupModelOverride, automaticUpdates, hotkeyLearnedAt, echoInsertedText
         case firstUseDate, shareAnalytics, csatNextPromptAt, csatSubmittedAt
     }
@@ -111,6 +114,7 @@ struct Settings: Codable, Equatable {
         rewriteMode = (try? c.decode(RewriteMode.self, forKey: .rewriteMode)) ?? .automatic
         appRewriteModes = (try? c.decode([String: RewriteMode].self, forKey: .appRewriteModes)) ?? [:]
         autoPaste = try c.decodeIfPresent(Bool.self, forKey: .autoPaste) ?? true
+        prepareVSCodeAccessibility = try c.decodeIfPresent(Bool.self, forKey: .prepareVSCodeAccessibility) ?? false
         copyToClipboard = try c.decodeIfPresent(Bool.self, forKey: .copyToClipboard) ?? true
         soundFeedback = try c.decodeIfPresent(Bool.self, forKey: .soundFeedback) ?? true
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? true

@@ -113,8 +113,10 @@ Cleanup is **Off by default** — the raw on-device transcript is pasted as-is a
 OpenVoiceFlow asks macOS for these privileges. You grant them in **System Settings → Privacy & Security**, and you can revoke them at any time.
 
 - **Microphone** — to capture audio while you hold the hotkey. Required for dictation.
-- **Accessibility** — to paste the cleaned text into the focused text field (a synthetic ⌘V). The app does not read your screen or the contents of other apps.
+- **Accessibility** — to verify focused-field metadata and paste the cleaned text into the focused text field (a synthetic ⌘V). Optional VS Code preparation uses this existing permission; it grants no new permission. Preparation reads only app identity and requests VS Code's accessibility tree, not screen or field contents.
 - **Input Monitoring** — to detect the global push-to-talk hotkey in every app.
+
+**Prepare VS Code accessibility** is an explicit opt-in, off for new and existing installs unless you enable it in Settings. It runs only while **Paste automatically** is also on and Accessibility permission is already granted. It requests preparation only for the frontmost stable VS Code app (`com.microsoft.VSCode`), at most once per process during an OpenVoiceFlow session. It adds no field-content or clipboard reads. VS Code may expose its accessibility tree to assistive software and use more resources until VS Code exits. Turning either setting off cancels queued preparation; an already-committed request may finish. OpenVoiceFlow never turns the tree off, because other assistive software may rely on it. Preparation does not bypass password-field or focus checks, guarantee immediate readiness, or add support for other Electron apps.
 
 ---
 
@@ -127,6 +129,7 @@ Every privacy-relevant default is a toggle in the app's menu-bar settings. There
 | **Speech engine** | **WhisperKit (`base.en`)** | Select a WhisperKit model, or explicitly download and use Whistle (Beta) on a supported Apple Silicon Mac and language. Switching back to WhisperKit remains available. |
 | **Cleanup backend** | **Off** | Whether — and how — your transcript is cleaned up. Off = raw local transcript; Ollama = local model; OpenRouter (or OpenAI / Anthropic / Groq) = cloud cleanup with your key. |
 | **Auto-learn** | **off** | Reads the focused text field briefly post-paste to learn corrections. |
+| **Prepare VS Code accessibility** | **off** | With automatic paste and existing Accessibility permission, prepare VS Code's accessibility tree. Resource use may remain higher until VS Code exits; turning this off stops queued preparation, not an already-enabled tree. |
 | **Voice commands** | on | Replaces spoken punctuation phrases ("new line", "comma") locally, before any cleanup call. |
 | **Update check (Sparkle)** | on | Checks the signed appcast for a newer build. |
 

@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   **The relicense is not retroactive.** Versions previously released under the MIT License or under the Personal and Reciprocal Source License 1.0 remain available under the terms that accompanied those copies; those grants cannot be withdrawn. Check the `LICENSE` file in the exact version you use. All third-party dependencies were verified license-compatible with the AGPL-3.0 (MIT, BSD-3-Clause, Apache-2.0, CC0). See [`LICENSING.md`](LICENSING.md) for the plain-language guide.
 
+## [0.6.11] — 2026-12-04
+
+### Fixed
+- One rejected or timed-out AI cleanup no longer opens a recurring floating recovery panel. The app keeps and delivers the original words, shows a brief “AI cleanup skipped” receipt when a rewrite is rejected, and leaves cleanup enabled for the next take. A key, account, credits, or model problem that actually pauses cleanup still offers a recovery action.
+
 ## [0.6.10] — 2026-12-03
 
 ### Added

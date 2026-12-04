@@ -183,5 +183,48 @@ private final class SyntheticClipboard: DictationPasteboard {
             print("FAIL: cancellation shortened post-dispatch clipboard consumption wait"); exit(1)
         }
         print("PASS: cancelled dispatch retains dictation for a 75 ms delayed consumer, then restores after the bounded wait")
+        let keepTarget = event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access)
+        let keptClipboard = SyntheticClipboard()
+        var keptDispatches = 0; var keptCopies = 0
+        let kept = await Paster.deliver("final rewritten text", to: keepTarget, isCurrent: { true }, access: access,
+            clipboard: keptClipboard, keepOnClipboard: true, onCopy: { keptCopies += 1 },
+            sendCommandV: { keptDispatches += 1; return true }, wait: {})
+        precondition(kept == .pasteDispatched && keptDispatches == 1 && keptCopies == 1 &&
+                     keptClipboard.text == "final rewritten text",
+                     "default-on copy must retain exactly the finished text after paste dispatch")
+        let newerClipboard = SyntheticClipboard(); var newerCopies = 0
+        let newer = await Paster.deliver("dictated text", to: keepTarget, isCurrent: { true }, access: access,
+            clipboard: newerClipboard, keepOnClipboard: true, onCopy: { newerCopies += 1 },
+            sendCommandV: { true }, wait: {
+                newerClipboard.text = "newer user copy"; newerClipboard.changeCount += 1
+            })
+        precondition(newer == .pasteDispatched && newerCopies == 0 && newerClipboard.text == "newer user copy",
+                     "a newer copy during delivery must win over automatic dictation copy")
+        let disabledClipboard = SyntheticClipboard(); var disabledCopies = 0; var stillEnabled = true
+        let turnedOff = await Paster.deliver("dictated text", to: keepTarget, isCurrent: { true }, access: access,
+            clipboard: disabledClipboard, keepOnClipboard: true, shouldKeep: { stillEnabled },
+            onCopy: { disabledCopies += 1 }, sendCommandV: { true }, wait: { stillEnabled = false })
+        precondition(turnedOff == .pasteDispatched && disabledCopies == 0 && disabledClipboard.text == "user clipboard",
+                     "turning Copy off while paste is in flight must restore the original clipboard")
+        let cancelledClipboard = SyntheticClipboard(); var cancelledCopies = 0; var stillCurrent = true
+        let cancelledAfterDispatch = await Paster.deliver("dictated text", to: keepTarget,
+            isCurrent: { stillCurrent }, access: access, clipboard: cancelledClipboard,
+            keepOnClipboard: true, onCopy: { cancelledCopies += 1 },
+            sendCommandV: { true }, wait: { stillCurrent = false })
+        precondition(cancelledAfterDispatch == .pasteDispatched && cancelledCopies == 0 &&
+                     cancelledClipboard.text == "user clipboard",
+                     "superseding a take during paste wait must restore its owned clipboard")
+        let failedClipboard = SyntheticClipboard(); var failedCopies = 0
+        let failed = await Paster.deliver("dictated text", to: keepTarget, isCurrent: { true }, access: access,
+            clipboard: failedClipboard, keepOnClipboard: true, onCopy: { failedCopies += 1 },
+            sendCommandV: { false }, wait: {})
+        precondition(failed == .copyAvailable && failedCopies == 1 && failedClipboard.text == "dictated text",
+                     "failed paste dispatch may retain the owned clipboard without claiming insertion")
+        let staleClipboard = SyntheticClipboard()
+        let stale = await Paster.deliver("must stay private", to: keepTarget, isCurrent: { false }, access: access,
+            clipboard: staleClipboard, keepOnClipboard: true, sendCommandV: { true }, wait: {})
+        precondition(stale == .copyAvailable && staleClipboard.text == "user clipboard",
+                     "cancelled takes must not auto-copy")
+        print("PASS: opt-in clipboard retention, newer-copy ownership, failed-dispatch copy and stale-take protection")
     }
 }

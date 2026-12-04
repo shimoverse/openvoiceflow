@@ -39,9 +39,13 @@ controller_members = "\n".join(
 fixture = h.fixture.split("@main struct Probe {")[0]
 fixture = fixture.replace("import Foundation", "import Foundation\nimport SwiftUI\nimport Combine", 1)
 fixture = fixture.replace(
-    "struct DictationDestination { let appName: String }",
+    "struct DictationDestination { let appName: String; let clipboardVersion: Int }",
     """struct DictationDestination {
     let appName:String
+    let clipboardVersion:Int
+    init(appName:String,clipboardVersion:Int=NSPasteboard.general.changeCount) {
+        self.appName=appName; self.clipboardVersion=clipboardVersion
+    }
     var bundleID:String? { "synthetic.onboarding" }
     func captureFocusedFieldAtStart()->Self { self }
 }""",
@@ -121,8 +125,8 @@ fixture = fixture.replace(
     "static var result=DeliveryStatus.copyAvailable",
     "static var result=DeliveryStatus.copyAvailable\n    static var delivered:[String]=[]",
 ).replace(
-    "onDelivery?(); return result",
-    "delivered.append(text); onDelivery?(); return result",
+    "        onDelivery?()\n        if keepOnClipboard",
+    "        delivered.append(text)\n        onDelivery?()\n        if keepOnClipboard",
 )
 fixture += r"""
 @MainActor final class FixtureTranscriber {
@@ -179,7 +183,7 @@ enum DT { static var settle:Animation { .default } }
             await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
         }
         for status in [DeliveryStatus.copyAvailable,.targetChanged] {
-            let c=AppController(); let view=OnboardingProbe(c)
+            let c=AppController(); c.settings.copyToClipboard=false; let view=OnboardingProbe(c)
             Paster.result=status
             Paster.delivered=[]
             let subscription=c.$__SIGNAL__.dropFirst().receive(on: DispatchQueue.main).sink { view.onSignalChange($0) }
@@ -193,12 +197,19 @@ enum DT { static var settle:Animation { .default } }
             require(view.step==4 && view.helloDone,"repeated same text must still produce a new recognition signal")
             withExtendedLifetime(subscription) {}
         }
-        let rewritten=AppController(); rewritten.settings.backend = .onDevice
+        let rewritten=AppController(); rewritten.settings.copyToClipboard=false; rewritten.settings.backend = .onDevice
         Paster.result = .targetChanged; Paster.delivered=[]
         await rewritten.probeASR()
         let expected=rewritten.transcriber.text+" (rewritten)"
         require(Paster.delivered==[expected] && rewritten.lifecycle.pending.first?.text==expected,
             "rewriting On did not use the same delivery path and preserve Copy fallback")
+        let copied=AppController(); Paster.result = .fieldUnverified; Paster.delivered=[]
+        _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("prior copy",forType:.string)
+        await copied.probeASR()
+        require(Paster.delivered==[copied.transcriber.text] && NSPasteboard.general.text==copied.transcriber.text &&
+                copied.lastRecognizedText==copied.transcriber.text && copied.lastTranscript==copied.transcriber.text &&
+                copied.lifecycle.pending.first?.completed == true && copied.historyStore.rows==[copied.transcriber.text],
+                "default-on clipboard must receive final raw ASR text even when automatic paste cannot run")
         let stale=AppController(); let staleView=OnboardingProbe(stale)
         let staleSubscription=stale.$__SIGNAL__.dropFirst().receive(on: DispatchQueue.main).sink { staleView.onSignalChange($0) }
         stale.transcriber.onTranscribe={ stale.lifecycle.invalidate() }

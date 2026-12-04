@@ -1289,6 +1289,12 @@ struct DashboardView: View {
                 }
                 settingsToggle("Sounds", isOn: bind(\.soundFeedback))
                 settingsToggle("Paste automatically", isOn: bind(\.autoPaste))
+                settingsToggle("Copy finished dictation to clipboard", isOn: bind(\.copyToClipboard))
+                if controller.settings.copyToClipboard {
+                    Text("Clipboard managers can retain copied dictation. Turn this off for sensitive text.")
+                        .font(.caption).foregroundStyle(ink2)
+                        .padding(.horizontal, 16).padding(.bottom, 9)
+                }
                 settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript))
                 settingsToggle("Start when you log in", isOn: launchAtLoginBinding)
                 settingsToggle("Show in Dock", isOn: showInDockBinding)
@@ -1738,7 +1744,8 @@ struct DashboardView: View {
         HStack {
             Text(label).font(.system(size: 13)).foregroundStyle(ink)
             Spacer()
-            Toggle("", isOn: isOn).toggleStyle(.switch).tint(DT.moss).labelsHidden()
+            Toggle(label, isOn: isOn).toggleStyle(.switch).tint(DT.moss).labelsHidden()
+                .accessibilityLabel(label)
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
     }

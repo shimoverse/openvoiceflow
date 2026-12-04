@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optional **Prepare VS Code accessibility** setting, off by default, helps stable VS Code expose focused-field metadata for automatic paste. It requires automatic paste and existing Accessibility permission. VS Code resource use may increase until it exits; turning the option off cancels queued preparation without disabling a tree other assistive software may need. Password-field and focus checks remain unchanged; immediate readiness and other Electron apps are not guaranteed.
+
 ### Changed
 - **OpenVoiceFlow is now free and open source software under the GNU Affero General Public License v3.0.** The previous OpenVoiceFlow Personal and Reciprocal Source License 1.0 permitted personal use only and required separate written permission for any commercial or organizational use, which meant the project was source-available but not open source. The AGPL-3.0 is an OSI-approved open-source license, so **anyone — including companies — may now use, modify and distribute OpenVoiceFlow at no cost, with no permission to ask for and nothing to buy.** There is one license and no paid tier.
 

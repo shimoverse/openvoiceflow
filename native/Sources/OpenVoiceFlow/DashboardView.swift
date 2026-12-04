@@ -1289,6 +1289,10 @@ struct DashboardView: View {
                 }
                 settingsToggle("Sounds", isOn: bind(\.soundFeedback))
                 settingsToggle("Paste automatically", isOn: bind(\.autoPaste))
+                settingsToggle("Prepare VS Code accessibility", isOn: bind(\.prepareVSCodeAccessibility))
+                Text("Off by default. Prepares VS Code accessibility for automatic paste when Paste automatically is on. Requires existing Accessibility permission; grants no new permission. May increase VS Code resource use until VS Code exits. Turning this off stops pending preparation, but leaves its accessibility tree enabled for other assistive software.")
+                    .font(.caption).foregroundStyle(ink2)
+                    .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Copy finished dictation to clipboard", isOn: bind(\.copyToClipboard))
                 if controller.settings.copyToClipboard {
                     Text("Clipboard managers can retain copied dictation. Turn this off for sensitive text.")

@@ -22,6 +22,9 @@ import Foundation
 @main struct Probe {
     static func main() throws {
         precondition(Settings().backend == .none, "New installs must stay raw")
+        precondition(Settings().copyToClipboard, "New installs must copy finished dictation")
+        let legacyCopy = try JSONDecoder().decode(Settings.self, from: Data(#"{"autoPaste":false}"#.utf8))
+        precondition(legacyCopy.copyToClipboard, "Older settings without the new key must default on")
         var paused = Settings()
         paused.backend = .none
         paused.pausedCloudBackend = .openai
@@ -42,6 +45,7 @@ import Foundation
         current.backend = .onDevice
         current.shareAnalytics = false
         current.autoPaste = false
+        current.copyToClipboard = false
         current.soundFeedback = false
         current.launchAtLogin = false
         current.loginItemMigrated = true
@@ -71,6 +75,7 @@ import Foundation
         }
         let roundTrip = try JSONDecoder().decode(Settings.self, from: encoded)
         precondition(roundTrip == current)
+        precondition(!roundTrip.copyToClipboard, "Off must survive a settings round trip")
         // Old app's deliberate save strips unknown opt-in marker: upgrade stays raw.
         let savedByOld = try JSONEncoder().encode(old)
         let upgraded = try JSONDecoder().decode(Settings.self, from: savedByOld)
@@ -95,6 +100,17 @@ import Foundation
         let directory = support.appendingPathComponent("OpenVoiceFlow")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appendingPathComponent("settings.json")
+        current.save() // Make the off choice durable before an old build strips unknown JSON keys.
+        let copyPreference = directory.appendingPathComponent("clipboard-copy-preference.json")
+        try Data("true".utf8).write(to: copyPreference, options: .atomic)
+        precondition(!Settings.load().copyToClipboard,
+                     "A stale sidecar must not override an explicit off choice in settings.json")
+        let healedCopyPreference = try Data(contentsOf: copyPreference)
+        precondition(healedCopyPreference == Data("false".utf8),
+                     "Loading an explicit off choice must repair the stale sidecar")
+        try JSONEncoder().encode(old).write(to: file, options: .atomic)
+        precondition(!Settings.load().copyToClipboard,
+                     "An older build's save must not re-enable a clipboard privacy opt-out")
         current.backend = .onDevice
         var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as! [String:Any]
         legacy["backend"] = "onDevice"

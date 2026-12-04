@@ -54,13 +54,18 @@ final class NSPasteboard {
     var changeCount = 0
     var writes=0; var succeeds=true
     var text="original user clipboard"
+    var onSnapshot:(()->Void)?
     func clearContents() -> Int { text=""; changeCount+=1; return changeCount }
     func setString(_ text: String, forType: Kind) -> Bool { writes+=1; if succeeds { self.text=text }; return succeeds }
 }
 __COPY_PROTOCOLS__
 @MainActor struct SystemDictationPasteboard: DictationPasteboard {
     var changeCount:Int { NSPasteboard.general.changeCount }
-    func snapshot() -> [[NSPasteboard.PasteboardType:Data]]? { [[.string:Data(NSPasteboard.general.text.utf8)]] }
+    func snapshot() -> [[NSPasteboard.PasteboardType:Data]]? {
+        let saved=[[NSPasteboard.PasteboardType.string:Data(NSPasteboard.general.text.utf8)]]
+        NSPasteboard.general.onSnapshot?()
+        return saved
+    }
     func replace(with text:String) -> PasteboardWriteResult {
         let ownership=NSPasteboard.general.clearContents()
         return .init(written:NSPasteboard.general.setString(text,forType:.string),ownership:ownership)
@@ -71,9 +76,9 @@ __COPY_PROTOCOLS__
     }
 }
 enum DeliveryStatus { case copyAvailable, targetChanged, fieldUnverified, accessibilityMissing, pasteDispatched }
-struct DictationDestination { let appName: String }
+struct DictationDestination { let appName: String; let clipboardVersion: Int }
 struct FixtureSettings {
-    var autoPaste=true; var shareAnalytics=true
+    var autoPaste=true; var copyToClipboard=true; var shareAnalytics=true
     var firstUseDate: Date?; var hotkeyLearnedAt: Date?
     func save() {}
 }
@@ -81,8 +86,15 @@ struct FixtureSettings {
     __COPY_METHOD__
     static var result=DeliveryStatus.copyAvailable
     static var onDelivery: (() -> Void)?
-    static func deliver(_ text:String,to:DictationDestination,isCurrent:()->Bool) async -> DeliveryStatus {
-        onDelivery?(); return result
+    static func deliver(_ text:String,to:DictationDestination,isCurrent:()->Bool,
+                        keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },onCopy:(()->Void)?=nil) async -> DeliveryStatus {
+        onDelivery?()
+        if keepOnClipboard && shouldKeep() && result == .pasteDispatched && isCurrent() {
+            _=NSPasteboard.general.clearContents()
+            _=NSPasteboard.general.setString(text,forType:.string)
+            onCopy?()
+        }
+        return result
     }
 }
 final class History {
@@ -117,14 +129,14 @@ final class HUD {
     __METHODS__
     func probe(_ text:String="synthetic text") async -> UUID {
         let id=lifecycle.begin()
-        await deliver(text,take:Take(id:id,settings:settings),destination:DictationDestination(appName:"Synthetic browser"),label:"Raw transcript")
+        await deliver(text,take:Take(id:id,settings:settings),destination:DictationDestination(appName:"Synthetic browser",clipboardVersion:NSPasteboard.general.changeCount),label:"Raw transcript")
         return id
     }
 }
 @main struct Probe {
     @MainActor static func main() async {
         func require(_ value:Bool,_ message:String) { if !value { print("FAIL: \(message)"); exit(1) } }
-        let c=AppController(); c.settings.autoPaste=false
+        let c=AppController(); c.settings.autoPaste=false; c.settings.copyToClipboard=false
         _ = await c.probe()
         require(c.historyStore.rows.isEmpty && c.usageCounters.count==0 && c.analyticsClient.calls==0 && c.settings.firstUseDate==nil && c.lastTranscript==nil,
             "copyAvailable marked insertion/first success/history before explicit Copy")
@@ -145,20 +157,62 @@ final class HUD {
         let writes=NSPasteboard.general.writes
         c.copyPending(item)
         require(NSPasteboard.general.writes==writes,"stale dismissed Copy still changes clipboard")
-        let blocked=AppController(); Paster.result = .targetChanged
+        let auto=AppController(); auto.settings.autoPaste=false
+        _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("older copy",forType:.string)
+        _ = await auto.probe("final rewritten text")
+        require(NSPasteboard.general.text=="final rewritten text" && auto.historyStore.rows==["final rewritten text"] &&
+                auto.lastTranscript=="final rewritten text" && auto.usageCounters.count==1 &&
+                auto.hud.notices.last!.contains("copied to clipboard") && !auto.hud.notices.last!.contains("ready to copy"),
+                "default-on Copy must finish a take even when automatic paste is off")
+        auto.copyPending(auto.lifecycle.pending[0])
+        require(auto.usageCounters.count==1, "review Copy after automatic copy must not count twice")
+        let newer=AppController(); newer.settings.autoPaste=false
+        NSPasteboard.general.onSnapshot={ NSPasteboard.general.text="newer user copy"; NSPasteboard.general.changeCount+=1 }
+        _ = await newer.probe("must not overwrite")
+        NSPasteboard.general.onSnapshot=nil
+        require(NSPasteboard.general.text=="newer user copy" && newer.usageCounters.count==0 &&
+                newer.lifecycle.pending.count==1 && newer.hud.notices.last!.contains("ready to copy"),
+                "automatic Copy must preserve another copy made during snapshot")
+        let disabledWhileCopying=AppController(); disabledWhileCopying.settings.autoPaste=false
+        NSPasteboard.general.onSnapshot={ disabledWhileCopying.settings.copyToClipboard=false }
+        _ = await disabledWhileCopying.probe("sensitive result")
+        NSPasteboard.general.onSnapshot=nil
+        require(NSPasteboard.general.text=="newer user copy" && disabledWhileCopying.usageCounters.count==0 &&
+                disabledWhileCopying.lifecycle.pending.count==1,
+                "turning Copy off during a snapshot must prevent the clipboard write")
+        let blocked=AppController(); blocked.settings.copyToClipboard=false; Paster.result = .targetChanged
         _ = await blocked.probe()
         require(blocked.historyStore.rows.isEmpty && blocked.settings.firstUseDate==nil && blocked.analyticsClient.calls==0 && blocked.lastTranscript==nil && blocked.lifecycle.pending.count==1,"targetChanged falsely completed")
         require(blocked.lifecycle.pending[0].notice.contains("focus changed") && blocked.lifecycle.pending[0].notice.contains("Copy"),"changed focus needs a specific recovery message")
-        let unavailable=AppController(); Paster.result = .fieldUnverified
+        let unavailable=AppController(); unavailable.settings.copyToClipboard=false; Paster.result = .fieldUnverified
         _ = await unavailable.probe()
         require(unavailable.lifecycle.pending.count==1 && unavailable.lifecycle.pending[0].notice.contains("editor") && unavailable.lifecycle.pending[0].notice.contains("Copy"),"unverifiable editor needs a clear Copy action")
-        let denied=AppController(); Paster.result = .accessibilityMissing
+        let denied=AppController(); denied.settings.copyToClipboard=false; Paster.result = .accessibilityMissing
         _ = await denied.probe()
         require(denied.lifecycle.pending.count==1 && denied.lifecycle.pending[0].notice.contains("System Settings") && denied.lifecycle.pending[0].notice.contains("Accessibility") && denied.lifecycle.pending[0].notice.contains("before restarting"),"missing Accessibility must explain recovery and ephemeral result")
         require(denied.historyStore.rows.isEmpty && denied.lastTranscript==nil,"missing Accessibility falsely marked paste dispatched")
+        let copyBlocked=AppController(); Paster.result = .targetChanged
+        _ = await copyBlocked.probe("final result after focus change")
+        require(copyBlocked.historyStore.rows==["final result after focus change"] &&
+                copyBlocked.hud.notices.last!.contains("copied to clipboard") &&
+                copyBlocked.hud.notices.last!.contains("focus changed") &&
+                copyBlocked.lifecycle.pending[0].notice.contains("focus changed") &&
+                !copyBlocked.hud.notices.last!.contains("paste dispatched"),
+                "failed automatic paste must still copy the final result without claiming insertion")
         let pasted=AppController(); Paster.result = .pasteDispatched
         _ = await pasted.probe()
         require(pasted.usageCounters.count==1 && pasted.analyticsClient.calls==1 && pasted.lastTranscript=="synthetic text","paste dispatch did not complete")
+        require(pasted.hud.notices.last!.contains("paste dispatched") && pasted.hud.notices.last!.contains("copied to clipboard"),
+                "automatic paste must leave the finished text copied without claiming insertion")
+        let disabledDuringPaste=AppController()
+        _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("protected prior copy",forType:.string)
+        Paster.onDelivery={ disabledDuringPaste.settings.copyToClipboard=false }
+        _ = await disabledDuringPaste.probe("do not retain")
+        Paster.onDelivery=nil
+        require(NSPasteboard.general.text=="protected prior copy" && disabledDuringPaste.usageCounters.count==1 &&
+                disabledDuringPaste.hud.notices.last!.contains("paste dispatched") &&
+                !disabledDuringPaste.hud.notices.last!.contains("copied to clipboard"),
+                "turning Copy off during paste must keep the old clipboard and report only dispatch")
         require(pasted.hud.dwells.last! <= 1,"paste-dispatched receipt must clear quickly")
         pasted.copyPending(pasted.lifecycle.pending[0])
         require(pasted.usageCounters.count==1,"copy after dispatch double-counted")

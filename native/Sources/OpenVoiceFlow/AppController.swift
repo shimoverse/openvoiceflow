@@ -807,29 +807,49 @@ final class AppController: ObservableObject {
 
     private func deliver(_ text: String, take: Take, destination: DictationDestination, label: String) async {
         guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
+        let currentTake = { self.lifecycle.isCurrent(take.id) && !Task.isCancelled }
+        let copyAllowed = take.settings.copyToClipboard && settings.copyToClipboard
+        var copied = false
         let status: DeliveryStatus
         if take.settings.autoPaste {
-            status = await Paster.deliver(text, to: destination, isCurrent: { self.lifecycle.isCurrent(take.id) && !Task.isCancelled })
+            status = await Paster.deliver(text, to: destination, isCurrent: currentTake,
+                keepOnClipboard: copyAllowed, shouldKeep: { self.settings.copyToClipboard },
+                onCopy: { copied = true })
         } else { status = .copyAvailable }
+        // A failed/disabled paste still gives the user the requested clipboard
+        // copy, but never replaces a newer copy made since Fn-down. A failed
+        // snapshot/write or a superseded take remains available in Review results.
+        if copyAllowed && !copied && status != .pasteDispatched {
+            copied = Paster.copy(text, expectedClipboard: destination.clipboardVersion,
+                isCurrent: { currentTake() && self.settings.copyToClipboard })
+        }
         let notice: String
         switch status {
-        case .pasteDispatched: notice = "\(label) — paste dispatched"
-        case .copyAvailable: notice = "\(label) ready to copy"
-        case .targetChanged: notice = "\(label) ready to copy — focus changed during dictation. Use Copy in Review results to paste manually."
-        case .fieldUnverified: notice = "\(label) ready to copy — this editor could not be verified for automatic paste. Use Copy in Review results."
-        case .accessibilityMissing: notice = "\(label) ready to copy — OpenVoiceFlow needs Accessibility access. In System Settings → Privacy & Security → Accessibility, turn on OpenVoiceFlow; if already on, turn it off and on. Use Copy before restarting: pending results disappear when you quit."
+        case .pasteDispatched:
+            notice = copied ? "\(label) — paste dispatched · copied to clipboard" : "\(label) — paste dispatched"
+        case .copyAvailable:
+            notice = copied ? "\(label) — copied to clipboard; paste manually" : "\(label) ready to copy"
+        case .targetChanged:
+            notice = copied ? "\(label) — copied to clipboard; focus changed. Paste manually."
+                            : "\(label) ready to copy — focus changed during dictation. Use Copy in Review results to paste manually."
+        case .fieldUnverified:
+            notice = copied ? "\(label) — copied to clipboard; this editor could not be verified. Paste manually."
+                            : "\(label) ready to copy — this editor could not be verified for automatic paste. Use Copy in Review results."
+        case .accessibilityMissing:
+            notice = copied ? "\(label) — copied to clipboard; automatic paste needs Accessibility. Paste manually with ⌘V."
+                            : "\(label) ready to copy — OpenVoiceFlow needs Accessibility access. In System Settings → Privacy & Security → Accessibility, turn on OpenVoiceFlow; if already on, turn it off and on. Use Copy before restarting: pending results disappear when you quit."
         }
-        let current = lifecycle.isCurrent(take.id) && !Task.isCancelled
-        // A dispatched paste command is recorded even if a new take starts during
-        // the clipboard wait. It is not proof of insertion. Keep the result private.
-        guard current || status == .pasteDispatched else { return }
+        let current = currentTake()
+        // A dispatched paste or successful clipboard copy is recorded even if
+        // another take starts during the clipboard wait. Neither proves insertion.
+        guard current || status == .pasteDispatched || copied else { return }
         lifecycle.recover(text, operation: take.id, notice: notice, appName: destination.appName)
-        if status == .pasteDispatched { completePending(take.id, updateTranscript: current) }
+        if status == .pasteDispatched || copied { completePending(take.id, updateTranscript: current) }
         guard current else { return }
         producedRaw = nil
         lastError = nil
         partialTranscript = nil
-        let dwell = HUDPresentationPolicy.dwell(for: status == .pasteDispatched ? .routineReceipt : .copyRequired)
+        let dwell = HUDPresentationPolicy.dwell(for: status == .pasteDispatched || copied ? .routineReceipt : .copyRequired)
         hud.show(.result(tail: notice), autoHideAfter: dwell)
     }
 

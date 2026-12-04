@@ -28,6 +28,9 @@ struct Settings: Codable, Equatable {
     var rewriteMode: RewriteMode = .automatic
     var appRewriteModes: [String: RewriteMode] = [:]
     var autoPaste: Bool = true
+    /// Leave the final (possibly rewritten) dictation on the system clipboard.
+    /// Separate from autoPaste: Copy remains useful when no editor is eligible.
+    var copyToClipboard: Bool = true
     var soundFeedback: Bool = true
     /// Registered via SMAppService at launch and from the Settings toggle. A
     /// menu-bar utility that vanishes on reboot reads as broken, so this
@@ -75,7 +78,7 @@ struct Settings: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case storedBackend = "backend"
         case onDeviceRewrite, pausedCloudBackend, pausedCloudReason, hotkey, whisperModel, language, style, rewriteMode, appRewriteModes
-        case autoPaste, soundFeedback, launchAtLogin, loginItemMigrated, liveTranscript, showInDock, didOnboard
+        case autoPaste, copyToClipboard, soundFeedback, launchAtLogin, loginItemMigrated, liveTranscript, showInDock, didOnboard
         case maxRecordingSeconds, cleanupModelOverride, automaticUpdates, hotkeyLearnedAt, echoInsertedText
         case firstUseDate, shareAnalytics, csatNextPromptAt, csatSubmittedAt
     }
@@ -108,6 +111,7 @@ struct Settings: Codable, Equatable {
         rewriteMode = (try? c.decode(RewriteMode.self, forKey: .rewriteMode)) ?? .automatic
         appRewriteModes = (try? c.decode([String: RewriteMode].self, forKey: .appRewriteModes)) ?? [:]
         autoPaste = try c.decodeIfPresent(Bool.self, forKey: .autoPaste) ?? true
+        copyToClipboard = try c.decodeIfPresent(Bool.self, forKey: .copyToClipboard) ?? true
         soundFeedback = try c.decodeIfPresent(Bool.self, forKey: .soundFeedback) ?? true
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? true
         loginItemMigrated = try c.decodeIfPresent(Bool.self, forKey: .loginItemMigrated) ?? false
@@ -133,14 +137,39 @@ struct Settings: Codable, Equatable {
         return dir.appending(path: "settings.json")
     }
 
+    /// Old releases omit unknown JSON keys when saving settings. Keep an
+    /// explicit clipboard opt-out in a separate local file so a rollback and
+    /// later update cannot silently turn automatic copying back on.
+    private static var copyPreferenceURL: URL {
+        url.deletingLastPathComponent().appending(path: "clipboard-copy-preference.json")
+    }
+
+    private static func savedCopyPreference() -> Bool? {
+        guard let data = try? Data(contentsOf: copyPreferenceURL) else { return nil }
+        return try? JSONDecoder().decode(Bool.self, from: data)
+    }
+
     static func load() -> Settings {
         guard let data = try? Data(contentsOf: url),
               var decoded = try? JSONDecoder().decode(Settings.self, from: data)
-        else { return Settings() }
+        else {
+            var defaults = Settings()
+            if let saved = savedCopyPreference() { defaults.copyToClipboard = saved }
+            return defaults
+        }
         // Earlier development builds persisted a backend the shipped decoder
         // cannot read. Merely accepting it in memory does not make downgrade safe.
         let stored = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         var needsSave = stored?["backend"] as? String == Backend.onDevice.rawValue
+        let jsonCopy = stored?["copyToClipboard"] as? Bool
+        let sidecarCopy = savedCopyPreference()
+        // False wins: a failed sidecar write must not override an explicit
+        // off choice in settings.json, and an old build stripping that key
+        // must not override the preserved opt-out in the sidecar.
+        if jsonCopy == false || sidecarCopy == false {
+            decoded.copyToClipboard = false
+            if jsonCopy != false || sidecarCopy != false { needsSave = true }
+        }
         if !decoded.loginItemMigrated {
             decoded.launchAtLogin = true
             decoded.loginItemMigrated = true
@@ -158,6 +187,9 @@ struct Settings: Codable, Equatable {
 
     func save() {
         guard let data = try? JSONEncoder().encode(self) else { return }
+        if let choice = try? JSONEncoder().encode(copyToClipboard) {
+            try? choice.write(to: Self.copyPreferenceURL, options: [.atomic, .completeFileProtection])
+        }
         try? data.write(to: Self.url, options: [.atomic, .completeFileProtection])
     }
 }

@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   **The relicense is not retroactive.** Versions previously released under the MIT License or under the Personal and Reciprocal Source License 1.0 remain available under the terms that accompanied those copies; those grants cannot be withdrawn. Check the `LICENSE` file in the exact version you use. All third-party dependencies were verified license-compatible with the AGPL-3.0 (MIT, BSD-3-Clause, Apache-2.0, CC0). See [`LICENSING.md`](LICENSING.md) for the plain-language guide.
 
+## [0.6.10] — 2026-12-03
+
+### Added
+- **Copy finished dictation to clipboard** is on by default and independent of automatic paste. The final raw, rewritten, or snippet-expanded text stays ready to paste after a successful dispatch; when automatic paste is off or blocked, the app copies it without claiming insertion. A newer clipboard copy, unreadable clipboard content, or a cancelled take is never overwritten; Review results retains text for manual Copy.
+- Settings explains that other apps and clipboard managers can retain copied dictation. Turning automatic Copy off restores the prior clipboard after an eligible paste; an explicit off choice survives an older app's settings save during a downgrade.
+
 ## [0.6.9] — 2026-12-03
 
 ### Fixed

@@ -19,7 +19,9 @@ enum DeliveryStatus: Equatable {
     private var busy = false
     func deliver(expectedClipboard: Int, current: () -> Bool, targetStatus: () -> DeliveryStatus?,
                  clipboardVersion: () -> Int, prepare: () -> Int?, dispatch: () -> Bool,
-                 restore: () -> Void, wait: () async -> Void) async -> DeliveryStatus {
+                 restore: () -> Void, wait: () async -> Void,
+                 keepOnClipboard: Bool = false, shouldKeep: () -> Bool = { true },
+                 onCopy: () -> Void = {}) async -> DeliveryStatus {
         guard !busy, current() else { return .copyAvailable }
         if let failure = targetStatus() { return failure }
         guard clipboardVersion() == expectedClipboard else { return .copyAvailable }
@@ -28,15 +30,24 @@ enum DeliveryStatus: Equatable {
         guard let ownership = prepare() else { return .copyAvailable }
         let failure = targetStatus()
         guard failure == nil, current(), clipboardVersion() == ownership else {
-            if clipboardVersion() == ownership { restore() }
+            if clipboardVersion() == ownership {
+                if keepOnClipboard && shouldKeep() && current() { onCopy() }
+                else { restore() }
+            }
             return failure ?? .targetChanged
         }
         guard dispatch() else {
-            if clipboardVersion() == ownership { restore() }
+            if clipboardVersion() == ownership {
+                if keepOnClipboard && shouldKeep() && current() { onCopy() }
+                else { restore() }
+            }
             return .copyAvailable
         }
         await wait()
-        if clipboardVersion() == ownership { restore() }
+        if clipboardVersion() == ownership {
+            if keepOnClipboard && shouldKeep() && current() { onCopy() }
+            else { restore() }
+        }
         return .pasteDispatched
     }
 }
@@ -85,20 +96,25 @@ struct PasteboardWriteResult { let written: Bool; let ownership: Int }
 
     /// Explicit Copy is a user request to replace the clipboard, not permission
     /// to destroy it if writing fails or a newer copy arrives during snapshotting.
-    static func copy(_ text: String, clipboard: DictationPasteboard? = nil) -> Bool {
+    static func copy(_ text: String, expectedClipboard: Int? = nil,
+                     isCurrent: (() -> Bool)? = nil, clipboard: DictationPasteboard? = nil) -> Bool {
         let clipboard = clipboard ?? SystemDictationPasteboard()
+        let current = isCurrent ?? { true }
         let before = clipboard.changeCount
-        guard let saved = clipboard.snapshot(), clipboard.changeCount == before else { return false }
+        guard current(), expectedClipboard.map({ $0 == before }) ?? true,
+              let saved = clipboard.snapshot(), current(), clipboard.changeCount == before else { return false }
         let write = clipboard.replace(with: text)
-        guard write.written else {
+        guard write.written, current(), clipboard.changeCount == write.ownership else {
             if clipboard.changeCount == write.ownership { clipboard.restore(saved) }
             return false
         }
-        return clipboard.changeCount == write.ownership
+        return true
     }
     static func deliver(_ text: String, to target: DictationDestination,
                         isCurrent: () -> Bool, access: DestinationAccess = .live,
                         clipboard: DictationPasteboard? = nil,
+                        keepOnClipboard: Bool = false, shouldKeep: () -> Bool = { true },
+                        onCopy: () -> Void = {},
                         sendCommandV: (() -> Bool)? = nil,
                         wait: (() async -> Void)? = nil) async -> DeliveryStatus {
         let clipboard = clipboard ?? SystemDictationPasteboard()
@@ -127,7 +143,7 @@ struct PasteboardWriteResult { let written: Bool; let ownership: Int }
                     // target's clipboard-read window and paste the restored data.
                     await Task.detached { try? await Task.sleep(for: .milliseconds(250)) }.value
                 }
-            })
+            }, keepOnClipboard: keepOnClipboard, shouldKeep: shouldKeep, onCopy: onCopy)
     }
     private static func postCommandV() -> Bool {
         guard AXIsProcessTrusted(), let source = CGEventSource(stateID: .combinedSessionState),

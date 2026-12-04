@@ -800,6 +800,9 @@ final class AppController: ObservableObject {
             }
             issue = RewriteRecoveryIssue(backend: backend, reason: reason, paused: paused)
         }
+        // One-take rewrite fallbacks already delivered the original words.
+        // Only a paused backend has a recovery action worth interrupting dictation for.
+        guard issue.paused else { return }
         settings.save()
         rewriteIssue = issue
         onRecoveryIssue?(issue)

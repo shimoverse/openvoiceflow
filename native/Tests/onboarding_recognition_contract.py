@@ -138,7 +138,7 @@ struct ContextStore { let promptFragment="" }
 struct SnippetStore { func match(_ raw:String)->String? { nil } }
 struct FixtureLog { func error(_ text:String) {} }
 enum WhistleError:Error { case unsupportedLanguage }
-enum RewriteFailure { case off, insufficientCredits, unavailable, cancelled; var pausesCloud:Bool { self == .insufficientCredits } }
+enum RewriteFailure { case off, insufficientCredits, unavailable, suspiciousOutput, timeout, cancelled; var pausesCloud:Bool { self == .insufficientCredits } }
 struct RewriteOutcome { let text:String; let reason:RewriteFailure? }
 enum CleanupFactory { static func make(_ settings:FixtureSettings)->Int { 0 } }
 enum RewriteEngine {
@@ -152,16 +152,19 @@ enum RewriteEngine {
 }
 struct FixtureIssue {
     let reason:RewriteFailure
-    init(reason:RewriteFailure) { self.reason=reason }
-    init(backend:Backend,reason:RewriteFailure,paused:Bool) { self.reason=reason }
+    let paused:Bool
+    init(reason:RewriteFailure) { self.reason=reason; self.paused=reason.pausesCloud }
+    init(backend:Backend,reason:RewriteFailure,paused:Bool) { self.reason=reason; self.paused=paused }
     var title:String { reason == .insufficientCredits ? "API credits unavailable" : "Rewrite unavailable" }
 }
 typealias RewriteRecoveryIssue = FixtureIssue
 struct FixtureCloudGate {
     var epoch=0
     mutating func failDuringRewrite(_ reason:RewriteFailure,backend:Backend,epoch:Int,settings:inout FixtureSettings)->FixtureIssue? {
-        guard backend == .openai && reason == .insufficientCredits && epoch == self.epoch else { return nil }
-        settings.backend = .none; settings.pausedCloudBackend = backend
+        guard backend == .openai && epoch == self.epoch else { return nil }
+        if reason == .insufficientCredits {
+            settings.backend = .none; settings.pausedCloudBackend = backend
+        }
         return FixtureIssue(reason:reason)
     }
 }
@@ -258,6 +261,30 @@ enum DT { static var settle:Animation { .default } }
         await overlap.completeOverlappingTake()
         require(RewriteEngine.calls == cloudCalls && overlap.lifecycle.pending.first?.text == overlap.transcriber.text,
                 "new take captured before cloud pause must use raw speech, not retry the failed provider")
+        let fallback=AppController(); fallback.settings.backend = .openai; fallback.settings.copyToClipboard=false
+        RewriteEngine.nextFailure = .suspiciousOutput
+        Paster.onDelivery = { fallback.events.append("delivery") }
+        fallback.onRecoveryIssue = { _ in fallback.events.append("recovery") }
+        await fallback.probeASR()
+        await fallback.probeASR()
+        require(fallback.settings.backend == .openai && fallback.rewriteIssue == nil &&
+                fallback.events == ["delivery", "delivery"] &&
+                fallback.historyStore.rows == [fallback.transcriber.text, fallback.transcriber.text] &&
+                fallback.lifecycle.pending.allSatisfy({ $0.completed && $0.text == fallback.transcriber.text }),
+                "two rejected rewrites must deliver original words without repeated recovery panels or disabling cleanup")
+        RewriteEngine.nextFailure = .timeout
+        await fallback.probeASR()
+        require(fallback.events == ["delivery", "delivery", "delivery"] && fallback.rewriteIssue == nil &&
+                fallback.settings.backend == .openai,
+                "a one-take timeout must retain raw delivery without an automatic recovery panel")
+        let localFallback=AppController(); localFallback.settings.backend = .onDevice
+        RewriteEngine.nextFailure = .suspiciousOutput
+        Paster.onDelivery = { localFallback.events.append("delivery") }
+        localFallback.onRecoveryIssue = { _ in localFallback.events.append("recovery") }
+        await localFallback.probeASR()
+        require(localFallback.events == ["delivery"] && localFallback.rewriteIssue == nil &&
+                localFallback.settings.backend == .onDevice && localFallback.lifecycle.pending.first?.completed == true,
+                "a rejected on-device rewrite must keep raw delivery and not open a recovery panel")
         let local=AppController(); local.settings.backend = .onDevice
         RewriteEngine.nextFailure = .unavailable
         Paster.onDelivery = { local.events.append("delivery") }

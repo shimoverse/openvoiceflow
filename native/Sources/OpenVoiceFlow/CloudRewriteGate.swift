@@ -31,7 +31,7 @@ struct RewriteRecoveryIssue: Identifiable, Equatable {
         case .timeout: return "Rewrite timed out"
         case .malformedResponse: return "Unexpected provider response"
         case .storageUnavailable: return "Could not save API key"
-        case .suspiciousOutput: return "Rewrite not safe to use"
+        case .suspiciousOutput: return "AI cleanup skipped"
         case .contextOverflow: return "Dictation too long to rewrite"
         default: return "AI rewrite unavailable"
         }

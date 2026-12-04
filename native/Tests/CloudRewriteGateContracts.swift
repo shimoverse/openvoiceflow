@@ -41,8 +41,9 @@ import Foundation
         precondition(oddResponse?.paused == false && settings.backend == .groq,
                      "one malformed model response must use raw for that take without disabling a working key")
         let rejected = gate.failDuringRewrite(.suspiciousOutput, backend: .groq, epoch: active, settings: &settings)
-        precondition(rejected?.paused == false && settings.backend == .groq,
-                     "one unsafe rewrite result must fall back raw, not permanently disable a working key")
+        precondition(rejected?.paused == false && settings.backend == .groq &&
+                     rejected?.title == "AI cleanup skipped",
+                     "one rejected rewrite must keep cleanup on and use a calm one-take fallback label")
         let keyIssue = gate.failDuringRewrite(.invalidKey, backend: .groq, epoch: active, settings: &settings)
         precondition(keyIssue?.paused == true && settings.backend == .none &&
                      settings.pausedCloudBackend == .groq, "a rejected key must turn AI cleanup off after raw delivery")

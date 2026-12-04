@@ -107,6 +107,10 @@ final class AppController: ObservableObject {
     var streamPartials = false
     @Published var settings: Settings {
         didSet {
+            if oldValue.autoPaste != settings.autoPaste ||
+                oldValue.prepareVSCodeAccessibility != settings.prepareVSCodeAccessibility {
+                electronAccessibility.setEnabled(settings.autoPaste && settings.prepareVSCodeAccessibility)
+            }
             if !preserveActiveTakeDuringCloudTransition &&
                 (oldValue.backend != settings.backend || oldValue.cleanupModelOverride != settings.cleanupModelOverride) {
                 invalidateDictation()
@@ -386,6 +390,7 @@ final class AppController: ObservableObject {
     private let audio = AudioCapture()
     private let transcriber: Transcriber
     private let hud = HUDController()
+    private let electronAccessibility = ElectronAccessibilityPrewarmer()
 
     /// Hard ceiling so a missed hotkey-up can't record forever (Python H2).
     private var maxRecordingSeconds: Double { settings.maxRecordingSeconds }
@@ -440,6 +445,7 @@ final class AppController: ObservableObject {
         self.settings = settings
         self.hotkey = HotkeyEngine(hotkey: settings.hotkey)
         self.transcriber = Transcriber(model: settings.whisperModel)
+        electronAccessibility.setEnabled(settings.autoPaste && settings.prepareVSCodeAccessibility)
         // Best-effort, once per installation — see ReferralAttributionCapture.
         ReferralAttributionCapture.captureIfNeeded(ownDeviceId: analyticsIdentity.identity.deviceId)
         hotkey.captureConfiguration = { [weak self] destination in

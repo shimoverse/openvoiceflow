@@ -7,11 +7,12 @@
 import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-scratch = root / ".build/release-blockers/settings"
-scratch.mkdir(parents=True, exist_ok=True)
+temporary = tempfile.TemporaryDirectory(prefix="ovf-settings-downgrade-")
+scratch = Path(temporary.name)
 # Exact git-show copy, checked in so shallow CI checkouts need no history/network.
 old = (root / "native/Tests/Fixtures/Settings-6fb2388.swift.fixture").read_text()
 for name in ("Settings", "Backend", "Keychain"):
@@ -22,9 +23,9 @@ import Foundation
 @main struct Probe {
     static func main() throws {
         precondition(Settings().backend == .none, "New installs must stay raw")
-        precondition(Settings().copyToClipboard, "New installs must copy finished dictation")
+        precondition(!Settings().copyToClipboard, "New installs must default Copy off")
         let legacyCopy = try JSONDecoder().decode(Settings.self, from: Data(#"{"autoPaste":false}"#.utf8))
-        precondition(legacyCopy.copyToClipboard, "Older settings without the new key must default on")
+        precondition(!legacyCopy.copyToClipboard, "Older settings without consent must default Copy off")
         var paused = Settings()
         paused.backend = .none
         paused.pausedCloudBackend = .openai
@@ -45,7 +46,7 @@ import Foundation
         current.backend = .onDevice
         current.shareAnalytics = false
         current.autoPaste = false
-        current.copyToClipboard = false
+        current.selectClipboardCopy(false)
         current.soundFeedback = false
         current.launchAtLogin = false
         current.loginItemMigrated = true
@@ -131,21 +132,14 @@ import Foundation
 }
 """)
 sources = root / "native/Sources/OpenVoiceFlow"
-files = [
-    sources / (n + ".swift")
-    for n in (
-        "Settings",
-        "HotkeyEngine",
-        "CleanupProvider",
-        "RewriteRouting",
-        "NativeRewrite",
-        "DictationDestination",
-        "DictationCapture",
-    )
-]
+# Settings needs the real enum declarations, not the unrelated rewrite runtime.
+hotkey = (sources / "HotkeyEngine.swift").read_text().split("enum Hotkey:", 1)[1].split("\n}", 1)[0]
+mode = (sources / "RewriteRouting.swift").read_text().split("enum RewriteMode:", 1)[1].split("\n}", 1)[0]
+(scratch / "Types.swift").write_text("import ApplicationServices\nimport CoreGraphics\nenum Hotkey:" + hotkey + "\n}\nenum RewriteMode:" + mode + "\n}\n")
+files = [sources / "Settings.swift", scratch / "Types.swift"]
 subprocess.run(
     [
-        "swiftc",
+        "swiftc", "-module-cache-path", str(scratch / "modules"),
         *map(str, files),
         str(scratch / "OldSettings.swift"),
         str(scratch / "Probe.swift"),

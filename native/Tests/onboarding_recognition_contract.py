@@ -206,13 +206,13 @@ enum DT { static var settle:Animation { .default } }
         let expected=rewritten.transcriber.text+" (rewritten)"
         require(Paster.delivered==[expected] && rewritten.lifecycle.pending.first?.text==expected,
             "rewriting On did not use the same delivery path and preserve Copy fallback")
-        let copied=AppController(); Paster.result = .fieldUnverified; Paster.delivered=[]
+        let copied=AppController(); copied.settings.selectClipboardCopy(true); Paster.result = .fieldUnverified; Paster.delivered=[]
         _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("prior copy",forType:.string)
         await copied.probeASR()
         require(Paster.delivered==[copied.transcriber.text] && NSPasteboard.general.text==copied.transcriber.text &&
                 copied.lastRecognizedText==copied.transcriber.text && copied.lastTranscript==copied.transcriber.text &&
                 copied.lifecycle.pending.first?.completed == true && copied.historyStore.rows==[copied.transcriber.text],
-                "default-on clipboard must receive final raw ASR text even when automatic paste cannot run")
+                "opted-in clipboard must receive final raw ASR text even when automatic paste cannot run")
         let stale=AppController(); let staleView=OnboardingProbe(stale)
         let staleSubscription=stale.$__SIGNAL__.dropFirst().receive(on: DispatchQueue.main).sink { staleView.onSignalChange($0) }
         stale.transcriber.onTranscribe={ stale.lifecycle.invalidate() }

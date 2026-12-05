@@ -191,7 +191,7 @@ private final class SyntheticClipboard: DictationPasteboard {
             sendCommandV: { keptDispatches += 1; return true }, wait: {})
         precondition(kept == .pasteDispatched && keptDispatches == 1 && keptCopies == 1 &&
                      keptClipboard.text == "final rewritten text",
-                     "default-on copy must retain exactly the finished text after paste dispatch")
+                     "opted-in copy must retain exactly the finished text after paste dispatch")
         let newerClipboard = SyntheticClipboard(); var newerCopies = 0
         let newer = await Paster.deliver("dictated text", to: keepTarget, isCurrent: { true }, access: access,
             clipboard: newerClipboard, keepOnClipboard: true, onCopy: { newerCopies += 1 },

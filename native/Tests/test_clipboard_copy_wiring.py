@@ -5,9 +5,12 @@ DASHBOARD = (ROOT / "native/Sources/OpenVoiceFlow/DashboardView.swift").read_tex
 RESULTS = (ROOT / "native/Sources/OpenVoiceFlow/PendingResultsView.swift").read_text()
 
 
-def test_settings_exposes_independent_default_on_clipboard_toggle():
+def test_settings_exposes_independent_opt_in_clipboard_toggle():
     assert 'settingsToggle("Paste automatically", isOn: bind(\\.autoPaste))' in DASHBOARD
-    assert 'settingsToggle("Copy finished dictation to clipboard", isOn: bind(\\.copyToClipboard))' in DASHBOARD
+    assert 'settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)' in DASHBOARD
+    assert "controller.settings.selectClipboardCopy(enabled)" in DASHBOARD
+    assert "Off by default. Turn on to leave finished dictation" in DASHBOARD
+    assert "if controller.settings.copyToClipboard" not in DASHBOARD
     assert "Clipboard managers can retain copied dictation" in DASHBOARD
 
 

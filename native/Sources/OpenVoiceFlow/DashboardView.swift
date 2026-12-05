@@ -1293,12 +1293,10 @@ struct DashboardView: View {
                 Text("Off by default. Prepares VS Code accessibility for automatic paste when Paste automatically is on. Requires existing Accessibility permission; grants no new permission. May increase VS Code resource use until VS Code exits. Turning this off stops pending preparation, but leaves its accessibility tree enabled for other assistive software.")
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
-                settingsToggle("Copy finished dictation to clipboard", isOn: bind(\.copyToClipboard))
-                if controller.settings.copyToClipboard {
-                    Text("Clipboard managers can retain copied dictation. Turn this off for sensitive text.")
-                        .font(.caption).foregroundStyle(ink2)
-                        .padding(.horizontal, 16).padding(.bottom, 9)
-                }
+                settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
+                Text("Off by default. Turn on to leave finished dictation on the clipboard. Clipboard managers can retain copied dictation. Automatic paste still works when this is off and restores the previous clipboard when possible.")
+                    .font(.caption).foregroundStyle(ink2)
+                    .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript))
                 settingsToggle("Start when you log in", isOn: launchAtLoginBinding)
                 settingsToggle("Show in Dock", isOn: showInDockBinding)
@@ -1606,6 +1604,13 @@ struct DashboardView: View {
             get: { controller.settings[keyPath: keyPath] },
             set: { controller.settings[keyPath: keyPath] = $0; controller.settings.save() }
         )
+    }
+
+    private var clipboardCopyBinding: Binding<Bool> {
+        Binding(get: { controller.settings.copyToClipboard }, set: { enabled in
+            controller.settings.selectClipboardCopy(enabled)
+            controller.settings.save()
+        })
     }
 
     /// Hotkey needs the tap restarted, so it goes through the controller.

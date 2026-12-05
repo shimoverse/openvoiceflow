@@ -33,7 +33,8 @@ struct Settings: Codable, Equatable {
     var prepareVSCodeAccessibility: Bool = false
     /// Leave the final (possibly rewritten) dictation on the system clipboard.
     /// Separate from autoPaste: Copy remains useful when no editor is eligible.
-    var copyToClipboard: Bool = true
+    private(set) var copyToClipboard: Bool = false
+    private var clipboardCopyChoiceID: UUID?
     var soundFeedback: Bool = true
     /// Registered via SMAppService at launch and from the Settings toggle. A
     /// menu-bar utility that vanishes on reboot reads as broken, so this
@@ -81,7 +82,7 @@ struct Settings: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case storedBackend = "backend"
         case onDeviceRewrite, pausedCloudBackend, pausedCloudReason, hotkey, whisperModel, language, style, rewriteMode, appRewriteModes
-        case autoPaste, prepareVSCodeAccessibility, copyToClipboard, soundFeedback, launchAtLogin, loginItemMigrated, liveTranscript, showInDock, didOnboard
+        case autoPaste, prepareVSCodeAccessibility, copyToClipboard, clipboardCopyChoiceID, soundFeedback, launchAtLogin, loginItemMigrated, liveTranscript, showInDock, didOnboard
         case maxRecordingSeconds, cleanupModelOverride, automaticUpdates, hotkeyLearnedAt, echoInsertedText
         case firstUseDate, shareAnalytics, csatNextPromptAt, csatSubmittedAt
     }
@@ -94,6 +95,13 @@ struct Settings: Codable, Equatable {
         guard selected != .onDevice || available else { return false }
         backend = selected
         return true
+    }
+
+    /// Called only by the visible Settings toggle. Ordinary saves and migrations
+    /// never mint consent, even when an old build persisted its default `true`.
+    mutating func selectClipboardCopy(_ enabled: Bool) {
+        copyToClipboard = enabled
+        clipboardCopyChoiceID = enabled ? UUID() : nil
     }
 
     // Decode field-by-field so adding a new setting never fails the whole load
@@ -115,7 +123,8 @@ struct Settings: Codable, Equatable {
         appRewriteModes = (try? c.decode([String: RewriteMode].self, forKey: .appRewriteModes)) ?? [:]
         autoPaste = try c.decodeIfPresent(Bool.self, forKey: .autoPaste) ?? true
         prepareVSCodeAccessibility = try c.decodeIfPresent(Bool.self, forKey: .prepareVSCodeAccessibility) ?? false
-        copyToClipboard = try c.decodeIfPresent(Bool.self, forKey: .copyToClipboard) ?? true
+        clipboardCopyChoiceID = try? c.decode(UUID.self, forKey: .clipboardCopyChoiceID)
+        copyToClipboard = clipboardCopyChoiceID != nil && (try? c.decode(Bool.self, forKey: .copyToClipboard)) == true
         soundFeedback = try c.decodeIfPresent(Bool.self, forKey: .soundFeedback) ?? true
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? true
         loginItemMigrated = try c.decodeIfPresent(Bool.self, forKey: .loginItemMigrated) ?? false
@@ -153,26 +162,65 @@ struct Settings: Codable, Equatable {
         return try? JSONDecoder().decode(Bool.self, from: data)
     }
 
+    /// A separate versioned file is essential: v0.6.10 overwrites the legacy
+    /// Boolean sidecar on every save. It must never be able to manufacture or
+    /// overwrite this UI-only consent, including a durable OFF decision.
+    private struct ClipboardCopyChoice: Codable {
+        var version = 1
+        let enabled: Bool
+        let id: UUID?
+    }
+
+    private static var copyChoiceURL: URL {
+        url.deletingLastPathComponent().appending(path: "clipboard-copy-choice.json")
+    }
+
+    private static func savedCopyChoice() -> ClipboardCopyChoice? {
+        guard let data = try? Data(contentsOf: copyChoiceURL),
+              let choice = try? JSONDecoder().decode(ClipboardCopyChoice.self, from: data),
+              choice.version == 1, !choice.enabled || choice.id != nil else { return nil }
+        return choice
+    }
+
+    private func saveCopyChoice() {
+        let choice = ClipboardCopyChoice(enabled: copyToClipboard, id: clipboardCopyChoiceID)
+        if let data = try? JSONEncoder().encode(choice) {
+            try? data.write(to: Self.copyChoiceURL, options: [.atomic, .completeFileProtection])
+        }
+    }
+
     static func load() -> Settings {
         guard let data = try? Data(contentsOf: url),
               var decoded = try? JSONDecoder().decode(Settings.self, from: data)
         else {
-            var defaults = Settings()
-            if let saved = savedCopyPreference() { defaults.copyToClipboard = saved }
+            let defaults = Settings()
+            // Missing/corrupt settings cannot revive stale consent. Preserve the
+            // unreadable settings file, but invalidate any old ON marker.
+            defaults.saveCopyChoice()
             return defaults
         }
         // Earlier development builds persisted a backend the shipped decoder
         // cannot read. Merely accepting it in memory does not make downgrade safe.
         let stored = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         var needsSave = stored?["backend"] as? String == Backend.onDevice.rawValue
-        let jsonCopy = stored?["copyToClipboard"] as? Bool
-        let sidecarCopy = savedCopyPreference()
-        // False wins: a failed sidecar write must not override an explicit
-        // off choice in settings.json, and an old build stripping that key
-        // must not override the preserved opt-out in the sidecar.
-        if jsonCopy == false || sidecarCopy == false {
-            decoded.copyToClipboard = false
-            if jsonCopy != false || sidecarCopy != false { needsSave = true }
+        struct CopyValue: Decodable { let copyToClipboard: Bool? }
+        let jsonCopy = (try? JSONDecoder().decode(CopyValue.self, from: data))?.copyToClipboard
+        let legacyExists = FileManager.default.fileExists(atPath: copyPreferenceURL.path)
+        let legacyCopy = savedCopyPreference()
+        let choice = savedCopyChoice()
+        let jsonChoiceExists = stored?["clipboardCopyChoiceID"] != nil
+        // Any OFF or malformed sidecar wins; a legacy `true` alone is never
+        // evidence of a user choice. If an older decoder drops the choice ID,
+        // require a fresh opt-in: an old default-on save is indistinguishable
+        // from a user choice and must not revive a stale ON marker.
+        let consent = choice?.enabled == true &&
+            jsonChoiceExists && decoded.clipboardCopyChoiceID == choice?.id &&
+            (stored?["copyToClipboard"] == nil || jsonCopy == true) &&
+            (!legacyExists || legacyCopy == true)
+        decoded.copyToClipboard = consent
+        decoded.clipboardCopyChoiceID = consent ? choice?.id : nil
+        if jsonCopy != consent || choice?.enabled != consent || legacyCopy != consent {
+            needsSave = true
         }
         if !decoded.loginItemMigrated {
             decoded.launchAtLogin = true
@@ -191,6 +239,7 @@ struct Settings: Codable, Equatable {
 
     func save() {
         guard let data = try? JSONEncoder().encode(self) else { return }
+        saveCopyChoice()
         if let choice = try? JSONEncoder().encode(copyToClipboard) {
             try? choice.write(to: Self.copyPreferenceURL, options: [.atomic, .completeFileProtection])
         }

@@ -160,6 +160,14 @@ final class AppController: ObservableObject {
                  autoHideAfter: HUDPresentationPolicy.dwell(for: .routineReceipt))
     }
     func dismissPending(_ id: UUID) { lifecycle.removePending(id) }
+
+    /// An update may relaunch only after session-only speech is acknowledged.
+    /// A completed take also needs review when its local store is uncertain.
+    var needsResultReviewBeforeUpdate: Bool {
+        !lifecycle.resultsNeedingReview(historyIsUncertain:
+            historyStore.historyLoadFailed || historyStore.historyWriteFailed || historyStore.storageFailed).isEmpty
+    }
+
     func chooseBackend(_ backend: Backend) {
         if backend.needsAPIKey && settings.backend == backend && (isRecording || isWorking) {
             cloudStatusMessage = "Finish this dictation, then check the key and model again. AI cleanup stays on."

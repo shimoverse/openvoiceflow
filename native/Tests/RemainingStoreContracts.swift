@@ -52,6 +52,38 @@ struct Settings { enum Style: String { case `default`, code, email, casual, form
         precondition((try? Data(contentsOf: checkedURL)) == checked)
         precondition(ReferralAttributionCapture.pending(directory: dir)?.referredBy == "referrer")
 
+        let failedWrite = dir.appending(path: "failed-attribution-write")
+        try FileManager.default.createDirectory(at: failedWrite, withIntermediateDirectories: true)
+        // The marker arrives after both files are checked, but before the attribution write.
+        let marker: () -> String? = {
+            try! FileManager.default.createDirectory(at: failedWrite.appending(path: "referral_attribution.json"),
+                                                     withIntermediateDirectories: false)
+            return "openvoiceflow-ref:v1:referrer:signature"
+        }
+        ReferralAttributionCapture.captureIfNeeded(ownDeviceId: "self", directory: failedWrite, readMarker: marker)
+        precondition(!FileManager.default.fileExists(atPath: failedWrite.appending(path: "referral_pasteboard_checked.json").path),
+                     "failed attribution write must not consume once-only check")
+        try FileManager.default.removeItem(at: failedWrite.appending(path: "referral_attribution.json"))
+        let retryBoard = NSPasteboard.withUniqueName()
+        defer { retryBoard.releaseGlobally() }
+        retryBoard.clearContents()
+        retryBoard.setString("openvoiceflow-ref:v1:referrer:signature", forType: .string)
+        ReferralAttributionCapture.captureIfNeeded(ownDeviceId: "self", directory: failedWrite, pasteboard: retryBoard)
+        precondition(ReferralAttributionCapture.pending(directory: failedWrite) == ReferralAttribution(referredBy: "referrer", sig: "signature"),
+                     "marker remains capturable after a failed write")
+
+        let noMarker = dir.appending(path: "no-marker")
+        try FileManager.default.createDirectory(at: noMarker, withIntermediateDirectories: true)
+        let emptyBoard = NSPasteboard.withUniqueName()
+        defer { emptyBoard.releaseGlobally() }
+        emptyBoard.clearContents()
+        ReferralAttributionCapture.captureIfNeeded(ownDeviceId: "self", directory: noMarker, pasteboard: emptyBoard)
+        precondition(FileManager.default.fileExists(atPath: noMarker.appending(path: "referral_pasteboard_checked.json").path))
+        emptyBoard.setString("openvoiceflow-ref:v1:later:signature", forType: .string)
+        ReferralAttributionCapture.captureIfNeeded(ownDeviceId: "self", directory: noMarker, pasteboard: emptyBoard)
+        precondition(ReferralAttributionCapture.pending(directory: noMarker) == nil,
+                     "explicit no-marker first check must never accept a later clipboard")
+
         let blocked = dir.appending(path: "blocked")
         try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: blocked.appending(path: "referral_pasteboard_checked.json"), withIntermediateDirectories: false)

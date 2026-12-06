@@ -76,6 +76,30 @@ def test_uncertain_local_analytics_does_not_enter_network_sync() -> None:
         assert "!controller.usageCounters.storageFailed" in guard
 
 
+def test_uncertain_history_aggregate_never_reaches_analytics_transport() -> None:
+    """Exercise the production sync owner with synthetic malformed files and an inert transport."""
+    if shutil.which("swiftc") is None:
+        pytest.skip("Swift contract requires the macOS Swift toolchain")
+    result = subprocess.run(
+        ["bash", str(ROOT / "native/scripts/test-analytics-sync.sh")],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_share_view_never_uses_an_unpersisted_device_id() -> None:
+    """Both the initial task and the retry action must stop at the UI owner boundary."""
+    share = (NATIVE_SOURCES / "ShareView.swift").read_text(encoding="utf-8")
+    assert "else if analyticsIdentity.storageFailed" in share
+    task = share.split(".task(id:", 1)[1].split("\n    }", 1)[0]
+    assert "!analyticsIdentity.storageFailed" in task.split(" {", 1)[0]
+    assert task.count("guard controller.settings.shareAnalytics, !analyticsIdentity.storageFailed else { return }") == 2
+    retry = share.split('Button("Try again")', 1)[1].split("\n", 1)[0]
+    assert "guard !analyticsIdentity.storageFailed else { return }" in retry
+
+
 def test_nickname_commit_syncs_once_and_failures_are_retryable() -> None:
     """The field must not upload keystrokes or hide a failed leaderboard request."""
     dashboard = (NATIVE_SOURCES / "DashboardView.swift").read_text(encoding="utf-8")

@@ -176,7 +176,7 @@ def test_prompt_event_wire_keys_are_closed_aggregate_counters() -> None:
     sync = analytics.split("func syncNow(controller: AppController)", 1)[1].split("let identity =", 1)[0]
     assert "guard controller.settings.shareAnalytics," in sync
     assert "!controller.analyticsIdentity.storageFailed" in sync
-    assert "!controller.usageCounters.storageFailed else { return false }" in sync
+    assert "!controller.usageCounters.storageFailed" in sync
     assert '"events": controller.usageCounters.payload' in analytics
 
 

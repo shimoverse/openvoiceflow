@@ -105,7 +105,10 @@ final class AnalyticsClient: ObservableObject {
     func syncIfDue(controller: AppController, force: Bool = false) {
         guard controller.settings.shareAnalytics,
               !controller.analyticsIdentity.storageFailed,
-              !controller.usageCounters.storageFailed else { return }
+              !controller.usageCounters.storageFailed,
+              !controller.historyStore.storageFailed,
+              !controller.historyStore.historyLoadFailed,
+              !controller.historyStore.historyWriteFailed else { return }
         if !force, let last = lastSyncedAt, Date().timeIntervalSince(last) < minSyncInterval { return }
         Task { _ = await syncNow(controller: controller) }
     }
@@ -117,7 +120,10 @@ final class AnalyticsClient: ObservableObject {
     func syncNow(controller: AppController) async -> Bool {
         guard controller.settings.shareAnalytics,
               !controller.analyticsIdentity.storageFailed,
-              !controller.usageCounters.storageFailed else { return false }
+              !controller.usageCounters.storageFailed,
+              !controller.historyStore.storageFailed,
+              !controller.historyStore.historyLoadFailed,
+              !controller.historyStore.historyWriteFailed else { return false }
         let identity = controller.analyticsIdentity.identity
         let history = controller.historyStore
         let settings = controller.settings

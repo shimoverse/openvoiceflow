@@ -40,6 +40,9 @@ struct ShareView: View {
 
             if !controller.settings.shareAnalytics {
                 sharingOffState
+            } else if analyticsIdentity.storageFailed {
+                Text("Your local sharing identity needs recovery before links or stats can load.")
+                    .font(.system(size: 13)).foregroundStyle(ink2)
             } else {
                 Text("Anyone who opens this link and installs shows up in your stats below.")
                     .font(.system(size: 13)).foregroundStyle(ink2)
@@ -53,9 +56,10 @@ struct ShareView: View {
         .padding(24)
         .frame(width: 480, height: 420)
         .background(SheetOutsideClickDismissal(onOutsideClick: onDismiss))
-        .task(id: controller.settings.shareAnalytics) {
-            guard controller.settings.shareAnalytics else { return }
+        .task(id: controller.settings.shareAnalytics && !analyticsIdentity.storageFailed) {
+            guard controller.settings.shareAnalytics, !analyticsIdentity.storageFailed else { return }
             await referralClient.ensureLink(deviceId: deviceId)
+            guard controller.settings.shareAnalytics, !analyticsIdentity.storageFailed else { return }
             await referralClient.fetchStats(deviceId: deviceId)
         }
     }
@@ -78,7 +82,7 @@ struct ShareView: View {
         } else if let error = referralClient.linkError, referralClient.link == nil {
             VStack(alignment: .leading, spacing: 8) {
                 Text(error).font(.system(size: 13)).foregroundStyle(ink2)
-                Button("Try again") { Task { await referralClient.fetchLink(deviceId: deviceId) } }
+                Button("Try again") { Task { guard !analyticsIdentity.storageFailed else { return }; await referralClient.fetchLink(deviceId: deviceId) } }
                     .buttonStyle(.plain).foregroundStyle(dark ? DT.emberDark : DT.emberLight)
             }
         } else if let link = referralClient.link {

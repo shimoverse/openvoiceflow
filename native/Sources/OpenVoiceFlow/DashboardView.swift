@@ -431,12 +431,16 @@ struct DashboardView: View {
         .confirmationDialog("Delete every dictation from this Mac?",
                             isPresented: $showDeleteHistory, titleVisibility: .visible) {
             Button("Delete, keep my first words") {
-                history.clearAll(keepingFirst: true)
-                usageCounters.record(.historyCleared)
+                if !history.historyLoadFailed && !history.historyWriteFailed {
+                    history.clearAll(keepingFirst: true)
+                    usageCounters.record(.historyCleared)
+                }
             }
             Button("Delete everything", role: .destructive) {
-                history.clearAll(keepingFirst: false)
-                usageCounters.record(.historyCleared)
+                if !history.historyLoadFailed && !history.historyWriteFailed {
+                    history.clearAll(keepingFirst: false)
+                    usageCounters.record(.historyCleared)
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -704,11 +708,14 @@ struct DashboardView: View {
                     .buttonStyle(.plain)
                     .font(.system(size: 11.5)).foregroundStyle(DT.emberLight)
             }
-            if history.entries.isEmpty {
+            if history.historyLoadFailed || history.historyWriteFailed {
+                historyWarning.padding(.top, 12)
+            }
+            if history.entries.isEmpty && !history.historyLoadFailed && !history.historyWriteFailed {
                 Text("Nothing yet.")
                     .font(.system(size: 13)).foregroundStyle(ink2)
                     .padding(.top, 12)
-            } else {
+            } else if !history.entries.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(history.entries.prefix(3).enumerated()), id: \.element.id) { i, entry in
                         HStack(spacing: 10) {
@@ -835,16 +842,26 @@ struct DashboardView: View {
     // Rows live in their own `View` so a copy acknowledgement re-renders one
     // row's worth of work rather than the whole log.
 
+    private var historyWarning: some View {
+        Text(history.historyWriteFailed
+             ? "History needs attention. New takes may not be saved. Open Settings › Privacy › Reveal in Finder; do not delete the history files."
+             : "History couldn't be fully loaded. Existing files were left untouched; new takes are saved separately. Open Settings › Privacy › Reveal in Finder.")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(DT.destructive)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     @ViewBuilder private var historyPane: some View {
         VStack(alignment: .leading, spacing: 14) {
             paneTitle("History", "Stored only on this Mac — never synced to a server.")
-            if history.entries.isEmpty {
+            if history.historyLoadFailed || history.historyWriteFailed { historyWarning }
+            if history.entries.isEmpty && !history.historyLoadFailed && !history.historyWriteFailed {
                 emptyPanel(
                     title: "Nothing yet.",
                     body: "Hold \(controller.settings.hotkey.glyph) anywhere and say hello.",
                     button: nil
                 )
-            } else {
+            } else if !history.entries.isEmpty {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(history.entries) { entry in
                         HistoryRow(
@@ -1346,6 +1363,7 @@ struct DashboardView: View {
                             .buttonStyle(.plain).foregroundStyle(DT.emberLight)
                         Button("Delete history…") { showDeleteHistory = true }
                             .buttonStyle(.plain).foregroundStyle(DT.destructive)
+                            .disabled(history.historyLoadFailed || history.historyWriteFailed)
                     }
                     .font(.system(size: 12))
                 }

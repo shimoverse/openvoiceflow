@@ -35,6 +35,7 @@ struct DashboardView: View {
     @State private var leaderboardNameDraft: String
     @State private var leaderboardNameValidationError: String?
     @State private var isRefreshingLeaderboard = false
+    @State private var analyticsPersistenceError = false
     @StateObject private var copyFeedback = HistoryCopyFeedback()
     @FocusState private var leaderboardNameFocused: Bool
     // Live TCC statuses for the Settings permissions card. Polled (not
@@ -1409,6 +1410,11 @@ struct DashboardView: View {
                 }
                 settingsToggle("Show what was typed in the HUD", isOn: bind(\.echoInsertedText))
                 settingsToggle("Share anonymous usage & leaderboard rank", isOn: shareAnalyticsBinding)
+                    .alert("Sharing preference not saved", isPresented: $analyticsPersistenceError) {
+                        Button("OK", role: .cancel) {}
+                    } message: {
+                        Text("Sharing is off for this session, but the change may not survive a restart. Free up disk space or restore write access, then try again.")
+                    }
                 if controller.settings.shareAnalytics {
                     settingsRow("Leaderboard name") {
                         TextField("Display name", text: $leaderboardNameDraft)
@@ -1739,8 +1745,14 @@ struct DashboardView: View {
             get: { controller.settings.shareAnalytics },
             set: { on in
                 controller.settings.shareAnalytics = on
-                controller.settings.save()
-                if on { analyticsClient.syncIfDue(controller: controller, force: true) }
+                let saved = controller.settings.save()
+                if !saved {
+                    // A failed ON must never initiate a sync; a failed OFF stays
+                    // disabled in memory and must not masquerade as durable.
+                    controller.settings.shareAnalytics = false
+                    analyticsPersistenceError = true
+                }
+                if on && saved { analyticsClient.syncIfDue(controller: controller, force: true) }
             }
         )
     }

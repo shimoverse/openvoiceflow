@@ -184,6 +184,13 @@ struct Settings: Codable, Equatable {
         return choice
     }
 
+    /// Separate from settings.json so a denied app directory can still persist OFF.
+    /// Even an unreadable or malformed marker revokes sharing.
+    private static var analyticsOptOutURL: URL {
+        url.deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "OpenVoiceFlow-analytics-opt-out")
+    }
+
     private func saveCopyChoice() {
         let choice = ClipboardCopyChoice(enabled: copyToClipboard, id: clipboardCopyChoiceID)
         if let data = try? JSONEncoder().encode(choice) {
@@ -218,6 +225,9 @@ struct Settings: Codable, Equatable {
         // Earlier development builds persisted a backend the shipped decoder
         // cannot read. Merely accepting it in memory does not make downgrade safe.
         let stored = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if FileManager.default.fileExists(atPath: analyticsOptOutURL.path) {
+            decoded.shareAnalytics = false
+        }
         var needsSave = stored?["backend"] as? String == Backend.onDevice.rawValue
         struct CopyValue: Decodable { let copyToClipboard: Bool? }
         let jsonCopy = (try? JSONDecoder().decode(CopyValue.self, from: data))?.copyToClipboard
@@ -253,14 +263,21 @@ struct Settings: Codable, Equatable {
         return decoded
     }
 
-    func save() {
-        guard !settingsLoadFailed else { return }
-        guard let data = try? JSONEncoder().encode(self) else { return }
+    @discardableResult
+    func save() -> Bool {
+        guard !settingsLoadFailed, let data = try? JSONEncoder().encode(self) else { return false }
+        // Persist the revoke first, independently of the primary settings write.
+        let optOutSaved = !shareAnalytics && (try? Data().write(to: Self.analyticsOptOutURL, options: .atomic)) != nil
         saveCopyChoice()
         if let choice = try? JSONEncoder().encode(copyToClipboard) {
             try? choice.write(to: Self.copyPreferenceURL, options: [.atomic, .completeFileProtection])
         }
-        try? data.write(to: Self.url, options: [.atomic, .completeFileProtection])
+        let settingsSaved = (try? data.write(to: Self.url, options: [.atomic, .completeFileProtection])) != nil
+        if !shareAnalytics { return optOutSaved || settingsSaved }
+        guard settingsSaved else { return false }
+        // A previous OFF always wins until the new ON is durable and the revoke is gone.
+        guard FileManager.default.fileExists(atPath: Self.analyticsOptOutURL.path) else { return true }
+        return (try? FileManager.default.removeItem(at: Self.analyticsOptOutURL)) != nil
     }
 }
 

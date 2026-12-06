@@ -26,10 +26,15 @@ struct AnalyticsIdentity: Codable, Equatable {
 final class AnalyticsIdentityStore: ObservableObject {
     static let fileName = "analytics_identity.json"
 
-    @Published var identity: AnalyticsIdentity { didSet { AppSupport.save(identity, to: AnalyticsIdentityStore.fileName) } }
+    private var file: AppSupport.GuardedFile
+    var storageFailed: Bool { file.failed }
+    @Published var identity: AnalyticsIdentity { didSet { file.save(identity) } }
 
-    init() {
-        if var saved = AppSupport.load(AnalyticsIdentity.self, from: AnalyticsIdentityStore.fileName) {
+    init(directory: URL = AppSupport.dir) {
+        var file = AppSupport.GuardedFile(url: directory.appending(path: Self.fileName))
+        let loaded = file.load(AnalyticsIdentity.self)
+        self.file = file
+        if var saved = loaded {
             let compactName = LeaderboardAlias.compactLegacyDefault(saved.displayName)
             if compactName != saved.displayName {
                 saved.displayName = compactName
@@ -45,7 +50,7 @@ final class AnalyticsIdentityStore: ObservableObject {
         // identical time back" duplicates. Writing here pins the identity to the
         // install alongside history.json, so a reinstall that finds the existing
         // data also finds the existing device ID.
-        AppSupport.save(identity, to: AnalyticsIdentityStore.fileName)
+        self.file.save(identity)
     }
 
     private static func makeIdentity() -> AnalyticsIdentity {
@@ -98,7 +103,12 @@ final class AnalyticsClient: ObservableObject {
     private let minSyncInterval: TimeInterval = 180
 
     func syncIfDue(controller: AppController, force: Bool = false) {
-        guard controller.settings.shareAnalytics else { return }
+        guard controller.settings.shareAnalytics,
+              !controller.analyticsIdentity.storageFailed,
+              !controller.usageCounters.storageFailed,
+              !controller.historyStore.storageFailed,
+              !controller.historyStore.historyLoadFailed,
+              !controller.historyStore.historyWriteFailed else { return }
         if !force, let last = lastSyncedAt, Date().timeIntervalSince(last) < minSyncInterval { return }
         Task { _ = await syncNow(controller: controller) }
     }
@@ -108,7 +118,12 @@ final class AnalyticsClient: ObservableObject {
     /// `syncIfDue` so they remain throttled.
     @discardableResult
     func syncNow(controller: AppController) async -> Bool {
-        guard controller.settings.shareAnalytics else { return false }
+        guard controller.settings.shareAnalytics,
+              !controller.analyticsIdentity.storageFailed,
+              !controller.usageCounters.storageFailed,
+              !controller.historyStore.storageFailed,
+              !controller.historyStore.historyLoadFailed,
+              !controller.historyStore.historyWriteFailed else { return false }
         let identity = controller.analyticsIdentity.identity
         let history = controller.historyStore
         let settings = controller.settings

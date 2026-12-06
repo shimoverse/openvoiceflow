@@ -4,6 +4,8 @@ import Security
 /// User-visible preferences (no secrets). Persisted as JSON in Application
 /// Support. API keys live in the Keychain (see `Keychain`), never on disk.
 struct Settings: Codable, Equatable {
+    /// A failed read is not a blank install. Keep its original file intact.
+    private(set) var settingsLoadFailed = false
     var hotkey: Hotkey = .fn
     // Persist a backend value the shipped decoder understands. Its unknown-enum
     // failure resets the entire file, including privacy opt-outs. The extra opt-in
@@ -182,6 +184,23 @@ struct Settings: Codable, Equatable {
         return choice
     }
 
+    /// Separate from settings.json so a denied app directory can still persist OFF.
+    /// Even an unreadable or malformed marker revokes sharing.
+    private static var analyticsOptOutURL: URL {
+        url.deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "OpenVoiceFlow-analytics-opt-out")
+    }
+
+    private static var analyticsOptOutPresent: Bool {
+        let path = analyticsOptOutURL
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: path.path)) != nil { return true }
+        do { _ = try Data(contentsOf: path); return true }
+        catch {
+            let failure = error as NSError
+            return failure.domain != NSCocoaErrorDomain || failure.code != NSFileReadNoSuchFileError
+        }
+    }
+
     private func saveCopyChoice() {
         let choice = ClipboardCopyChoice(enabled: copyToClipboard, id: clipboardCopyChoiceID)
         if let data = try? JSONEncoder().encode(choice) {
@@ -190,10 +209,24 @@ struct Settings: Codable, Equatable {
     }
 
     static func load() -> Settings {
-        guard let data = try? Data(contentsOf: url),
+        let file = url
+        let isLink = (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil
+        let read = Result { try Data(contentsOf: file) }
+        let isMissing: Bool
+        switch read {
+        case .success: isMissing = false
+        case .failure(let error):
+            let failure = error as NSError
+            isMissing = !isLink && failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError
+        }
+        guard !isLink, case .success(let data) = read,
               var decoded = try? JSONDecoder().decode(Settings.self, from: data)
         else {
-            let defaults = Settings()
+            var defaults = Settings()
+            if !isMissing || analyticsOptOutPresent {
+                defaults.settingsLoadFailed = true
+                defaults.shareAnalytics = false
+            }
             // Missing/corrupt settings cannot revive stale consent. Preserve the
             // unreadable settings file, but invalidate any old ON marker.
             defaults.saveCopyChoice()
@@ -202,6 +235,9 @@ struct Settings: Codable, Equatable {
         // Earlier development builds persisted a backend the shipped decoder
         // cannot read. Merely accepting it in memory does not make downgrade safe.
         let stored = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if analyticsOptOutPresent {
+            decoded.shareAnalytics = false
+        }
         var needsSave = stored?["backend"] as? String == Backend.onDevice.rawValue
         struct CopyValue: Decodable { let copyToClipboard: Bool? }
         let jsonCopy = (try? JSONDecoder().decode(CopyValue.self, from: data))?.copyToClipboard
@@ -237,13 +273,21 @@ struct Settings: Codable, Equatable {
         return decoded
     }
 
-    func save() {
-        guard let data = try? JSONEncoder().encode(self) else { return }
+    @discardableResult
+    func save() -> Bool {
+        guard !settingsLoadFailed, let data = try? JSONEncoder().encode(self) else { return false }
+        // Persist the revoke first, independently of the primary settings write.
+        let optOutSaved = !shareAnalytics && (try? Data().write(to: Self.analyticsOptOutURL, options: .atomic)) != nil
         saveCopyChoice()
         if let choice = try? JSONEncoder().encode(copyToClipboard) {
             try? choice.write(to: Self.copyPreferenceURL, options: [.atomic, .completeFileProtection])
         }
-        try? data.write(to: Self.url, options: [.atomic, .completeFileProtection])
+        let settingsSaved = (try? data.write(to: Self.url, options: [.atomic, .completeFileProtection])) != nil
+        if !shareAnalytics { return optOutSaved || settingsSaved }
+        guard settingsSaved else { return false }
+        // A previous OFF always wins until the new ON is durable and the revoke is gone.
+        guard Self.analyticsOptOutPresent else { return true }
+        return (try? FileManager.default.removeItem(at: Self.analyticsOptOutURL)) != nil
     }
 }
 

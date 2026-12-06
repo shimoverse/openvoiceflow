@@ -35,7 +35,7 @@ struct MeetingRecord: Identifiable, Codable, Equatable {
 }
 
 private enum MeetingError: LocalizedError {
-    case busy, missing, invalidAudio, invalidRecord, damagedLibrary, emptyTranscript, emptyNotes
+    case busy, missing, invalidAudio, invalidRecord, damagedLibrary, emptyTranscript, emptyRetry, emptyNotes
     var errorDescription: String? {
         switch self {
         case .busy: return "Finish the current meeting operation first."
@@ -44,6 +44,7 @@ private enum MeetingError: LocalizedError {
         case .invalidRecord: return "This meeting cannot be changed."
         case .damagedLibrary: return "Meeting library could not be loaded. No changes were made."
         case .emptyTranscript: return "This meeting has no transcript to summarize."
+        case .emptyRetry: return "No transcript was found on retry. Previous transcript and notes are saved; try again using the saved audio."
         case .emptyNotes: return "No meaningful notes could be generated from this transcript."
         }
     }
@@ -152,6 +153,9 @@ private final class MeetingAudioChunks: @unchecked Sendable {
     private var liveGeneration: UUID?
     private var liveTranscriptionFailed = false
     private var deadlineTask: Task<Void, Never>?
+    private let deadlineClock = ContinuousClock()
+    private var deadlineStarted: ContinuousClock.Instant?
+    private var deadlineRemaining: Duration?
     private var loadFailure = false
     private var operationBusy = false
     private let files = FileManager.default
@@ -236,14 +240,8 @@ private final class MeetingAudioChunks: @unchecked Sendable {
                     await self?.runLive(id: id, generation: generation, using: model)
                 }
             }
-            deadlineTask = Task { [weak self] in
-                guard let limit = self?.recordingLimit else { return }
-                try? await Task.sleep(for: limit)
-                guard !Task.isCancelled else { return }
-                // Automatic Stop must not cancel its own finalization task.
-                self?.deadlineTask = nil
-                await self?.stopRecording()
-            }
+            deadlineRemaining = recordingLimit
+            scheduleDeadline()
         } catch {
             if !files.fileExists(atPath: audioURL(for: entry).path) {
                 try? save(meetings.filter { $0.id != id })
@@ -301,6 +299,18 @@ private final class MeetingAudioChunks: @unchecked Sendable {
         if liveGeneration == generation { isTranscribing = false }
     }
 
+    private func scheduleDeadline() {
+        guard let remaining = deadlineRemaining else { return }
+        deadlineStarted = deadlineClock.now
+        deadlineTask = Task { [weak self] in
+            try? await Task.sleep(for: remaining)
+            guard !Task.isCancelled else { return }
+            // Automatic Stop must not cancel its own finalization task.
+            self?.deadlineTask = nil
+            await self?.stopRecording()
+        }
+    }
+
     func stopRecording() async {
         guard isRecording, !isFinalizing, let id = activeMeetingID else { return }
         // Stop capture immediately, even if inference is still in flight.
@@ -309,6 +319,8 @@ private final class MeetingAudioChunks: @unchecked Sendable {
         isPaused = false
         deadlineTask?.cancel()
         deadlineTask = nil
+        deadlineStarted = nil
+        deadlineRemaining = nil
         let duration = recorder.stop()
         if let index = meetings.firstIndex(where: { $0.id == id }) {
             var updated = meetings
@@ -339,6 +351,12 @@ private final class MeetingAudioChunks: @unchecked Sendable {
         guard isRecording, !isPaused else { return }
         recorder.pause()
         isPaused = true
+        deadlineTask?.cancel()
+        deadlineTask = nil
+        if let started = deadlineStarted, let remaining = deadlineRemaining {
+            deadlineRemaining = max(.zero, remaining - started.duration(to: deadlineClock.now))
+        }
+        deadlineStarted = nil
         if !liveTranscriptionFailed { transcriptionStatus = "Paused — microphone audio is not saved" }
     }
 
@@ -347,6 +365,7 @@ private final class MeetingAudioChunks: @unchecked Sendable {
         do {
             try recorder.resume()
             isPaused = false
+            scheduleDeadline()
             if !liveTranscriptionFailed { transcriptionStatus = "Listening — transcript updates every few seconds" }
         } catch { errorMessage = error.localizedDescription; throw error }
     }
@@ -489,6 +508,7 @@ private final class MeetingAudioChunks: @unchecked Sendable {
                 }
             }
             if !previousTranscript.isEmpty {
+                guard !attempt.isEmpty else { throw MeetingError.emptyRetry }
                 guard let index = meetings.firstIndex(where: { $0.id == meeting.id }) else { throw MeetingError.missing }
                 var updated = meetings
                 updated[index].transcript = attempt
@@ -497,7 +517,8 @@ private final class MeetingAudioChunks: @unchecked Sendable {
             }
             errorMessage = nil
         } catch {
-            if !previousTranscript.isEmpty, let index = meetings.firstIndex(where: { $0.id == meeting.id }) {
+            if !previousTranscript.isEmpty, let index = meetings.firstIndex(where: { $0.id == meeting.id }),
+               meetings[index].transcript != previousTranscript {
                 var restored = meetings
                 restored[index].transcript = previousTranscript
                 try save(restored)

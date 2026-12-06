@@ -7,3 +7,7 @@ swiftc -o "$scratch/history-load-contracts" \
   "$root/Sources/OpenVoiceFlow/FeatureStores.swift" \
   "$root/Tests/HistoryLoadContracts.swift"
 "$scratch/history-load-contracts"
+swiftc -o "$scratch/feature-store-contracts" \
+  "$root/Sources/OpenVoiceFlow/FeatureStores.swift" \
+  "$root/Tests/FeatureStoreContracts.swift"
+"$scratch/feature-store-contracts"

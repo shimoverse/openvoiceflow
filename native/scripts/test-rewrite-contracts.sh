@@ -16,6 +16,7 @@ swiftc "$root"/native/Sources/OpenVoiceFlow/{Settings,HotkeyEngine,CleanupProvid
 swiftc "$root"/native/Sources/OpenVoiceFlow/{Settings,HotkeyEngine,CleanupProvider,RewriteRouting,NativeRewrite,DictationDestination,DictationCapture,CloudRewriteGate}.swift "$root/native/Tests/CloudRewriteGateContracts.swift" -o "$scratch/cloud-gate"
 "$scratch/cloud-gate"
 python3 "$root/native/Tests/settings_downgrade_contract.py"
+python3 "$root/native/Tests/settings_write_failure_contract.py"
 python3 "$root/native/Tests/clipboard_copy_settings_contract.py"
 python3 "$root/native/Tests/keychain_replacement_contract.py"
 python3 "$root/native/Tests/dictation_completion_contract.py"

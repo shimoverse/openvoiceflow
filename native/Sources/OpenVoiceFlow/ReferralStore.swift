@@ -33,7 +33,8 @@ struct ReferralAttribution: Codable, Equatable {
 /// A disk image has no install-time hook to carry a parameter through to
 /// first launch, so the download page writes a marker to the system
 /// pasteboard when the Download button is clicked (see docs/site.js in
-/// openvoiceflow-web), and this reads it back exactly once.
+/// openvoiceflow-web), and this checks it once after a durable capture or
+/// confirmed absence. A failed attribution write leaves the check retryable.
 enum ReferralAttributionCapture {
     private static let markerPrefix = "openvoiceflow-ref:v1:"
     private static let attributionFile = "referral_attribution.json"
@@ -42,30 +43,52 @@ enum ReferralAttributionCapture {
     private struct CheckedFlag: Codable { var checked = true }
 
     /// Call once, early at launch. Only ever reads the general pasteboard on
-    /// the very first call this installation makes — every call after that,
-    /// including on relaunch, is a no-op, so a clipboard that later holds
-    /// something else can never be misread as attribution. Never inspects,
+    /// the first successful check this installation makes — later calls,
+    /// including on relaunch, are no-ops. A failed attribution write can
+    /// retry while the marker remains on the clipboard. Never inspects,
     /// stores, or logs pasteboard content that doesn't match the marker.
     @MainActor
-    static func captureIfNeeded(ownDeviceId: String) {
-        guard AppSupport.load(CheckedFlag.self, from: checkedFile) == nil else { return }
-        AppSupport.save(CheckedFlag(), to: checkedFile)
+    static func captureIfNeeded(ownDeviceId: String, directory: URL = AppSupport.dir,
+                                pasteboard: NSPasteboard = .general,
+                                readMarker: (() -> String?)? = nil) {
+        var checked = AppSupport.GuardedFile(url: directory.appending(path: checkedFile))
+        let alreadyChecked = checked.load(CheckedFlag.self)
+        guard !checked.failed, alreadyChecked == nil else { return }
+        var attribution = AppSupport.GuardedFile(url: directory.appending(path: attributionFile))
+        let existing = attribution.load(ReferralAttribution.self)
+        guard !attribution.failed else { return }
+        guard existing == nil else {
+            _ = checked.save(CheckedFlag())
+            return
+        }
 
-        guard let text = NSPasteboard.general.string(forType: .string),
-              text.hasPrefix(markerPrefix) else { return }
+        guard let text = (readMarker ?? { pasteboard.string(forType: .string) })(),
+              text.hasPrefix(markerPrefix) else {
+            _ = checked.save(CheckedFlag())
+            return
+        }
         let rest = text.dropFirst(markerPrefix.count)
         let parts = rest.split(separator: ":", maxSplits: 1).map(String.init)
-        guard parts.count == 2 else { return }
+        guard parts.count == 2 else { _ = checked.save(CheckedFlag()); return }
         let referredBy = parts[0].lowercased()
-        guard referredBy != ownDeviceId.lowercased(), !parts[1].isEmpty else { return }
-        AppSupport.save(ReferralAttribution(referredBy: referredBy, sig: parts[1]), to: attributionFile)
+        guard referredBy != ownDeviceId.lowercased(), !parts[1].isEmpty else {
+            _ = checked.save(CheckedFlag())
+            return
+        }
+        guard attribution.save(ReferralAttribution(referredBy: referredBy, sig: parts[1])) else { return }
+        _ = checked.save(CheckedFlag())
     }
 
     /// Read by `AnalyticsClient.syncNow` on every sync until the server has
     /// accepted it — harmless to resend, since the server's write is
     /// idempotent (first sync to report a referrer wins, see upsertDevice).
     static var pending: ReferralAttribution? {
-        AppSupport.load(ReferralAttribution.self, from: attributionFile)
+        pending(directory: AppSupport.dir)
+    }
+
+    static func pending(directory: URL) -> ReferralAttribution? {
+        var file = AppSupport.GuardedFile(url: directory.appending(path: attributionFile))
+        return file.load(ReferralAttribution.self)
     }
 }
 

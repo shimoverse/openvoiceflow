@@ -104,6 +104,56 @@ struct Settings {
         precondition(pendingBytes == malformed && blocked.historyWriteFailed,
                      "unreadable pending file must not be overwritten or claim the new take saved")
         print("Malformed pending file preserved and unsaved-take warning exposed")
+        let sibling = directory.appending(path: "malformed-siblings")
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+        for name in ["first_entry.json", "stats.json", "app_stats.json"] {
+            try malformed.write(to: sibling.appending(path: name))
+        }
+        let siblings = HistoryStore(directory: sibling)
+        siblings.record(app: "Synthetic Editor", text: "new synthetic take", words: 3)
+        for name in ["first_entry.json", "stats.json", "app_stats.json"] {
+            let bytes = try Data(contentsOf: sibling.appending(path: name))
+            precondition(bytes == malformed,
+                         "\(name) must survive init and record")
+        }
+        let siblingRestart = HistoryStore(directory: sibling)
+        precondition(siblingRestart.entries.first?.text == "new synthetic take")
+        print("Malformed sibling stores preserved; new history take survives restart")
+        let cleared = directory.appending(path: "cleared")
+        try FileManager.default.createDirectory(at: cleared, withIntermediateDirectories: true)
+        let clearedStore = HistoryStore(directory: cleared)
+        clearedStore.record(app: "Synthetic Editor", text: "synthetic", words: 1)
+        clearedStore.clearAll(keepingFirst: false)
+        let clearedRestart = HistoryStore(directory: cleared)
+        precondition(!clearedRestart.storageFailed && clearedRestart.firstEntry == nil,
+                     "a deliberately cleared first entry must remain a valid nil on restart")
+        let changedStats = directory.appending(path: "changed-stats")
+        try FileManager.default.createDirectory(at: changedStats, withIntermediateDirectories: true)
+        let statsURL = changedStats.appending(path: "stats.json")
+        let originalStats = try JSONEncoder().encode(["2023-01-01": 5])
+        try originalStats.write(to: statsURL)
+        let statsStore = HistoryStore(directory: changedStats)
+        precondition(statsStore.totalWords == 5 && !statsStore.storageFailed)
+        let externalStats = try JSONEncoder().encode(["2023-01-01": 8])
+        try externalStats.write(to: statsURL)
+        statsStore.record(app: "Synthetic Editor", text: "synthetic", words: 2)
+        let preservedStats = try Data(contentsOf: statsURL)
+        precondition(statsStore.storageFailed && preservedStats == externalStats,
+                     "external stats edit must survive a record and signal failure")
+        precondition(HistoryStore(directory: changedStats).entries.count == 1,
+                     "new history take must survive separately when stats cannot save")
+        let blockedClear = directory.appending(path: "blocked-clear")
+        try FileManager.default.createDirectory(at: blockedClear, withIntermediateDirectories: true)
+        let clearStore = HistoryStore(directory: blockedClear)
+        clearStore.record(app: "Synthetic Editor", text: "keep synthetic", words: 2)
+        let clearHistory = blockedClear.appending(path: "history.json")
+        let historyBeforeClear = try Data(contentsOf: clearHistory)
+        let clearStats = blockedClear.appending(path: "stats.json")
+        try Data("external-synthetic".utf8).write(to: clearStats)
+        clearStore.clearAll(keepingFirst: false)
+        let historyAfterClear = try Data(contentsOf: clearHistory)
+        precondition(historyAfterClear == historyBeforeClear && clearStore.firstEntry != nil,
+                     "changed stats must block history deletion before any owner is cleared")
         try changedMain()
         try danglingLink()
         try failedClear()

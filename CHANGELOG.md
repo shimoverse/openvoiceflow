@@ -8,7 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.13] — 2026-12-06
+
+### Fixed
+- Local History, first words, usage totals, personalization, leaderboard identity, and referral files now retain unreadable originals instead of silently replacing them on launch or a later save. An unreadable preferences file keeps analytics sharing off and cannot be overwritten by a routine settings change; the app warns when local data needs recovery. This preserves the original files during future read failures but cannot restore records already replaced on another Mac.
+- An empty meeting retranscription no longer replaces a saved transcript or generated notes. Pausing a meeting no longer consumes its automatic recording limit.
+- A staged update waits for a result that still needs Copy, with a Review action in the menu and dashboard. Completed, safely saved results remain available in Review results without filling the Home page.
+
+## [0.6.12] — 2026-12-05
+
+### Added
+- Optional **Prepare VS Code accessibility** setting, off by default, helps stable VS Code expose focused-field metadata for automatic paste. It requires automatic paste and existing Accessibility permission. VS Code resource use may increase until it exits; turning the option off cancels queued preparation without disabling a tree other assistive software may need. Password-field and focus checks remain unchanged; immediate readiness and other Electron apps are not guaranteed.
+
 ### Changed
+- **Copy finished dictation to clipboard** now defaults off for new and existing installs until explicitly enabled in Settings. Older saved `true` values do not count as consent. An explicit choice survives normal settings saves; after downgrading to a build that drops its choice marker, upgrading again safely resets Copy to off. Any observed off choice or conflicting consent stays off. Automatic paste retains its temporary clipboard restoration and secure-field checks, and Review results still offers manual Copy.
 - **OpenVoiceFlow is now free and open source software under the GNU Affero General Public License v3.0.** The previous OpenVoiceFlow Personal and Reciprocal Source License 1.0 permitted personal use only and required separate written permission for any commercial or organizational use, which meant the project was source-available but not open source. The AGPL-3.0 is an OSI-approved open-source license, so **anyone — including companies — may now use, modify and distribute OpenVoiceFlow at no cost, with no permission to ask for and nothing to buy.** There is one license and no paid tier.
 
   The reciprocal condition that mattered is preserved and in one respect strengthened: if you convey a modified version, or make one available to users over a network, you must offer those users the complete corresponding source under the same license (AGPL section 13 is what extends this to network use). Nobody can take OpenVoiceFlow closed.
@@ -18,14 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Contributions are now inbound = outbound.** The previous contributor grant let Shimoverse Studios relicense contributions on other terms; it existed to support a commercial license that no longer exists, so it is gone. Contributors keep copyright in their work and license it under the AGPL-3.0 — the same terms every user gets. There is no contributor licence agreement.
 
   **The relicense is not retroactive.** Versions previously released under the MIT License or under the Personal and Reciprocal Source License 1.0 remain available under the terms that accompanied those copies; those grants cannot be withdrawn. Check the `LICENSE` file in the exact version you use. All third-party dependencies were verified license-compatible with the AGPL-3.0 (MIT, BSD-3-Clause, Apache-2.0, CC0). See [`LICENSING.md`](LICENSING.md) for the plain-language guide.
-
-## [0.6.12] — 2026-12-05
-
-### Added
-- Optional **Prepare VS Code accessibility** setting, off by default, helps stable VS Code expose focused-field metadata for automatic paste. It requires automatic paste and existing Accessibility permission. VS Code resource use may increase until it exits; turning the option off cancels queued preparation without disabling a tree other assistive software may need. Password-field and focus checks remain unchanged; immediate readiness and other Electron apps are not guaranteed.
-
-### Changed
-- **Copy finished dictation to clipboard** now defaults off for new and existing installs until explicitly enabled in Settings. Older saved `true` values do not count as consent. An explicit choice survives normal settings saves; after downgrading to a build that drops its choice marker, upgrading again safely resets Copy to off. Any observed off choice or conflicting consent stays off. Automatic paste retains its temporary clipboard restoration and secure-field checks, and Review results still offers manual Copy.
 
 ## [0.6.11] — 2026-12-04
 

@@ -21,15 +21,15 @@ enum AppSupport {
         return base
     }
 
-    static func load<T: Decodable>(_ type: T.Type, from name: String) -> T? {
-        let url = dir.appending(path: name)
+    static func load<T: Decodable>(_ type: T.Type, from name: String, directory: URL = dir) -> T? {
+        let url = directory.appending(path: name)
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    static func save<T: Encodable>(_ value: T, to name: String) {
+    static func save<T: Encodable>(_ value: T, to name: String, directory: URL = dir) {
         guard let data = try? JSONEncoder().encode(value) else { return }
-        try? data.write(to: dir.appending(path: name), options: [.atomic, .completeFileProtection])
+        try? data.write(to: directory.appending(path: name), options: [.atomic, .completeFileProtection])
     }
 }
 
@@ -234,41 +234,106 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
 
 @MainActor
 final class HistoryStore: ObservableObject {
-    @Published private(set) var entries: [HistoryEntry] { didSet { AppSupport.save(entries, to: "history.json") } }
+    private let directory: URL
+    /// Never write history.json when an existing file could not be decoded/read.
+    @Published private(set) var historyLoadFailed: Bool
+    @Published private(set) var historyWriteFailed = false
+    private var pendingEntries: [HistoryEntry]
+    private let pendingLoadFailed: Bool
+    private var mainSnapshot: Data?
+    private var pendingSnapshot: Data?
+    @Published private(set) var entries: [HistoryEntry]
     /// Persisted daily word totals keyed by yyyy-MM-dd (for the week chart + streak).
-    @Published private(set) var dailyWords: [String: Int] { didSet { AppSupport.save(dailyWords, to: "stats.json") } }
+    @Published private(set) var dailyWords: [String: Int] { didSet { AppSupport.save(dailyWords, to: "stats.json", directory: directory) } }
     /// Persisted running word totals keyed by app name (for the per-app
     /// breakdown). Kept separately from `entries` because `entries` is capped at
     /// `maxEntries`; this counter isn't capped, so it keeps accumulating past
     /// that. Note the initial seed can only cover the entries still on disk (see
     /// init) — a pre-existing heavy user's discarded takes aren't recoverable, so
     /// the breakdown is framed as a distribution, not a complete all-time total.
-    @Published private(set) var appWords: [String: Int] { didSet { AppSupport.save(appWords, to: "app_stats.json") } }
+    @Published private(set) var appWords: [String: Int] { didSet { AppSupport.save(appWords, to: "app_stats.json", directory: directory) } }
 
     /// The very first dictation, kept **outside** history.json so "Delete
     /// history…" can offer to keep it. It is the one entry a user might want to
     /// hold on to after clearing everything else.
-    @Published private(set) var firstEntry: HistoryEntry? { didSet { AppSupport.save(firstEntry, to: "first_entry.json") } }
+    @Published private(set) var firstEntry: HistoryEntry? { didSet { AppSupport.save(firstEntry, to: "first_entry.json", directory: directory) } }
 
     private static let maxEntries = 500
 
-    init() {
-        let loadedEntries = AppSupport.load([HistoryEntry].self, from: "history.json") ?? []
-        entries = loadedEntries
-        let storedFirst = AppSupport.load(HistoryEntry.self, from: "first_entry.json")
+    /// A missing file is an empty store. Every other read or decode error must
+    /// keep the file protected, including permission errors where fileExists
+    /// can misleadingly return false.
+    private static func readHistory(at url: URL) -> (entries: [HistoryEntry], failed: Bool, exists: Bool, data: Data?) {
+        // Data(contentsOf:) reports Cocoa 260 for a dangling symlink too.
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil {
+            return ([], true, true, nil)
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            return (try JSONDecoder().decode([HistoryEntry].self, from: data), false, true, data)
+        } catch {
+            let failure = error as NSError
+            if failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError {
+                return ([], false, false, nil)
+            }
+            return ([], true, true, nil)
+        }
+    }
+
+    private func mainIsUnchanged() -> Bool {
+        if historyLoadFailed { return false }
+        let current = Self.readHistory(at: directory.appending(path: "history.json"))
+        if current.failed || current.data != mainSnapshot {
+            historyLoadFailed = true
+            return false
+        }
+        return true
+    }
+
+    @discardableResult private func writeHistory(_ newEntries: [HistoryEntry], pending: Bool) -> Bool {
+        let name = pending ? "history-pending.json" : "history.json"
+        let current = Self.readHistory(at: directory.appending(path: name))
+        if current.failed || current.data != (pending ? pendingSnapshot : mainSnapshot) || (pending && pendingLoadFailed) {
+            historyWriteFailed = true
+            if !pending { historyLoadFailed = true }
+            return false
+        }
+        do {
+            let data = try JSONEncoder().encode(newEntries)
+            try data.write(to: directory.appending(path: name), options: [.atomic, .completeFileProtection])
+            if pending { pendingSnapshot = data } else { mainSnapshot = data }
+            return true
+        } catch {
+            historyWriteFailed = true
+            return false
+        }
+    }
+
+    init(directory: URL = AppSupport.dir) {
+        self.directory = directory
+        let loaded = Self.readHistory(at: directory.appending(path: "history.json"))
+        let pending = Self.readHistory(at: directory.appending(path: "history-pending.json"))
+        pendingLoadFailed = pending.failed
+        historyLoadFailed = loaded.failed || pending.exists
+        pendingEntries = pending.entries
+        mainSnapshot = loaded.data
+        pendingSnapshot = pending.data
+        let loadedEntries = loaded.entries
+        entries = pending.entries + loadedEntries
+        let storedFirst = AppSupport.load(HistoryEntry.self, from: "first_entry.json", directory: directory)
         let resolvedFirst = storedFirst ?? loadedEntries.last  // migrate: oldest surviving take
         firstEntry = resolvedFirst
-        dailyWords = AppSupport.load([String: Int].self, from: "stats.json") ?? [:]
+        dailyWords = AppSupport.load([String: Int].self, from: "stats.json", directory: directory) ?? [:]
         // Seed the per-app totals from whatever recent history is still on disk
         // (entries are capped at maxEntries, so an existing heavy user's older
         // takes can't be recovered) so the breakdown isn't empty on first run;
         // from then on it accumulates exactly, take by take.
-        if let saved = AppSupport.load([String: Int].self, from: "app_stats.json") {
+        if let saved = AppSupport.load([String: Int].self, from: "app_stats.json", directory: directory) {
             appWords = saved
         } else {
             let seeded = loadedEntries.reduce(into: [String: Int]()) { $0[$1.app, default: 0] += $1.words }
             appWords = seeded
-            if !seeded.isEmpty { AppSupport.save(seeded, to: "app_stats.json") }
+            if !seeded.isEmpty { AppSupport.save(seeded, to: "app_stats.json", directory: directory) }
         }
         // Property observers don't run during init, so the entry migrated out of
         // history.json above would never reach disk on its own — and that
@@ -281,15 +346,30 @@ final class HistoryStore: ObservableObject {
         // `firstEntry` back before every stored property is initialized doesn't
         // compile.
         if storedFirst == nil, let migrated = resolvedFirst {
-            AppSupport.save(migrated, to: "first_entry.json")
+            AppSupport.save(migrated, to: "first_entry.json", directory: directory)
         }
     }
 
     func record(app: String, text: String, words: Int, now: Date = Date()) {
         let entry = HistoryEntry(timestamp: now, app: app, text: text, words: words)
         if firstEntry == nil { firstEntry = entry }
+        let usePending = !mainIsUnchanged()
+        if usePending {
+            pendingEntries.insert(entry, at: 0)
+            writeHistory(pendingEntries, pending: true)
+        } else {
+            var updated = entries
+            updated.insert(entry, at: 0)
+            if updated.count > Self.maxEntries { updated.removeLast(updated.count - Self.maxEntries) }
+            if !writeHistory(updated, pending: false) {
+                pendingEntries.insert(entry, at: 0)
+                writeHistory(pendingEntries, pending: true)
+            }
+        }
         entries.insert(entry, at: 0)
-        if entries.count > Self.maxEntries { entries.removeLast(entries.count - Self.maxEntries) }
+        if entries.count > Self.maxEntries && !historyLoadFailed {
+            entries.removeLast(entries.count - Self.maxEntries)
+        }
         dailyWords[Self.key(now), default: 0] += words
         appWords[app, default: 0] += words
     }
@@ -297,6 +377,8 @@ final class HistoryStore: ObservableObject {
     /// Clear the log. `keepingFirst` is asked at deletion time — the first-words
     /// card on Home is the only thing a user is likely to miss.
     func clearAll(keepingFirst: Bool = true) {
+        guard !historyLoadFailed && !historyWriteFailed else { return } // Don't erase an uncertain history.
+        guard mainIsUnchanged(), writeHistory([], pending: false) else { return }
         entries = []
         dailyWords = [:]
         appWords = [:]

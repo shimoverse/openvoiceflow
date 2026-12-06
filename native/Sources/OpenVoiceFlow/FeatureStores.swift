@@ -76,17 +76,6 @@ enum AppSupport {
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
     }
-
-    static func load<T: Decodable>(_ type: T.Type, from name: String, directory: URL = dir) -> T? {
-        let url = directory.appending(path: name)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
-    }
-
-    static func save<T: Encodable>(_ value: T, to name: String, directory: URL = dir) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        try? data.write(to: directory.appending(path: name), options: [.atomic, .completeFileProtection])
-    }
 }
 
 // MARK: - Profile (profile.py)

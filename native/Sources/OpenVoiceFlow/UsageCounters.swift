@@ -67,14 +67,19 @@ final class UsageCounters: ObservableObject {
     }
 
     private static let fileName = "usage_counters.json"
+    private var file: AppSupport.GuardedFile
+    var storageFailed: Bool { file.failed }
 
     /// Lifetime totals, keyed by `Event.rawValue`. Lifetime rather than
     /// per-session so a dropped or throttled sync can never lose a count: each
     /// upload replaces the previous one with a superset.
     @Published private(set) var counts: [String: Int]
 
-    init(counts: [String: Int]? = nil) {
-        self.counts = counts ?? AppSupport.load([String: Int].self, from: UsageCounters.fileName) ?? [:]
+    init(counts: [String: Int]? = nil, directory: URL = AppSupport.dir) {
+        var file = AppSupport.GuardedFile(url: directory.appending(path: Self.fileName))
+        let loaded = file.load([String: Int].self)
+        self.file = file
+        self.counts = counts ?? loaded ?? [:]
     }
 
     /// Bump a counter. Cheap and non-throwing by design — call sites are UI
@@ -105,6 +110,6 @@ final class UsageCounters: ObservableObject {
     }
 
     private func persist() {
-        AppSupport.save(counts, to: UsageCounters.fileName)
+        file.save(counts)
     }
 }

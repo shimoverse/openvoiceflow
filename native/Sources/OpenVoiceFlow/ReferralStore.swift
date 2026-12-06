@@ -47,25 +47,37 @@ enum ReferralAttributionCapture {
     /// something else can never be misread as attribution. Never inspects,
     /// stores, or logs pasteboard content that doesn't match the marker.
     @MainActor
-    static func captureIfNeeded(ownDeviceId: String) {
-        guard AppSupport.load(CheckedFlag.self, from: checkedFile) == nil else { return }
-        AppSupport.save(CheckedFlag(), to: checkedFile)
+    static func captureIfNeeded(ownDeviceId: String, directory: URL = AppSupport.dir,
+                                pasteboard: NSPasteboard = .general) {
+        var checked = AppSupport.GuardedFile(url: directory.appending(path: checkedFile))
+        let alreadyChecked = checked.load(CheckedFlag.self)
+        guard !checked.failed, alreadyChecked == nil else { return }
+        var attribution = AppSupport.GuardedFile(url: directory.appending(path: attributionFile))
+        let existing = attribution.load(ReferralAttribution.self)
+        guard !attribution.failed else { return }
+        guard checked.save(CheckedFlag()) else { return }
+        guard existing == nil else { return }
 
-        guard let text = NSPasteboard.general.string(forType: .string),
+        guard let text = pasteboard.string(forType: .string),
               text.hasPrefix(markerPrefix) else { return }
         let rest = text.dropFirst(markerPrefix.count)
         let parts = rest.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return }
         let referredBy = parts[0].lowercased()
         guard referredBy != ownDeviceId.lowercased(), !parts[1].isEmpty else { return }
-        AppSupport.save(ReferralAttribution(referredBy: referredBy, sig: parts[1]), to: attributionFile)
+        attribution.save(ReferralAttribution(referredBy: referredBy, sig: parts[1]))
     }
 
     /// Read by `AnalyticsClient.syncNow` on every sync until the server has
     /// accepted it — harmless to resend, since the server's write is
     /// idempotent (first sync to report a referrer wins, see upsertDevice).
     static var pending: ReferralAttribution? {
-        AppSupport.load(ReferralAttribution.self, from: attributionFile)
+        pending(directory: AppSupport.dir)
+    }
+
+    static func pending(directory: URL) -> ReferralAttribution? {
+        var file = AppSupport.GuardedFile(url: directory.appending(path: attributionFile))
+        return file.load(ReferralAttribution.self)
     }
 }
 

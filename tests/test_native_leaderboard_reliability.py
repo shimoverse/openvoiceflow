@@ -3,6 +3,7 @@
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -55,7 +56,7 @@ struct Runner {
 
 def test_fresh_identity_is_persisted_before_first_sync() -> None:
     """The native owner contract checks both fresh restart and failed-read protection."""
-    if shutil.which("swiftc") is None:
+    if sys.platform != "darwin" or shutil.which("swiftc") is None:
         pytest.skip("Swift contract requires the macOS Swift toolchain")
     result = subprocess.run(
         ["bash", str(ROOT / "native/scripts/test-remaining-stores.sh")],
@@ -78,7 +79,7 @@ def test_uncertain_local_analytics_does_not_enter_network_sync() -> None:
 
 def test_uncertain_history_aggregate_never_reaches_analytics_transport() -> None:
     """Exercise the production sync owner with synthetic malformed files and an inert transport."""
-    if shutil.which("swiftc") is None:
+    if sys.platform != "darwin" or shutil.which("swiftc") is None:
         pytest.skip("Swift contract requires the macOS Swift toolchain")
     result = subprocess.run(
         ["bash", str(ROOT / "native/scripts/test-analytics-sync.sh")],

@@ -13,6 +13,62 @@ import Foundation
 // MARK: - shared JSON persistence
 
 enum AppSupport {
+    /// Per-owner snapshot: an absent file is writable; an unreadable, changed,
+    /// or failed-write file is not. Never replace an uncertain recovery copy.
+    struct GuardedFile {
+        let url: URL
+        private var snapshot: Data?
+        private(set) var failed = false
+
+        init(url: URL) { self.url = url }
+
+        private func readBytes() throws -> Data? {
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil {
+                throw CocoaError(.fileReadUnknown)
+            }
+            do { return try Data(contentsOf: url) }
+            catch {
+                let error = error as NSError
+                if error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { return nil }
+                throw error
+            }
+        }
+
+        mutating func load<T: Decodable>(_ type: T.Type) -> T? {
+            do {
+                guard let data = try readBytes() else { return nil }
+                let value = try JSONDecoder().decode(type, from: data)
+                snapshot = data
+                return value
+            } catch {
+                failed = true
+                return nil
+            }
+        }
+
+        mutating func unchanged() -> Bool {
+            guard !failed else { return false }
+            do {
+                if try readBytes() == snapshot { return true }
+            } catch {}
+            failed = true
+            return false
+        }
+
+        @discardableResult mutating func save<T: Encodable>(_ value: T) -> Bool {
+            guard unchanged() else { return false }
+            do {
+                let data = try JSONEncoder().encode(value)
+                try data.write(to: url, options: [.atomic, .completeFileProtection])
+                snapshot = data
+                return true
+            } catch {
+                failed = true
+                return false
+            }
+        }
+    }
+
     static var dir: URL {
         let base = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -54,9 +110,16 @@ struct Profile: Codable, Equatable {
 
 @MainActor
 final class ProfileStore: ObservableObject {
-    @Published var profile: Profile { didSet { AppSupport.save(profile, to: "profile.json") } }
+    private var file: AppSupport.GuardedFile
+    var storageFailed: Bool { file.failed }
+    @Published var profile: Profile { didSet { file.save(profile) } }
 
-    init() { profile = AppSupport.load(Profile.self, from: "profile.json") ?? Profile() }
+    init(directory: URL = AppSupport.dir) {
+        var file = AppSupport.GuardedFile(url: directory.appending(path: "profile.json"))
+        let loaded = file.load(Profile.self)
+        self.file = file
+        profile = loaded ?? Profile()
+    }
 
     var hasProfile: Bool { !profile.isEmpty }
 
@@ -119,9 +182,16 @@ struct DictionaryEntry: Codable, Identifiable, Equatable {
 
 @MainActor
 final class DictionaryStore: ObservableObject {
-    @Published private(set) var entries: [DictionaryEntry] { didSet { AppSupport.save(entries, to: "dictionary.json") } }
+    private var file: AppSupport.GuardedFile
+    var storageFailed: Bool { file.failed }
+    @Published private(set) var entries: [DictionaryEntry] { didSet { file.save(entries) } }
 
-    init() { entries = AppSupport.load([DictionaryEntry].self, from: "dictionary.json") ?? [] }
+    init(directory: URL = AppSupport.dir) {
+        var file = AppSupport.GuardedFile(url: directory.appending(path: "dictionary.json"))
+        let loaded = file.load([DictionaryEntry].self)
+        self.file = file
+        entries = loaded ?? []
+    }
 
     func add(word: String, aliases: [String] = []) {
         let word = word.trimmingCharacters(in: .whitespaces)
@@ -165,9 +235,16 @@ struct Snippet: Codable, Identifiable, Equatable {
 
 @MainActor
 final class SnippetStore: ObservableObject {
-    @Published private(set) var snippets: [Snippet] { didSet { AppSupport.save(snippets, to: "snippets.json") } }
+    private var file: AppSupport.GuardedFile
+    var storageFailed: Bool { file.failed }
+    @Published private(set) var snippets: [Snippet] { didSet { file.save(snippets) } }
 
-    init() { snippets = AppSupport.load([Snippet].self, from: "snippets.json") ?? [] }
+    init(directory: URL = AppSupport.dir) {
+        var file = AppSupport.GuardedFile(url: directory.appending(path: "snippets.json"))
+        let loaded = file.load([Snippet].self)
+        self.file = file
+        snippets = loaded ?? []
+    }
 
     func add(trigger: String, expansion: String) {
         let key = trigger.lowercased().trimmingCharacters(in: .whitespaces)
@@ -198,10 +275,17 @@ final class SnippetStore: ObservableObject {
 
 @MainActor
 final class StyleStore: ObservableObject {
+    private var file: AppSupport.GuardedFile
+    var storageFailed: Bool { file.failed }
     /// App display name → style id. Seeded with the Python defaults; editable.
-    @Published var map: [String: String] { didSet { AppSupport.save(map, to: "styles.json") } }
+    @Published var map: [String: String] { didSet { file.save(map) } }
 
-    init() { map = AppSupport.load([String: String].self, from: "styles.json") ?? Self.defaults }
+    init(directory: URL = AppSupport.dir) {
+        var file = AppSupport.GuardedFile(url: directory.appending(path: "styles.json"))
+        let loaded = file.load([String: String].self)
+        self.file = file
+        map = loaded ?? Self.defaults
+    }
 
     static let defaults: [String: String] = [
         "Visual Studio Code": "code", "Xcode": "code", "PyCharm": "code", "Zed": "code", "Terminal": "code",
@@ -235,6 +319,10 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
 @MainActor
 final class HistoryStore: ObservableObject {
     private let directory: URL
+    private var firstFile: AppSupport.GuardedFile
+    private var statsFile: AppSupport.GuardedFile
+    private var appStatsFile: AppSupport.GuardedFile
+    var storageFailed: Bool { firstFile.failed || statsFile.failed || appStatsFile.failed }
     /// Never write history.json when an existing file could not be decoded/read.
     @Published private(set) var historyLoadFailed: Bool
     @Published private(set) var historyWriteFailed = false
@@ -244,19 +332,19 @@ final class HistoryStore: ObservableObject {
     private var pendingSnapshot: Data?
     @Published private(set) var entries: [HistoryEntry]
     /// Persisted daily word totals keyed by yyyy-MM-dd (for the week chart + streak).
-    @Published private(set) var dailyWords: [String: Int] { didSet { AppSupport.save(dailyWords, to: "stats.json", directory: directory) } }
+    @Published private(set) var dailyWords: [String: Int] { didSet { statsFile.save(dailyWords) } }
     /// Persisted running word totals keyed by app name (for the per-app
     /// breakdown). Kept separately from `entries` because `entries` is capped at
     /// `maxEntries`; this counter isn't capped, so it keeps accumulating past
     /// that. Note the initial seed can only cover the entries still on disk (see
     /// init) — a pre-existing heavy user's discarded takes aren't recoverable, so
     /// the breakdown is framed as a distribution, not a complete all-time total.
-    @Published private(set) var appWords: [String: Int] { didSet { AppSupport.save(appWords, to: "app_stats.json", directory: directory) } }
+    @Published private(set) var appWords: [String: Int] { didSet { appStatsFile.save(appWords) } }
 
     /// The very first dictation, kept **outside** history.json so "Delete
     /// history…" can offer to keep it. It is the one entry a user might want to
     /// hold on to after clearing everything else.
-    @Published private(set) var firstEntry: HistoryEntry? { didSet { AppSupport.save(firstEntry, to: "first_entry.json", directory: directory) } }
+    @Published private(set) var firstEntry: HistoryEntry? { didSet { firstFile.save(firstEntry) } }
 
     private static let maxEntries = 500
 
@@ -320,20 +408,28 @@ final class HistoryStore: ObservableObject {
         pendingSnapshot = pending.data
         let loadedEntries = loaded.entries
         entries = pending.entries + loadedEntries
-        let storedFirst = AppSupport.load(HistoryEntry.self, from: "first_entry.json", directory: directory)
+        var firstFile = AppSupport.GuardedFile(url: directory.appending(path: "first_entry.json"))
+        let storedFirst: HistoryEntry? = firstFile.load(HistoryEntry?.self) ?? nil
+        self.firstFile = firstFile
         let resolvedFirst = storedFirst ?? loadedEntries.last  // migrate: oldest surviving take
         firstEntry = resolvedFirst
-        dailyWords = AppSupport.load([String: Int].self, from: "stats.json", directory: directory) ?? [:]
+        var statsFile = AppSupport.GuardedFile(url: directory.appending(path: "stats.json"))
+        let savedStats = statsFile.load([String: Int].self)
+        self.statsFile = statsFile
+        dailyWords = savedStats ?? [:]
         // Seed the per-app totals from whatever recent history is still on disk
         // (entries are capped at maxEntries, so an existing heavy user's older
         // takes can't be recovered) so the breakdown isn't empty on first run;
         // from then on it accumulates exactly, take by take.
-        if let saved = AppSupport.load([String: Int].self, from: "app_stats.json", directory: directory) {
+        var appStatsFile = AppSupport.GuardedFile(url: directory.appending(path: "app_stats.json"))
+        let savedAppStats = appStatsFile.load([String: Int].self)
+        self.appStatsFile = appStatsFile
+        if let saved = savedAppStats {
             appWords = saved
         } else {
             let seeded = loadedEntries.reduce(into: [String: Int]()) { $0[$1.app, default: 0] += $1.words }
             appWords = seeded
-            if !seeded.isEmpty { AppSupport.save(seeded, to: "app_stats.json", directory: directory) }
+            if !seeded.isEmpty { self.appStatsFile.save(seeded) }
         }
         // Property observers don't run during init, so the entry migrated out of
         // history.json above would never reach disk on its own — and that
@@ -346,7 +442,7 @@ final class HistoryStore: ObservableObject {
         // `firstEntry` back before every stored property is initialized doesn't
         // compile.
         if storedFirst == nil, let migrated = resolvedFirst {
-            AppSupport.save(migrated, to: "first_entry.json", directory: directory)
+            self.firstFile.save(migrated)
         }
     }
 
@@ -378,6 +474,7 @@ final class HistoryStore: ObservableObject {
     /// card on Home is the only thing a user is likely to miss.
     func clearAll(keepingFirst: Bool = true) {
         guard !historyLoadFailed && !historyWriteFailed else { return } // Don't erase an uncertain history.
+        guard firstFile.unchanged(), statsFile.unchanged(), appStatsFile.unchanged() else { return }
         guard mainIsUnchanged(), writeHistory([], pending: false) else { return }
         entries = []
         dailyWords = [:]

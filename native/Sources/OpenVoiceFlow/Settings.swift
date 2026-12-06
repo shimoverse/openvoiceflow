@@ -4,6 +4,8 @@ import Security
 /// User-visible preferences (no secrets). Persisted as JSON in Application
 /// Support. API keys live in the Keychain (see `Keychain`), never on disk.
 struct Settings: Codable, Equatable {
+    /// A failed read is not a blank install. Keep its original file intact.
+    private(set) var settingsLoadFailed = false
     var hotkey: Hotkey = .fn
     // Persist a backend value the shipped decoder understands. Its unknown-enum
     // failure resets the entire file, including privacy opt-outs. The extra opt-in
@@ -190,10 +192,24 @@ struct Settings: Codable, Equatable {
     }
 
     static func load() -> Settings {
-        guard let data = try? Data(contentsOf: url),
+        let file = url
+        let isLink = (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil
+        let read = Result { try Data(contentsOf: file) }
+        let isMissing: Bool
+        switch read {
+        case .success: isMissing = false
+        case .failure(let error):
+            let failure = error as NSError
+            isMissing = !isLink && failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoSuchFileError
+        }
+        guard !isLink, case .success(let data) = read,
               var decoded = try? JSONDecoder().decode(Settings.self, from: data)
         else {
-            let defaults = Settings()
+            var defaults = Settings()
+            if !isMissing {
+                defaults.settingsLoadFailed = true
+                defaults.shareAnalytics = false
+            }
             // Missing/corrupt settings cannot revive stale consent. Preserve the
             // unreadable settings file, but invalidate any old ON marker.
             defaults.saveCopyChoice()
@@ -238,6 +254,7 @@ struct Settings: Codable, Equatable {
     }
 
     func save() {
+        guard !settingsLoadFailed else { return }
         guard let data = try? JSONEncoder().encode(self) else { return }
         saveCopyChoice()
         if let choice = try? JSONEncoder().encode(copyToClipboard) {

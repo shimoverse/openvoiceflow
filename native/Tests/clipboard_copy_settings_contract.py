@@ -145,6 +145,29 @@ import Foundation
         _ = try optIn()
         try Data("{broken".utf8).write(to: file)
         check(!Settings.load().copyToClipboard, "corrupt settings never load stale ON")
+        let failedLoad = Settings.load()
+        check(!failedLoad.shareAnalytics && failedLoad.settingsLoadFailed,
+              "corrupt settings fail closed for analytics and expose failure")
+        failedLoad.save()
+        check(try Data(contentsOf: file) == Data("{broken".utf8),
+              "saving failed load must not overwrite original settings bytes")
+        try reset()
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        let unreadable = Settings.load()
+        check(unreadable.settingsLoadFailed && !unreadable.shareAnalytics,
+              "unreadable settings path must fail closed, not appear absent")
+        unreadable.save()
+        check((try FileManager.default.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType) == .typeDirectory,
+              "failed-load save preserves unreadable path")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(atPath: file.path, withDestinationPath: "missing-synthetic.json")
+        let dangling = Settings.load()
+        check(dangling.settingsLoadFailed && !dangling.shareAnalytics,
+              "dangling settings link must fail closed")
+        dangling.save()
+        check(try FileManager.default.destinationOfSymbolicLink(atPath: file.path) == "missing-synthetic.json",
+              "failed-load save preserves dangling link")
+        try FileManager.default.removeItem(at: file)
         _ = try optIn()
         try FileManager.default.removeItem(at: file)
         check(!Settings.load().copyToClipboard, "missing settings never load stale ON")

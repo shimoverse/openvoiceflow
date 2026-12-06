@@ -8,9 +8,17 @@ struct DictationLifecycle {
         var notice: String
         let appName: String
         var completed = false
+        var acknowledged = false
     }
     private(set) var current: UUID?
     private(set) var pending: [Pending] = []
+
+    /// Waiting results, plus completed ones when their disk history is uncertain.
+    /// Completed/durable takes remain available in Review results without
+    /// filling Home or indefinitely postponing an update.
+    func resultsNeedingReview(historyIsUncertain: Bool) -> [Pending] {
+        pending.filter { !$0.acknowledged && (!$0.completed || historyIsUncertain) }
+    }
 
     mutating func begin() -> UUID {
         let id = UUID()
@@ -39,6 +47,7 @@ struct DictationLifecycle {
     mutating func markCopied(_ id: UUID) {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
         pending[index].notice = "Copied — paste manually"
+        pending[index].acknowledged = true
     }
     mutating func removePending(_ id: UUID) { pending.removeAll { $0.id == id } }
 }

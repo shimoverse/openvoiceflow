@@ -76,9 +76,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if controller.settings.showInDock { NSApp.setActivationPolicy(.regular) }
         // Start Sparkle at launch so background appcast checks run on schedule.
         // An automatic install relaunches the app; never do that mid-take.
+        UpdaterController.shared.needsResultReview = { [weak controller] in
+            controller?.needsResultReviewBeforeUpdate ?? false
+        }
         UpdaterController.shared.isBusy = { [weak controller] in
             guard let controller else { return false }
-            return controller.isRecording || controller.isWorking || controller.meetingOperation || controller.meetingStore.isRecording || controller.meetingStore.isTranscribing || controller.meetingStore.isFinalizing
+            return controller.needsResultReviewBeforeUpdate || controller.isRecording || controller.isWorking || controller.meetingOperation || controller.meetingStore.isRecording || controller.meetingStore.isTranscribing || controller.meetingStore.isFinalizing
         }
         #if DEBUG
         let forceOnboarding = ProcessInfo.processInfo.arguments.contains("-ovf-force-onboarding")
@@ -214,6 +217,7 @@ private struct MenuBarLabel: View {
 /// custom blur panel is a later window-style upgrade if ever wanted.
 private struct MenuContent: View {
     @ObservedObject var controller: AppController
+    @ObservedObject private var updater = UpdaterController.shared
     let showOnboarding: () -> Void
     @Environment(\.openWindow) private var openWindow
 
@@ -255,8 +259,13 @@ private struct MenuContent: View {
             Text("AI cleanup paused — \(cleanupLabel(paused))")
             Button("Fix AI cleanup…") { controller.presentPausedCloudRecovery() }
         }
+        if updater.waitingForResultReview {
+            Text("Update waiting for a result")
+        }
         if !controller.lifecycle.pending.isEmpty {
-            Button("Review results / Copy…") { openWindow(id: "dictation-results") }
+            Button(updater.waitingForResultReview ? "Review results to finish update…" : "Review results / Copy…") {
+                openWindow(id: "dictation-results")
+            }
         }
         // 6. Hotkey picker.
         Menu("Hotkey — \(controller.settings.hotkey.displayName)") {

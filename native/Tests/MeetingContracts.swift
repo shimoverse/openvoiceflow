@@ -346,6 +346,60 @@ import AVFoundation
               "automatic Stop cancelled its own notes job")
     }
 
+    @MainActor private static func pausedDeadline(in root: URL) async throws {
+        let recorder = MeetingRecorder()
+        let library = root.appendingPathComponent("paused-deadline-library")
+        let store = MeetingStore(directory: library, recorder: recorder, recordingLimit: .milliseconds(150))
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+        try await store.startRecording(using: { _ in "" }, feeding: format)
+        store.pauseRecording()
+        try await Task.sleep(for: .milliseconds(300))
+        check(store.isRecording && store.isPaused && store.activeMeetingID != nil,
+              "paused wall time consumed the recording deadline")
+        try store.resumeRecording()
+        for _ in 0..<20 where store.activeMeetingID != nil { try await Task.sleep(for: .milliseconds(50)) }
+        check(!store.isRecording && store.activeMeetingID == nil && !store.isFinalizing,
+              "resumed active time did not trigger automatic Stop")
+        check(FileManager.default.fileExists(atPath: store.audioURL(for: store.meetings[0]).path),
+              "automatic Stop after pause lost recorded audio")
+
+        try await store.startRecording(using: { _ in "" }, feeding: format)
+        store.pauseRecording()
+        try await Task.sleep(for: .milliseconds(300))
+        check(store.isRecording && store.isPaused, "second paused take was automatically stopped")
+        await store.stopRecording()
+        check(!store.isRecording && !store.isPaused && store.activeMeetingID == nil &&
+              FileManager.default.fileExists(atPath: store.audioURL(for: store.meetings[1]).path),
+              "manual Stop while paused lost the second take")
+    }
+
+    @MainActor private static func emptyRetryPreservesCommittedText(in root: URL) async throws {
+        let library = root.appendingPathComponent("empty-retry-library")
+        let source = root.appendingPathComponent("empty-retry.wav")
+        try wav(seconds: 1).write(to: source)
+        let store = MeetingStore(directory: library)
+        let record = try await store.importAudio(source)
+        try await store.transcribe(record, using: { _ in "Cedar garden irrigation review is scheduled for Friday." })
+        var edited = store.meetings[0]
+        edited.notes = "My private note"
+        try store.update(edited)
+        let before = store.meetings[0]
+        check(!before.transcript.isEmpty && !before.generatedNotes.isEmpty, "empty retry fixture lacks committed text")
+        let audio = try Data(contentsOf: store.audioURL(for: before))
+        do {
+            try await store.transcribe(before, using: { _ in "  \n " })
+            fatalError("empty retry silently replaced a completed transcript")
+        } catch {
+            check(store.errorMessage?.contains("transcript") == true,
+                  "empty retry did not surface a recoverable transcription error")
+        }
+        let persisted = MeetingStore(directory: library).meetings[0]
+        check(store.meetings[0] == before && persisted == before,
+              "empty retry lost transcript, generated notes, or user notes")
+        let audioAfter = try Data(contentsOf: store.audioURL(for: before))
+        check(audioAfter == audio, "empty retry changed the source audio")
+    }
+
     @MainActor private static func liveStore(in root: URL) async throws {
         let recorder = MeetingRecorder()
         let store = MeetingStore(directory: root.appendingPathComponent("live-library"), recorder: recorder)
@@ -526,6 +580,8 @@ import AVFoundation
     }
 
     @MainActor private static func run(in root: URL) async throws {
+        try await pausedDeadline(in: root)
+        try await emptyRetryPreservesCommittedText(in: root)
         try pauseAndResume(in: root)
         try await automaticStop(in: root)
         try await pausedStore(in: root)

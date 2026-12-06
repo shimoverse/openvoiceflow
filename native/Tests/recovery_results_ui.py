@@ -13,7 +13,7 @@ sources = root / "native/Sources/OpenVoiceFlow"
 scratch = root / ".build/release-blockers/results-ui"
 scratch.mkdir(parents=True, exist_ok=True)
 s = (sources / "DashboardView.swift").read_text()
-start = s.index("if !controller.lifecycle.pending.isEmpty")
+start = s.index("if !reviewResults.isEmpty")
 opening = s.index("{", start)
 depth = 0
 end = opening
@@ -35,14 +35,18 @@ import ApplicationServices
         let waiting=UUID(), copied=UUID()
         lifecycle.recover("Synthetic waiting text",operation:waiting,notice:"Raw transcript ready to copy")
         lifecycle.recover("Synthetic copied text",operation:copied,notice:"Raw transcript ready to copy")
-        _ = lifecycle.markCompleted(copied); lifecycle.markCopied(copied)
+        _ = lifecycle.markCompleted(copied) // Auto-dispatched, not manually acknowledged.
     }
     func copyPending(_ item:DictationLifecycle.Pending) {}
     func dismissPending(_ id:UUID) {}
 }
 struct DashboardRecoveryProbe:View {
     @ObservedObject var controller:AppController
-    var body:some View { VStack { __CARD__ }.padding(20) }
+    var uncertain=false
+    var body:some View {
+        let reviewResults=controller.lifecycle.resultsNeedingReview(historyIsUncertain:uncertain)
+        return VStack { __CARD__ }.padding(20)
+    }
 }
 @MainActor final class Delegate:NSObject,NSApplicationDelegate {
     let controller=AppController()
@@ -92,11 +96,18 @@ struct DashboardRecoveryProbe:View {
         try? await Task.sleep(for:.milliseconds(250))
         let dashboard=strings()
         if dashboard.contains(where:{$0.contains("latest 10")}) { failures.append("production dashboard still claims latest-10 eviction") }
-        if !dashboard.contains(where:{$0.contains("Waiting for Copy")}) || !dashboard.contains(where:{$0.contains("Copied or paste dispatched")}) || dashboard.contains("Completed") {
-            failures.append("production dashboard suggests unverified insertion instead of explicit Copy/paste-dispatch state")
+        if !dashboard.contains(where:{$0.contains("Waiting for Copy")}) || dashboard.contains(where:{$0.contains("Copied or paste dispatched")}) {
+            failures.append("production Home did not keep only the waiting result visible")
+        }
+        window.contentView=NSHostingView(rootView:DashboardRecoveryProbe(controller:controller,uncertain:true))
+        try? await Task.sleep(for:.milliseconds(250))
+        let uncertainDashboard=strings()
+        if !uncertainDashboard.contains(where:{$0.contains("Copied or paste dispatched")}) {
+            print("Synthetic uncertain dashboard AX labels: \(uncertainDashboard)")
+            failures.append("production Home hid a completed result while its history save was uncertain")
         }
         if !failures.isEmpty { failures.forEach { print("FAIL: \($0)") }; finish(1) }
-        print("PASS REAL-MAC: production pending window/dashboard distinguish waiting vs Copy/paste dispatched without claiming insertion")
+        print("PASS REAL-MAC: Review results keeps completed takes; Home shows waiting or uncertain results without claiming insertion")
         finish(0)
     }
 }

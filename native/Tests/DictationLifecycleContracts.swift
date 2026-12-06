@@ -24,6 +24,25 @@ import Foundation
         let id = state.pending[0].id
         state.removePending(id)
         precondition(!state.pending.contains(where: { $0.id == id }))
-        print("PASS: lifecycle supersession, invalidation, retry, private recovery, deduplication and 13 uncopied results retained until explicit dismissal")
+
+        var update = DictationLifecycle()
+        let waiting = update.begin()
+        update.recover("synthetic waiting text", operation: waiting, notice: "Copy available")
+        precondition(update.resultsNeedingReview(historyIsUncertain: false).count == 1,
+                     "an idle updater must wait for unacknowledged speech")
+        _ = update.markCompleted(waiting)
+        precondition(update.resultsNeedingReview(historyIsUncertain: false).isEmpty,
+                     "durably completed text must not block updates forever")
+        precondition(update.resultsNeedingReview(historyIsUncertain: true).count == 1,
+                     "an uncertain history write still needs a Copy opportunity")
+        update.markCopied(waiting)
+        precondition(update.resultsNeedingReview(historyIsUncertain: true).isEmpty,
+                     "manual Copy acknowledges a result even if history is uncertain")
+        let another = update.begin()
+        update.recover("another waiting take", operation: another, notice: "Copy available")
+        update.removePending(another)
+        precondition(update.resultsNeedingReview(historyIsUncertain: true).isEmpty,
+                     "explicit dismissal allows the staged update")
+        print("PASS: lifecycle supersession, private recovery and update review gate")
     }
 }

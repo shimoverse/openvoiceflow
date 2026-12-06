@@ -3,6 +3,7 @@
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -54,33 +55,50 @@ struct Runner {
 
 
 def test_fresh_identity_is_persisted_before_first_sync() -> None:
-    """One install must be one leaderboard row.
+    """The native owner contract checks both fresh restart and failed-read protection."""
+    if sys.platform != "darwin" or shutil.which("swiftc") is None:
+        pytest.skip("Swift contract requires the macOS Swift toolchain")
+    result = subprocess.run(
+        ["bash", str(ROOT / "native/scripts/test-remaining-stores.sh")],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
-    Swift property observers don't run inside init, so an identity generated
-    there is not written by the `didSet`. Until the user renamed themselves the
-    device ID lived only in memory, and every launch minted a new one — the
-    same lifetime totals then appeared under several names with identical
-    "time back". The init has to save unconditionally, after both branches.
-    """
+
+def test_uncertain_local_analytics_does_not_enter_network_sync() -> None:
+    """A temporary device ID or reset counters must not replace the server snapshot."""
     analytics = (NATIVE_SOURCES / "AnalyticsStore.swift").read_text(encoding="utf-8")
-    store = analytics.split("final class AnalyticsIdentityStore", 1)[1].split(
-        "private static func makeIdentity()", 1
-    )[0]
-    init_body = store.split("init() {", 1)[1]
-    code = "\n".join(
-        line for line in init_body.splitlines() if not line.lstrip().startswith("//")
-    )
+    for name in ("syncIfDue", "syncNow"):
+        method = analytics.split(f"func {name}(controller: AppController", 1)[1].split("\n    }", 1)[0]
+        guard = method.split("let identity =", 1)[0].split("Task {", 1)[0]
+        assert "!controller.analyticsIdentity.storageFailed" in guard
+        assert "!controller.usageCounters.storageFailed" in guard
 
-    generated = code.index("identity = AnalyticsIdentityStore.makeIdentity()")
-    saved = code.index("AppSupport.save(identity, to: AnalyticsIdentityStore.fileName)")
-    assert generated < saved, "the generated identity must be written to disk"
-    # The save sits at the init's indentation, i.e. outside the if/else, so it
-    # runs whether the identity was loaded or freshly generated.
-    save_line = next(
-        line for line in code.splitlines()
-        if "AppSupport.save(identity, to: AnalyticsIdentityStore.fileName)" in line
+
+def test_uncertain_history_aggregate_never_reaches_analytics_transport() -> None:
+    """Exercise the production sync owner with synthetic malformed files and an inert transport."""
+    if sys.platform != "darwin" or shutil.which("swiftc") is None:
+        pytest.skip("Swift contract requires the macOS Swift toolchain")
+    result = subprocess.run(
+        ["bash", str(ROOT / "native/scripts/test-analytics-sync.sh")],
+        text=True,
+        capture_output=True,
+        check=False,
     )
-    assert len(save_line) - len(save_line.lstrip()) == 8
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_share_view_never_uses_an_unpersisted_device_id() -> None:
+    """Both the initial task and the retry action must stop at the UI owner boundary."""
+    share = (NATIVE_SOURCES / "ShareView.swift").read_text(encoding="utf-8")
+    assert "else if analyticsIdentity.storageFailed" in share
+    task = share.split(".task(id:", 1)[1].split("\n    }", 1)[0]
+    assert "!analyticsIdentity.storageFailed" in task.split(" {", 1)[0]
+    assert task.count("guard controller.settings.shareAnalytics, !analyticsIdentity.storageFailed else { return }") == 2
+    retry = share.split('Button("Try again")', 1)[1].split("\n", 1)[0]
+    assert "guard !analyticsIdentity.storageFailed else { return }" in retry
 
 
 def test_nickname_commit_syncs_once_and_failures_are_retryable() -> None:

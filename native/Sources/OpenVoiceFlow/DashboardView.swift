@@ -35,6 +35,7 @@ struct DashboardView: View {
     @State private var leaderboardNameDraft: String
     @State private var leaderboardNameValidationError: String?
     @State private var isRefreshingLeaderboard = false
+    @State private var analyticsPersistenceError = false
     @StateObject private var copyFeedback = HistoryCopyFeedback()
     @FocusState private var leaderboardNameFocused: Bool
     // Live TCC statuses for the Settings permissions card. Polled (not
@@ -52,6 +53,7 @@ struct DashboardView: View {
     @State private var confettiStartedAt: Date?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) private var openWindow
 
     init(controller: AppController) {
         self.controller = controller
@@ -383,6 +385,13 @@ struct DashboardView: View {
             } ?? "Never checked")
                 .font(.system(size: 10))
                 .foregroundStyle(ink2)
+            if updater.waitingForResultReview {
+                Button("Review results to finish update") { openWindow(id: "dictation-results") }
+                    .buttonStyle(.plain).font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(DT.emberLight)
+                Text("Copy or dismiss the waiting result; then the update continues.")
+                    .font(.system(size: 10)).foregroundStyle(ink2)
+            }
         }
         .padding(.horizontal, 10)
     }
@@ -431,13 +440,13 @@ struct DashboardView: View {
         .confirmationDialog("Delete every dictation from this Mac?",
                             isPresented: $showDeleteHistory, titleVisibility: .visible) {
             Button("Delete, keep my first words") {
-                if !history.historyLoadFailed && !history.historyWriteFailed {
+                if !history.historyLoadFailed && !history.historyWriteFailed && !history.storageFailed {
                     history.clearAll(keepingFirst: true)
                     usageCounters.record(.historyCleared)
                 }
             }
             Button("Delete everything", role: .destructive) {
-                if !history.historyLoadFailed && !history.historyWriteFailed {
+                if !history.historyLoadFailed && !history.historyWriteFailed && !history.storageFailed {
                     history.clearAll(keepingFirst: false)
                     usageCounters.record(.historyCleared)
                 }
@@ -465,13 +474,16 @@ struct DashboardView: View {
     // words actually go.
 
     private var home: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let reviewResults = controller.lifecycle.resultsNeedingReview(historyIsUncertain:
+            history.historyLoadFailed || history.historyWriteFailed || history.storageFailed)
+        return VStack(alignment: .leading, spacing: 14) {
             if !menuBarIconVisible { squeezedIconBanner }
-            if !controller.lifecycle.pending.isEmpty {
+            if let warning = localStorageWarning { storageBanner(warning) }
+            if !reviewResults.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Dictation results").font(.headline)
-                    Text("All session results are kept until you dismiss them or quit. Waiting results have not been copied or paste-dispatched; copied or dispatched results remain available to copy again.").font(.caption)
-                    ForEach(controller.lifecycle.pending) { item in
+                    Text("Results needing review").font(.headline)
+                    Text("Copy or dismiss these before quitting or updating. Completed results remain available in Review results until dismissed or quit.").font(.caption)
+                    ForEach(reviewResults) { item in
                         DisclosureGroup("\(item.completed ? "Copied or paste dispatched" : "Waiting for Copy") · \(item.notice)") {
                             ScrollView { Text(item.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 160)
                             HStack {
@@ -498,6 +510,32 @@ struct DashboardView: View {
         }
         .padding(.top, 8)
         .onAppear { menuBarIconVisible = HelloCallout.iconIsVisible }
+    }
+
+    private var localStorageWarning: String? {
+        if history.historyWriteFailed || history.historyLoadFailed {
+            return "History couldn't be safely loaded or saved. Original files were kept; new takes may need recovery. Open Settings › Privacy › Reveal in Finder and don't delete the files."
+        }
+        if controller.settings.settingsLoadFailed {
+            return "Preferences couldn't be read. Sharing is off and changes won't save until the local file is recovered. Keep the files in Settings › Privacy › Reveal in Finder."
+        }
+        if analyticsIdentity.storageFailed || usageCounters.storageFailed {
+            return "Leaderboard identity or usage counters couldn't be saved. Sharing is paused; keep the original files in Settings › Privacy › Reveal in Finder."
+        }
+        if history.storageFailed || profileStore.storageFailed || dictionary.storageFailed
+            || snippets.storageFailed || styleStore.storageFailed {
+            return "Some local data couldn't be read or saved. Usage totals or personalization may be incomplete; changes to affected files won't save. Keep the files in Settings › Privacy › Reveal in Finder."
+        }
+        return nil
+    }
+
+    private func storageBanner(_ message: String) -> some View {
+        Text(message)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(DT.destructive)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 10).fill(DT.destructive.opacity(0.08)))
     }
 
     /// macOS hides the leftmost menu-bar items when the bar runs out of room
@@ -708,10 +746,10 @@ struct DashboardView: View {
                     .buttonStyle(.plain)
                     .font(.system(size: 11.5)).foregroundStyle(DT.emberLight)
             }
-            if history.historyLoadFailed || history.historyWriteFailed {
+            if history.historyLoadFailed || history.historyWriteFailed || history.storageFailed {
                 historyWarning.padding(.top, 12)
             }
-            if history.entries.isEmpty && !history.historyLoadFailed && !history.historyWriteFailed {
+            if history.entries.isEmpty && !history.historyLoadFailed && !history.historyWriteFailed && !history.storageFailed {
                 Text("Nothing yet.")
                     .font(.system(size: 13)).foregroundStyle(ink2)
                     .padding(.top, 12)
@@ -845,7 +883,9 @@ struct DashboardView: View {
     private var historyWarning: some View {
         Text(history.historyWriteFailed
              ? "History needs attention. New takes may not be saved. Open Settings › Privacy › Reveal in Finder; do not delete the history files."
-             : "History couldn't be fully loaded. Existing files were left untouched; new takes are saved separately. Open Settings › Privacy › Reveal in Finder.")
+             : history.historyLoadFailed
+                ? "History couldn't be fully loaded. Existing files were left untouched; new takes are saved separately. Open Settings › Privacy › Reveal in Finder."
+                : "Usage totals or first words couldn't be loaded. The original files were kept; totals may be incomplete. Open Settings › Privacy › Reveal in Finder.")
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(DT.destructive)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -854,8 +894,8 @@ struct DashboardView: View {
     @ViewBuilder private var historyPane: some View {
         VStack(alignment: .leading, spacing: 14) {
             paneTitle("History", "Stored only on this Mac — never synced to a server.")
-            if history.historyLoadFailed || history.historyWriteFailed { historyWarning }
-            if history.entries.isEmpty && !history.historyLoadFailed && !history.historyWriteFailed {
+            if history.historyLoadFailed || history.historyWriteFailed || history.storageFailed { historyWarning }
+            if history.entries.isEmpty && !history.historyLoadFailed && !history.historyWriteFailed && !history.storageFailed {
                 emptyPanel(
                     title: "Nothing yet.",
                     body: "Hold \(controller.settings.hotkey.glyph) anywhere and say hello.",
@@ -1285,6 +1325,7 @@ struct DashboardView: View {
     private var settingsPane: some View {
         VStack(alignment: .leading, spacing: 16) {
             paneTitle("Settings")
+            if let warning = localStorageWarning { storageBanner(warning) }
 
             permissionsCard
 
@@ -1363,12 +1404,25 @@ struct DashboardView: View {
                             .buttonStyle(.plain).foregroundStyle(DT.emberLight)
                         Button("Delete history…") { showDeleteHistory = true }
                             .buttonStyle(.plain).foregroundStyle(DT.destructive)
-                            .disabled(history.historyLoadFailed || history.historyWriteFailed)
+                            .disabled(history.historyLoadFailed || history.historyWriteFailed || history.storageFailed)
                     }
                     .font(.system(size: 12))
                 }
                 settingsToggle("Show what was typed in the HUD", isOn: bind(\.echoInsertedText))
                 settingsToggle("Share anonymous usage & leaderboard rank", isOn: shareAnalyticsBinding)
+                    .alert("Sharing preference not saved", isPresented: $analyticsPersistenceError) {
+                        Button("OK", role: .cancel) {}
+                    } message: {
+                        Text("Sharing is off for this session, but the change may not survive a restart. Free up disk space or restore write access, then try again.")
+                    }
+                if !controller.settings.shareAnalytics {
+                    Text("When backing up this Mac's app data, also keep OpenVoiceFlow-analytics-opt-out beside the OpenVoiceFlow folder if it exists. Older app versions do not recognize that privacy choice.")
+                        .font(.caption).foregroundStyle(ink2)
+                        .padding(.horizontal, 16).padding(.bottom, 5)
+                    Button("Show backup location") { _ = NSWorkspace.shared.open(AppSupport.dir.deletingLastPathComponent()) }
+                        .buttonStyle(.plain).foregroundStyle(DT.emberLight)
+                        .padding(.horizontal, 16).padding(.bottom, 9)
+                }
                 if controller.settings.shareAnalytics {
                     settingsRow("Leaderboard name") {
                         TextField("Display name", text: $leaderboardNameDraft)
@@ -1699,8 +1753,14 @@ struct DashboardView: View {
             get: { controller.settings.shareAnalytics },
             set: { on in
                 controller.settings.shareAnalytics = on
-                controller.settings.save()
-                if on { analyticsClient.syncIfDue(controller: controller, force: true) }
+                let saved = controller.settings.save()
+                if !saved {
+                    // A failed ON must never initiate a sync; a failed OFF stays
+                    // disabled in memory and must not masquerade as durable.
+                    controller.settings.shareAnalytics = false
+                    analyticsPersistenceError = true
+                }
+                if on && saved { analyticsClient.syncIfDue(controller: controller, force: true) }
             }
         )
     }

@@ -9,7 +9,10 @@ dashboard = (ROOT / "DashboardView.swift").read_text()
 
 def test_update_relaunch_waits_for_unacknowledged_results():
     assert "controller.needsResultReviewBeforeUpdate || controller.isRecording" in app
-    assert "historyStore.historyLoadFailed || historyStore.historyWriteFailed || historyStore.storageFailed" in controller
+    assert (
+        "historyStore.historyLoadFailed || historyStore.historyWriteFailed || "
+        "historyStore.storageFailed"
+    ) in controller
     assert "waitingForResultReview = needsResultReview()" in updater
     assert 'Text("Update waiting for a result")' in app
     assert 'Button("Review results to finish update")' in dashboard
@@ -27,6 +30,7 @@ def test_failed_local_store_has_visible_recovery_warning():
     assert "controller.settings.settingsLoadFailed" in dashboard
     assert "history.storageFailed || profileStore.storageFailed" in dashboard
     assert "analyticsIdentity.storageFailed || usageCounters.storageFailed" in dashboard
+    assert "OpenVoiceFlow-analytics-opt-out" in dashboard
     assert "changes won't save until the local file is recovered" in dashboard
 
 

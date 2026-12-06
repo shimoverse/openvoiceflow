@@ -13,7 +13,11 @@ with tempfile.TemporaryDirectory(prefix="ovf-settings-write-", dir=scratch_paren
     scratch = Path(temporary)
     hotkey = (sources / "HotkeyEngine.swift").read_text().split("enum Hotkey:", 1)[1].split("\n}", 1)[0]
     mode = (sources / "RewriteRouting.swift").read_text().split("enum RewriteMode:", 1)[1].split("\n}", 1)[0]
-    (scratch / "Types.swift").write_text("import ApplicationServices\nimport CoreGraphics\nenum Hotkey:" + hotkey + "\n}\nenum RewriteMode:" + mode + "\n}\n")
+    (scratch / "Types.swift").write_text(
+        "import ApplicationServices\nimport CoreGraphics\n"
+        + "enum Hotkey:" + hotkey + "\n}\n"
+        + "enum RewriteMode:" + mode + "\n}\n"
+    )
     (scratch / "Probe.swift").write_text(r'''
 import Foundation
 @main struct Probe {
@@ -47,6 +51,15 @@ import Foundation
         precondition(after.language == "synthetic-language", "keep unrelated valid settings")
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        let marker = support.appendingPathComponent("OpenVoiceFlow-analytics-opt-out")
+        precondition(FileManager.default.fileExists(atPath: marker.path))
+        try FileManager.default.removeItem(at: file)
+        precondition(!Settings.load().shareAnalytics, "durable OFF marker must override missing settings")
+        try before.write(to: file)
+        try FileManager.default.removeItem(at: marker)
+        try FileManager.default.createSymbolicLink(atPath: marker.path, withDestinationPath: "missing-synthetic-marker")
+        precondition(!Settings.load().shareAnalytics, "dangling OFF marker must not authorize sharing")
+        try FileManager.default.removeItem(at: marker)
         var reenabled = after
         reenabled.shareAnalytics = true
         precondition(reenabled.save(), "explicit ON should clear the durable revoke")

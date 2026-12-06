@@ -191,6 +191,16 @@ struct Settings: Codable, Equatable {
             .appending(path: "OpenVoiceFlow-analytics-opt-out")
     }
 
+    private static var analyticsOptOutPresent: Bool {
+        let path = analyticsOptOutURL
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: path.path)) != nil { return true }
+        do { _ = try Data(contentsOf: path); return true }
+        catch {
+            let failure = error as NSError
+            return failure.domain != NSCocoaErrorDomain || failure.code != NSFileReadNoSuchFileError
+        }
+    }
+
     private func saveCopyChoice() {
         let choice = ClipboardCopyChoice(enabled: copyToClipboard, id: clipboardCopyChoiceID)
         if let data = try? JSONEncoder().encode(choice) {
@@ -213,7 +223,7 @@ struct Settings: Codable, Equatable {
               var decoded = try? JSONDecoder().decode(Settings.self, from: data)
         else {
             var defaults = Settings()
-            if !isMissing {
+            if !isMissing || analyticsOptOutPresent {
                 defaults.settingsLoadFailed = true
                 defaults.shareAnalytics = false
             }
@@ -225,7 +235,7 @@ struct Settings: Codable, Equatable {
         // Earlier development builds persisted a backend the shipped decoder
         // cannot read. Merely accepting it in memory does not make downgrade safe.
         let stored = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        if FileManager.default.fileExists(atPath: analyticsOptOutURL.path) {
+        if analyticsOptOutPresent {
             decoded.shareAnalytics = false
         }
         var needsSave = stored?["backend"] as? String == Backend.onDevice.rawValue
@@ -276,7 +286,7 @@ struct Settings: Codable, Equatable {
         if !shareAnalytics { return optOutSaved || settingsSaved }
         guard settingsSaved else { return false }
         // A previous OFF always wins until the new ON is durable and the revoke is gone.
-        guard FileManager.default.fileExists(atPath: Self.analyticsOptOutURL.path) else { return true }
+        guard Self.analyticsOptOutPresent else { return true }
         return (try? FileManager.default.removeItem(at: Self.analyticsOptOutURL)) != nil
     }
 }

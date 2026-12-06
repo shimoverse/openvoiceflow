@@ -1415,6 +1415,14 @@ struct DashboardView: View {
                     } message: {
                         Text("Sharing is off for this session, but the change may not survive a restart. Free up disk space or restore write access, then try again.")
                     }
+                if !controller.settings.shareAnalytics {
+                    Text("When backing up this Mac's app data, also keep OpenVoiceFlow-analytics-opt-out beside the OpenVoiceFlow folder if it exists. Older app versions do not recognize that privacy choice.")
+                        .font(.caption).foregroundStyle(ink2)
+                        .padding(.horizontal, 16).padding(.bottom, 5)
+                    Button("Show backup location") { _ = NSWorkspace.shared.open(AppSupport.dir.deletingLastPathComponent()) }
+                        .buttonStyle(.plain).foregroundStyle(DT.emberLight)
+                        .padding(.horizontal, 16).padding(.bottom, 9)
+                }
                 if controller.settings.shareAnalytics {
                     settingsRow("Leaderboard name") {
                         TextField("Display name", text: $leaderboardNameDraft)

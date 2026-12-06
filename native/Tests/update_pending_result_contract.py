@@ -26,4 +26,12 @@ def test_home_only_shows_results_that_still_need_review():
 def test_failed_local_store_has_visible_recovery_warning():
     assert "controller.settings.settingsLoadFailed" in dashboard
     assert "history.storageFailed || profileStore.storageFailed" in dashboard
+    assert "analyticsIdentity.storageFailed || usageCounters.storageFailed" in dashboard
     assert "changes won't save until the local file is recovered" in dashboard
+
+
+if __name__ == "__main__":
+    test_update_relaunch_waits_for_unacknowledged_results()
+    test_home_only_shows_results_that_still_need_review()
+    test_failed_local_store_has_visible_recovery_warning()
+    print("Update/result wiring and local recovery warnings passed")

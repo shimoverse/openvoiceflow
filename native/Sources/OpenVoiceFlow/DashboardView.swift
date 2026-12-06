@@ -518,6 +518,9 @@ struct DashboardView: View {
         if controller.settings.settingsLoadFailed {
             return "Preferences couldn't be read. Sharing is off and changes won't save until the local file is recovered. Keep the files in Settings › Privacy › Reveal in Finder."
         }
+        if analyticsIdentity.storageFailed || usageCounters.storageFailed {
+            return "Leaderboard identity or usage counters couldn't be saved. Sharing is paused; keep the original files in Settings › Privacy › Reveal in Finder."
+        }
         if history.storageFailed || profileStore.storageFailed || dictionary.storageFailed
             || snippets.storageFailed || styleStore.storageFailed {
             return "Some local data couldn't be read or saved. Usage totals or personalization may be incomplete; changes to affected files won't save. Keep the files in Settings › Privacy › Reveal in Finder."

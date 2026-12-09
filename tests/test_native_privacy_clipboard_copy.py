@@ -5,7 +5,8 @@ PRIVACY = (Path(__file__).resolve().parents[1] / "PRIVACY.md").read_text()
 
 def test_current_privacy_policy_matches_default_off_clipboard_copy():
     assert "Copy finished dictation to clipboard" in PRIVACY
-    assert "off by default for new and existing installs" in PRIVACY
+    assert "off by default for ordinary paste success and paste-disabled mode" in PRIVACY
+    assert "cannot verify an editor, the finished result is instead copied" in PRIVACY
     assert "legacy stored `true`" in PRIVACY
     assert "on by default from v0.6.10" not in PRIVACY
     assert "other apps and clipboard managers" in PRIVACY.lower()

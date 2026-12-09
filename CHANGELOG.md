@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.14] — 2026-12-08
+
+### Fixed
+- When automatic paste cannot verify an editor, copy the finished result for manual paste even with ordinary clipboard retention off. A newer clipboard copy is never overwritten; if Copy is unavailable, the result stays in Review. No paste is attempted in an unverified field.
+
 ## [0.6.13] — 2026-12-06
 
 ### Fixed

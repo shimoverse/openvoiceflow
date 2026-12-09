@@ -21,6 +21,7 @@ enum DeliveryStatus: Equatable {
                  clipboardVersion: () -> Int, prepare: () -> Int?, dispatch: () -> Bool,
                  restore: () -> Void, wait: () async -> Void,
                  keepOnClipboard: Bool = false, shouldKeep: () -> Bool = { true },
+                 keepOnUnverified: Bool = false, shouldKeepUnverified: () -> Bool = { true },
                  onCopy: () -> Void = {}) async -> DeliveryStatus {
         guard !busy, current() else { return .copyAvailable }
         if let failure = targetStatus() { return failure }
@@ -31,7 +32,8 @@ enum DeliveryStatus: Equatable {
         let failure = targetStatus()
         guard failure == nil, current(), clipboardVersion() == ownership else {
             if clipboardVersion() == ownership {
-                if keepOnClipboard && shouldKeep() && current() { onCopy() }
+                if current() && ((keepOnClipboard && shouldKeep()) ||
+                    (failure == .fieldUnverified && keepOnUnverified && shouldKeepUnverified())) { onCopy() }
                 else { restore() }
             }
             return failure ?? .targetChanged
@@ -114,6 +116,7 @@ struct PasteboardWriteResult { let written: Bool; let ownership: Int }
                         isCurrent: () -> Bool, access: DestinationAccess = .live,
                         clipboard: DictationPasteboard? = nil,
                         keepOnClipboard: Bool = false, shouldKeep: () -> Bool = { true },
+                        keepOnUnverified: Bool = false, shouldKeepUnverified: () -> Bool = { true },
                         onCopy: () -> Void = {},
                         sendCommandV: (() -> Bool)? = nil,
                         wait: (() async -> Void)? = nil) async -> DeliveryStatus {
@@ -143,7 +146,8 @@ struct PasteboardWriteResult { let written: Bool; let ownership: Int }
                     // target's clipboard-read window and paste the restored data.
                     await Task.detached { try? await Task.sleep(for: .milliseconds(250)) }.value
                 }
-            }, keepOnClipboard: keepOnClipboard, shouldKeep: shouldKeep, onCopy: onCopy)
+            }, keepOnClipboard: keepOnClipboard, shouldKeep: shouldKeep,
+            keepOnUnverified: keepOnUnverified, shouldKeepUnverified: shouldKeepUnverified, onCopy: onCopy)
     }
     private static func postCommandV() -> Bool {
         guard AXIsProcessTrusted(), let source = CGEventSource(stateID: .combinedSessionState),

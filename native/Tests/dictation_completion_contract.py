@@ -88,7 +88,9 @@ struct FixtureSettings {
     static var result=DeliveryStatus.copyAvailable
     static var onDelivery: (() -> Void)?
     static func deliver(_ text:String,to:DictationDestination,isCurrent:()->Bool,
-                        keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },onCopy:(()->Void)?=nil) async -> DeliveryStatus {
+                        keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },
+                        keepOnUnverified:Bool=false,shouldKeepUnverified:()->Bool = { true },
+                        onCopy:(()->Void)?=nil) async -> DeliveryStatus {
         onDelivery?()
         if keepOnClipboard && shouldKeep() && result == .pasteDispatched && isCurrent() {
             _=NSPasteboard.general.clearContents()
@@ -186,8 +188,21 @@ final class HUD {
         require(blocked.historyStore.rows.isEmpty && blocked.settings.firstUseDate==nil && blocked.analyticsClient.calls==0 && blocked.lastTranscript==nil && blocked.lifecycle.pending.count==1,"targetChanged falsely completed")
         require(blocked.lifecycle.pending[0].notice.contains("focus changed") && blocked.lifecycle.pending[0].notice.contains("Copy"),"changed focus needs a specific recovery message")
         let unavailable=AppController(); unavailable.settings.copyToClipboard=false; Paster.result = .fieldUnverified
-        _ = await unavailable.probe()
-        require(unavailable.lifecycle.pending.count==1 && unavailable.lifecycle.pending[0].notice.contains("editor") && unavailable.lifecycle.pending[0].notice.contains("Copy"),"unverifiable editor needs a clear Copy action")
+        _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("previous copy",forType:.string)
+        _ = await unavailable.probe("final text for unverified editor")
+        require(NSPasteboard.general.text=="final text for unverified editor" &&
+                unavailable.historyStore.rows==["final text for unverified editor"] && unavailable.usageCounters.count==1 &&
+                unavailable.lifecycle.pending[0].completed && unavailable.lifecycle.pending[0].notice.contains("copied to clipboard") &&
+                unavailable.lifecycle.pending[0].notice.contains("editor") && !unavailable.lifecycle.pending[0].notice.contains("paste dispatched"),
+                "unverified editor must copy and complete even with ordinary clipboard retention off, without claiming insertion")
+        let changedClipboard=AppController(); Paster.result = .fieldUnverified
+        _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("newer user copy",forType:.string)
+        NSPasteboard.general.onSnapshot={ NSPasteboard.general.changeCount+=1 }
+        _ = await changedClipboard.probe("do not overwrite newer copy")
+        NSPasteboard.general.onSnapshot=nil
+        require(NSPasteboard.general.text=="newer user copy" && changedClipboard.historyStore.rows.isEmpty &&
+                changedClipboard.lifecycle.pending.count==1 && !changedClipboard.lifecycle.pending[0].completed,
+                "editor fallback must not replace clipboard changed during snapshot or mark completion")
         let denied=AppController(); denied.settings.copyToClipboard=false; Paster.result = .accessibilityMissing
         _ = await denied.probe()
         require(denied.lifecycle.pending.count==1 && denied.lifecycle.pending[0].notice.contains("System Settings") && denied.lifecycle.pending[0].notice.contains("Accessibility") && denied.lifecycle.pending[0].notice.contains("before restarting"),"missing Accessibility must explain recovery and ephemeral result")

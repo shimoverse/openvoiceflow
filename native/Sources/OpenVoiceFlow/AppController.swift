@@ -831,14 +831,18 @@ final class AppController: ObservableObject {
         if take.settings.autoPaste {
             status = await Paster.deliver(text, to: destination, isCurrent: currentTake,
                 keepOnClipboard: copyAllowed, shouldKeep: { self.settings.copyToClipboard },
+                keepOnUnverified: true, shouldKeepUnverified: { self.settings.autoPaste },
                 onCopy: { copied = true })
         } else { status = .copyAvailable }
-        // A failed/disabled paste still gives the user the requested clipboard
-        // copy, but never replaces a newer copy made since Fn-down. A failed
-        // snapshot/write or a superseded take remains available in Review results.
-        if copyAllowed && !copied && status != .pasteDispatched {
+        // An unverifiable editor gets a copy even with ordinary clipboard
+        // retention off, so the finished text is usable without opening Review.
+        // Never replace a newer copy made since Fn-down; failed writes and
+        // superseded takes remain available in Review results.
+        let editorRecoveryCopy = take.settings.autoPaste && settings.autoPaste && status == .fieldUnverified
+        if (copyAllowed || editorRecoveryCopy) && !copied && status != .pasteDispatched {
             copied = Paster.copy(text, expectedClipboard: destination.clipboardVersion,
-                isCurrent: { currentTake() && self.settings.copyToClipboard })
+                isCurrent: { currentTake() && (self.settings.copyToClipboard ||
+                    (editorRecoveryCopy && self.settings.autoPaste)) })
         }
         let notice: String
         switch status {

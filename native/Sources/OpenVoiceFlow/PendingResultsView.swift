@@ -5,7 +5,7 @@ struct PendingResultsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Dictation results").font(.title2.bold())
-            Text("Finished dictation may be copied automatically when the setting is on and the clipboard is available. Copy here again whenever you need it. Results stay in memory until dismissed or quit; save anything you need before quitting. Other apps and clipboard managers may retain copied text.")
+            Text("Finished dictation may be copied automatically when the setting is on or the editor cannot be verified for paste. Copy here again whenever you need it. Results stay in memory until dismissed or quit; save anything you need before quitting. Other apps and clipboard managers may retain copied text.")
                 .font(.caption).foregroundStyle(.secondary)
             if controller.lifecycle.pending.isEmpty {
                 Text("No results waiting to copy.").foregroundStyle(.secondary)

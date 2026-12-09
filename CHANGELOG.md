@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.15] — 2026-12-09
+
+### Fixed
+- Home dashboard cards now grow with long dictations so the menu-bar notice, First Words and weekly chart remain separate instead of overlapping.
+
 ## [0.6.14] — 2026-12-08
 
 ### Fixed

@@ -123,6 +123,8 @@ jobs:
             -destination 'generic/platform=macOS' \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
+      - name: Home dashboard rendered card spacing
+        run: bash native/scripts/test-home-card-layout.sh
       - name: Meeting persistence and audio contracts
         run: bash native/scripts/test-meeting-contracts.sh
       - name: History load and write protection contracts

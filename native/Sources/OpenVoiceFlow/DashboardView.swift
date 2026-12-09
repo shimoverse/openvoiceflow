@@ -1352,7 +1352,7 @@ struct DashboardView: View {
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
-                Text("Off by default. Turn on to leave finished dictation on the clipboard. Clipboard managers can retain copied dictation. Automatic paste still works when this is off and restores the previous clipboard when possible.")
+                Text("Off by default for successful paste. If automatic paste cannot verify the editor, the result is copied for manual paste even when this is off. Clipboard managers can retain copied dictation. Automatic paste restores the previous clipboard when possible.")
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript))

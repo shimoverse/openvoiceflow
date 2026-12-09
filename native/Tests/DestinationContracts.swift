@@ -90,6 +90,21 @@ private final class SyntheticClipboard: DictationPasteboard {
             print("FAIL: stable accepted-start field must dispatch and preserve clipboard"); exit(1)
         }
         print("PASS: stable same-app/window/field dispatches through production Paster")
+        var focusReads = 0
+        let unavailableAfterPrepare = DestinationAccess(frontmost: { front }, focused: { _ in
+            focusReads += 1
+            return focusReads == 1 ? focused : nil
+        })
+        let recoveryClipboard = SyntheticClipboard()
+        var recoveryCopies = 0
+        let lateRecovery = await Paster.deliver("finished result", to: stable, isCurrent: { true },
+            access: unavailableAfterPrepare, clipboard: recoveryClipboard,
+            keepOnUnverified: true, onCopy: { recoveryCopies += 1 },
+            sendCommandV: { dispatches += 1; return true }, wait: {})
+        precondition(lateRecovery == .fieldUnverified && recoveryCopies == 1 &&
+                     recoveryClipboard.text == "finished result" && dispatches == 1,
+                     "failed final editor verification must retain only its owned clipboard write, without dispatch")
+        print("PASS: unverified editor after temporary write retains recoverable copy")
         let missingAccess = DestinationAccess(frontmost: { front }, focused: { _ in
             preconditionFailure("revoked access must not read the focused field")
         }, trusted: { false })

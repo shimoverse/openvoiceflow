@@ -34,8 +34,18 @@ import Foundation
         let failedCommand = await engine.deliver(expectedClipboard: clipboard, current: { true }, targetStatus: { nil }, clipboardVersion: { clipboard }, prepare: { clipboard += 1; return clipboard }, dispatch: { false }, restore: { restored += 1 }, wait: {})
         precondition(failedCommand == .copyAvailable && sent == 1 && restored == 2,
             "a failed Cmd-V dispatch must never be reported as paste dispatched")
-        current = true
         var checks = 0
+        var copied = 0
+        let recovery = await engine.deliver(expectedClipboard: clipboard, current: { true }, targetStatus: {
+            checks += 1
+            return checks == 2 ? .fieldUnverified : nil
+        }, clipboardVersion: { clipboard }, prepare: { clipboard += 1; return clipboard },
+            dispatch: { sent += 1; return true }, restore: { restored += 1 }, wait: {},
+            keepOnUnverified: true, onCopy: { copied += 1 })
+        precondition(recovery == .fieldUnverified && copied == 1 && sent == 1 && restored == 2,
+            "editor unverified after temporary clipboard write must retain its owned result, not restore it")
+        current = true
+        checks = 0
         let lateCancellation = await engine.deliver(expectedClipboard: clipboard, current: { current }, targetStatus: {
             checks += 1
             if checks == 2 { current = false }

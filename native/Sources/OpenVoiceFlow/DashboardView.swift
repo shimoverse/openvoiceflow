@@ -494,19 +494,19 @@ struct DashboardView: View {
                     }
                 }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             }
-            HStack(alignment: .top, spacing: 14) {
-                timeBackCard.frame(maxWidth: .infinity)
-                firstWordsCard.frame(width: 300)
+            HomeCardRow(minimumHeight: 256, rightWidth: 300) {
+                timeBackCard
+            } right: {
+                firstWordsCard
             }
-            .frame(height: 256)
 
             weekChart
 
-            HStack(alignment: .top, spacing: 14) {
-                whereYouDictateCard.frame(maxWidth: .infinity)
-                recentCard.frame(maxWidth: .infinity)
+            HomeCardRow(minimumHeight: 214, rightWidth: nil) {
+                whereYouDictateCard
+            } right: {
+                recentCard
             }
-            .frame(height: 214)
         }
         .padding(.top, 8)
         .onAppear { menuBarIconVisible = HelloCallout.iconIsVisible }
@@ -677,6 +677,7 @@ struct DashboardView: View {
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 22)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(cardBackground)
     }
 

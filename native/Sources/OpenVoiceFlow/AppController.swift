@@ -492,6 +492,9 @@ final class AppController: ObservableObject {
         self.settings = settings
         self.hotkey = HotkeyEngine(hotkey: settings.hotkey)
         self.transcriber = Transcriber(model: settings.whisperModel)
+        historyStore.onDailyWordsCleared = { [weak analyticsClient] in
+            analyticsClient?.historyCleared()
+        }
         electronAccessibility.setEnabled(settings.autoPaste && settings.prepareVSCodeAccessibility)
         // Best-effort, once per installation — see ReferralAttributionCapture.
         ReferralAttributionCapture.captureIfNeeded(ownDeviceId: analyticsIdentity.identity.deviceId)

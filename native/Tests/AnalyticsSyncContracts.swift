@@ -180,6 +180,17 @@ enum CsatView { static let maxCommentLength = 500 }
                      fresh["streakDays"] as? Int == 1, "post-delete sharing did not start at deletion baseline")
         precondition((fresh["featureUsage"] as? [String: Any])?["snippetsCount"] as? Int == 1,
                      "post-delete new feature activity did not resume")
+        controller.historyStore.onDailyWordsCleared = { restarted.historyCleared() }
+        controller.historyStore.clearAll(keepingFirst: true)
+        controller.historyStore.record(app: "Synthetic Editor", text: "after clear", words: 10)
+        let afterClear = AnalyticsClient(directory: directory)
+        let afterClearSync = await afterClear.syncNow(controller: controller)
+        precondition(afterClearSync, "sharing should survive clearing History and restarting")
+        let cleared = try payload(NoNetworkSession.requests.last!)
+        precondition(cleared["wordsTotal"] as? Int == 10 && cleared["streakDays"] as? Int == 1,
+                     "old deletion offsets hid new same-day words after History was cleared")
+        precondition((cleared["featureUsage"] as? [String: Any])?["snippetsCount"] as? Int == 1,
+                     "clearing History must retain the feature offsets")
         try Data("{damaged".utf8).write(to: directory.appending(path: "leaderboard_deletion_baseline.json"))
         let damagedClient = AnalyticsClient(directory: directory)
         let countBeforeDamage = NoNetworkSession.requests.count

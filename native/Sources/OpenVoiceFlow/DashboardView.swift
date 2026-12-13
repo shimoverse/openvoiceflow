@@ -32,6 +32,7 @@ struct DashboardView: View {
     @State private var loadedAPIKey = ""     // prevents a programmatic refresh from retesting the key
     @State private var cloudModelDraft = ""
     @FocusState private var apiKeyFocused: Bool
+    @AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = false
     @State private var showDeleteHistory = false
     @State private var showDeleteLeaderboard = false
     @State private var leaderboardNameDraft: String
@@ -1351,12 +1352,17 @@ struct DashboardView: View {
                 }
                 settingsToggle("Sounds", isOn: bind(\.soundFeedback))
                 settingsToggle("Paste automatically", isOn: bind(\.autoPaste))
+                settingsToggle("Paste at cursor", isOn: $pasteAtCursor)
+                    .disabled(!controller.settings.autoPaste)
+                Text("Sends ⌘V to the current field in the same app, including password fields and editors macOS can’t identify. Dictated text stays in History and may go to your selected cleanup provider. Apps can reject paste.")
+                    .font(.caption).foregroundStyle(ink2)
+                    .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Prepare VS Code accessibility", isOn: bind(\.prepareVSCodeAccessibility))
                 Text("Off by default. Prepares VS Code accessibility for automatic paste when Paste automatically is on. Requires existing Accessibility permission; grants no new permission. May increase VS Code resource use until VS Code exits. Turning this off stops pending preparation, but leaves its accessibility tree enabled for other assistive software.")
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
-                Text("Off by default for successful paste. If automatic paste cannot verify the editor, the result is copied for manual paste even when this is off. Clipboard managers can retain copied dictation. Automatic paste restores the previous clipboard when possible.")
+                Text("Off by default for successful paste. In verified mode, an unknown editor triggers Copy for manual paste. Clipboard managers can retain copied dictation. Automatic paste restores the previous clipboard when possible.")
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript))

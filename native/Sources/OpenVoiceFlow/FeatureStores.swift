@@ -466,6 +466,8 @@ final class HistoryStore: ObservableObject {
         appWords[app, default: 0] += words
     }
 
+    var onDailyWordsCleared: (() -> Void)?
+
     /// Clear the log. `keepingFirst` is asked at deletion time — the first-words
     /// card on Home is the only thing a user is likely to miss.
     func clearAll(keepingFirst: Bool = true) {
@@ -474,6 +476,7 @@ final class HistoryStore: ObservableObject {
         guard mainIsUnchanged(), writeHistory([], pending: false) else { return }
         entries = []
         dailyWords = [:]
+        if !statsFile.failed { onDailyWordsCleared?() }
         appWords = [:]
         if !keepingFirst { firstEntry = nil }
     }

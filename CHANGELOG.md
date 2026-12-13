@@ -10,9 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.16] — 2026-12-13
 
+### Added
+- Turn on **Settings → Dictation → Paste at cursor** to send ⌘V to the current field in the same app, including password fields and editors macOS cannot identify. The receiving app decides whether to accept paste. Text goes into local History as usual. This option is off by default.
+
 ### Fixed
 - You can retry dictation after the microphone fails to start. Releasing a left or right shortcut while holding its partner, or losing the keyboard listener, now ends recording.
-- Turning off automatic paste during a take stops that paste. With clipboard copying off, known password, disabled and read-only fields leave the result in Review for manual Copy.
+- Turning off automatic paste during a take stops that paste. In the default verified mode with clipboard copying off, known password, disabled and read-only fields leave the result in Review for manual Copy.
 - Checking a new cleanup model keeps the working model active until the replacement passes. Cleanup also checks for changed names at the beginning of a sentence.
 - Meetings show the correct pause, retry and playback state. The app protects externally changed meeting libraries and waits for note generation before restarting for an update.
 - Leaderboard deletion asks for confirmation and checks the server response before clearing counters. Failed requests can be retried. Local dictation history stays intact.

@@ -127,6 +127,18 @@ final class AnalyticsClient: ObservableObject {
         }
     }
 
+    // Clear History resets the source totals, including today's count. Keep the
+    // feature offsets and any pending deletion, but stop subtracting old words.
+    func historyCleared() {
+        guard var updated = baseline, !updated.dailyWords.isEmpty else { return }
+        updated.dailyWords = [:]
+        guard baselineFile.save(updated) else {
+            deletionMessage = "Couldn’t update the deletion checkpoint. Sharing is paused until the checkpoint can be saved."
+            return
+        }
+        baseline = updated
+    }
+
     private func serialized(_ operation: @escaping @MainActor () async -> Bool) async -> Bool {
         let previous = transportTail
         let task = Task { await previous?.value; return await operation() }
@@ -331,7 +343,8 @@ final class AnalyticsClient: ObservableObject {
             deletionMessage = "Server deletion succeeded, but local usage counters couldn’t be reset. Keep sharing off and restore write access."
             return false
         }
-        var confirmed = pending
+        // History may have been cleared while the server was responding.
+        var confirmed = baseline ?? pending
         confirmed.pending = false
         guard baselineFile.save(confirmed) else {
             deletionMessage = "Server deletion succeeded, but the local checkpoint couldn’t be saved. Sharing remains paused; restore write access and try again."

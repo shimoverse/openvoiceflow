@@ -6,7 +6,6 @@ import Foundation
 /// no temp WAV files like the Python path).
 final class AudioCapture {
     private let engine = AVAudioEngine()
-    private var converter: AVAudioConverter?
     private var samples: [Float] = []
     private let lock = NSLock()
     private var isRunning = false
@@ -43,15 +42,24 @@ final class AudioCapture {
         lock.withLock { samples.removeAll(keepingCapacity: true) }
 
         let input = engine.inputNode
-        let inputFormat = input.inputFormat(forBus: 0)
-        converter = AVAudioConverter(from: inputFormat, to: targetFormat)
+        let inputFormat = input.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate.isFinite, inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+              let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+            throw CocoaError(.featureUnsupported)
+        }
 
         input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-            self?.append(buffer)
+            self?.append(buffer, converter: converter)
         }
-        engine.prepare()
-        try engine.start()
-        isRunning = true
+        do {
+            engine.prepare()
+            try engine.start()
+            isRunning = true
+        } catch {
+            input.removeTap(onBus: 0)
+            engine.stop()
+            throw error
+        }
     }
 
     /// Stop capturing and return the mono 16 kHz samples collected.
@@ -64,20 +72,22 @@ final class AudioCapture {
         return lock.withLock { samples }
     }
 
-    /// Seconds of audio captured so far (for the "too short" guard).
-    /// A copy of what's been captured so far, without stopping. Only the
-    /// onboarding ink fill uses this — a live preview needs the buffer mid-take,
-    /// and the real dictation path still reads everything once on stop().
-    func snapshot() -> [Float] {
-        lock.withLock { samples }
+    /// Only the newest words fit in the live preview. Copy a bounded suffix
+    /// so appending on the audio thread never has to copy the whole recording.
+    /// The full buffer stays intact for stop() and Retry.
+    func preview(after frame: inout Int) -> [Float]? {
+        lock.withLock {
+            guard samples.count > 8_000, samples.count > frame else { return nil }
+            frame = samples.count
+            return Array(samples.suffix(8 * 16_000))
+        }
     }
 
     var duration: TimeInterval {
         lock.withLock { Double(samples.count) / 16_000.0 }
     }
 
-    private func append(_ buffer: AVAudioPCMBuffer) {
-        guard let converter else { return }
+    private func append(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter) {
         let ratio = targetFormat.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
         guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return }
@@ -95,8 +105,7 @@ final class AudioCapture {
         }
         guard error == nil, let channel = out.floatChannelData?[0] else { return }
         let frames = Int(out.frameLength)
-        let chunk = Array(UnsafeBufferPointer(start: channel, count: frames))
-        lock.withLock { samples.append(contentsOf: chunk) }
+        lock.withLock { samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: frames)) }
         if let onLevel, frames > 0 {
             var sum: Float = 0
             for i in 0..<frames { sum += channel[i] * channel[i] }

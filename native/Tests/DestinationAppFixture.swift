@@ -79,7 +79,7 @@ import ApplicationServices
         let readOnly = DictationDestination.captureEvent().captureFocusedFieldAtStart().validatedAtRelease()
         let beforeReadOnly = NSPasteboard.general.changeCount
         let blockedReadOnly = await Paster.deliver("MUST NOT PASTE", to: readOnly, isCurrent: { true })
-        guard blockedReadOnly == .fieldUnverified, richText.string == "Synthetic rich editor paste.",
+        guard blockedReadOnly == .unsafeField, richText.string == "Synthetic rich editor paste.",
               NSPasteboard.general.changeCount == beforeReadOnly else {
             print("FAIL: read-only NSTextView was treated as an editable target; status=\(blockedReadOnly)"); return
         }
@@ -123,10 +123,32 @@ import ApplicationServices
         await focus(secure)
         let secretTarget = DictationDestination.captureEvent().captureFocusedFieldAtStart().validatedAtRelease()
         let blockedSecure = await Paster.deliver("MUST NOT PASTE", to: secretTarget, isCurrent: { true })
-        guard blockedSecure == .fieldUnverified, secure.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
+        guard blockedSecure == .unsafeField, secure.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
             print("FAIL: secure field was not blocked; status=\(blockedSecure)"); return
         }
         print("PASS REAL-MAC: empty NSSecureTextField rejected; no secure content read or entered")
+        let live = DestinationAccess.live
+        let cursor = DestinationAccess(frontmost: live.frontmost, focused: live.focused,
+                                      trusted: live.trusted, pasteAtCursor: { true })
+        let cursorStart = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: cursor)
+        await focus(second)
+        let cursorTarget = cursorStart.validatedAtRelease(using: cursor)
+        let cursorStatus = await Paster.deliver("Synthetic cursor paste", to: cursorTarget,
+                                               isCurrent: { true }, access: cursor)
+        guard cursorStatus == .pasteDispatched, second.stringValue == "Synthetic cursor paste",
+              snapshotClipboard() == clipboardBefore else {
+            print("FAIL: cursor delivery did not follow the current field or restore the clipboard"); return
+        }
+        await focus(secure)
+        let secureCursor = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: cursor)
+            .validatedAtRelease(using: cursor)
+        let secureStatus = await Paster.deliver("Synthetic test only", to: secureCursor,
+                                               isCurrent: { true }, access: cursor)
+        guard secureStatus == .pasteDispatched, secure.stringValue == "Synthetic test only",
+              snapshotClipboard() == clipboardBefore else {
+            print("FAIL: cursor paste in synthetic secure field or clipboard restoration failed"); return
+        }
+        print("PASS REAL-MAC: cursor mode followed the active field and pasted into NSSecureTextField")
         status = 0
     }
 }

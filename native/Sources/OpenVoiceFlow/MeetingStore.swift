@@ -157,6 +157,7 @@ private final class MeetingAudioChunks: @unchecked Sendable {
     private var deadlineStarted: ContinuousClock.Instant?
     private var deadlineRemaining: Duration?
     private var loadFailure = false
+    private var indexSnapshot: Data?
     private var operationBusy = false
     private let files = FileManager.default
 
@@ -171,8 +172,9 @@ private final class MeetingAudioChunks: @unchecked Sendable {
                                       attributes: [.posixPermissions: 0o700])
             try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
             let index = directory.appendingPathComponent("meetings.json")
-            if files.fileExists(atPath: index.path) {
-                meetings = try JSONDecoder().decode([MeetingRecord].self, from: Data(contentsOf: index))
+            if let data = try Self.readIndex(at: index) {
+                meetings = try JSONDecoder().decode([MeetingRecord].self, from: data)
+                indexSnapshot = data
             }
             // An interrupted CAF take may retain a partially written tail;
             // keep its audio and index entry for recovery or later retry.
@@ -255,6 +257,12 @@ private final class MeetingAudioChunks: @unchecked Sendable {
                          using model: @escaping ([Float]) async throws -> String) async {
         do {
             while liveGeneration == generation {
+                // Keep the pause message stable and avoid reopening an unchanged CAF.
+                // Stop clears isPaused before draining any audio captured before Pause.
+                if isPaused {
+                    try await Task.sleep(for: .milliseconds(500))
+                    continue
+                }
                 // CAF readers snapshot file length, so each read opens anew.
                 // A slow model call simply causes subsequent reads to catch up;
                 // neither queued tasks nor in-memory sample history accumulates.
@@ -445,22 +453,11 @@ private final class MeetingAudioChunks: @unchecked Sendable {
                                       createdAt: Date(), duration: Double(source.length) / source.fileFormat.sampleRate,
                                       transcript: "", notes: "", audioFilename: "\(id.uuidString).\(ext.isEmpty ? "audio" : ext)")
             let destination = audioURL(for: entry)
-            // FileManager.copyItem briefly inherits source permissions. Create
-            // private 0600 output first, and stream rather than buffering imports.
-            let input = try FileHandle(forReadingFrom: url)
-            defer { try? input.close() }
-            let fd = Darwin.open(destination.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-            guard fd >= 0 else { throw POSIXError(.EIO) }
-            let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            try await Self.copyAudio(from: url, to: destination)
             do {
-                while let block = try input.read(upToCount: 1_048_576), !block.isEmpty {
-                    try output.write(contentsOf: block)
-                }
-                try output.synchronize()
-                try output.close()
+                try Task.checkCancellation()
                 try save(meetings + [entry])
             } catch {
-                try? output.close()
                 try? files.removeItem(at: destination)
                 throw error
             }
@@ -468,6 +465,30 @@ private final class MeetingAudioChunks: @unchecked Sendable {
             return entry
         } catch {
             errorMessage = error.localizedDescription
+            throw error
+        }
+    }
+
+    /// Copy and flush potentially large recordings off the main actor. Only
+    /// the caller publishes the new entry, after the private copy is complete.
+    private nonisolated static func copyAudio(from url: URL, to destination: URL) async throws {
+        // FileManager.copyItem briefly inherits source permissions. Create
+        // private 0600 output first, and stream rather than buffering imports.
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        let fd = Darwin.open(destination.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            while let block = try input.read(upToCount: 1_048_576), !block.isEmpty {
+                try Task.checkCancellation()
+                try output.write(contentsOf: block)
+            }
+            try output.synchronize()
+            try output.close()
+        } catch {
+            try? output.close()
+            try? FileManager.default.removeItem(at: destination)
             throw error
         }
     }
@@ -480,6 +501,7 @@ private final class MeetingAudioChunks: @unchecked Sendable {
               notesGenerationID == nil else { throw MeetingError.busy }
         guard meetings.contains(where: { $0.id == meeting.id }) else { throw MeetingError.missing }
         let previousTranscript = meetings.first(where: { $0.id == meeting.id })?.transcript ?? ""
+        transcriptionStatus = nil
         isTranscribing = true
         defer { isTranscribing = false; isFinalizing = false }
         do {
@@ -501,7 +523,7 @@ private final class MeetingAudioChunks: @unchecked Sendable {
                 }
                 // A previous complete transcript survives both failures and
                 // process termination; only an empty row gets partial progress.
-                if previousTranscript.isEmpty {
+                if previousTranscript.isEmpty && !text.isEmpty {
                     var updated = meetings
                     updated[index].transcript = attempt
                     try save(updated)
@@ -545,39 +567,75 @@ private final class MeetingAudioChunks: @unchecked Sendable {
 
     func delete(_ record: MeetingRecord) throws {
         guard !loadFailure else { throw MeetingError.damagedLibrary }
-        guard meetings.contains(where: { $0.id == record.id }), !isRecording || record.id != activeMeetingID,
+        guard !operationBusy, !isRecording || record.id != activeMeetingID,
               !isTranscribing, !isFinalizing, notesGenerationID == nil else { throw MeetingError.busy }
+        guard let saved = meetings.first(where: { $0.id == record.id }),
+              saved.audioFilename == record.audioFilename, saved.createdAt == record.createdAt,
+              !saved.audioFilename.isEmpty, !saved.audioFilename.hasPrefix("."),
+              !saved.audioFilename.contains("/"), saved.audioFilename.lowercased() != "meetings.json",
+              !meetings.contains(where: { $0.id != saved.id && $0.audioFilename.lowercased() == saved.audioFilename.lowercased() })
+        else { throw MeetingError.invalidRecord }
+        let audio = audioURL(for: saved)
+        // Deleting a meeting must never recursively remove a directory.
+        if files.fileExists(atPath: audio.path) {
+            guard try audio.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw MeetingError.invalidRecord
+            }
+        }
         // Commit removal first: if unlink fails, the recoverable audio is retained
         // on disk rather than pointing the library at a deleted recording.
         try save(meetings.filter { $0.id != record.id })
-        try files.removeItem(at: audioURL(for: record))
+        do { try files.removeItem(at: audio) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile { return }
+    }
+
+    private static func readIndex(at url: URL) throws -> Data? {
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil {
+            throw MeetingError.damagedLibrary
+        }
+        do { return try Data(contentsOf: url) }
+        catch {
+            let error = error as NSError
+            if error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { return nil }
+            throw error
+        }
+    }
+
+    private func requireUnchangedIndex(at url: URL) throws {
+        do {
+            guard !loadFailure, try Self.readIndex(at: url) == indexSnapshot else { throw MeetingError.damagedLibrary }
+        } catch {
+            errorMessage = MeetingError.damagedLibrary.localizedDescription
+            throw MeetingError.damagedLibrary
+        }
     }
 
     private func save(_ updated: [MeetingRecord]) throws {
-        let data = try JSONEncoder().encode(updated)
         let index = directory.appendingPathComponent("meetings.json")
+        try requireUnchangedIndex(at: index)
+        let data = try JSONEncoder().encode(updated)
         let temporary = directory.appendingPathComponent(".meetings-\(UUID().uuidString).tmp")
         let descriptor = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard descriptor >= 0 else { throw POSIXError(.EIO) }
         defer { try? files.removeItem(at: temporary) }
-        do {
-            try data.withUnsafeBytes { raw in
-                var offset = 0
-                while offset < raw.count {
-                    let count = Darwin.write(descriptor, raw.baseAddress!.advanced(by: offset), raw.count - offset)
-                    if count <= 0 { throw POSIXError(.EIO) }
-                    offset += count
-                }
+        var needsClose = true
+        defer { if needsClose { _ = close(descriptor) } }
+        try data.withUnsafeBytes { raw in
+            var offset = 0
+            while offset < raw.count {
+                let count = Darwin.write(descriptor, raw.baseAddress!.advanced(by: offset), raw.count - offset)
+                if count <= 0 { throw POSIXError(.EIO) }
+                offset += count
             }
-            guard fsync(descriptor) == 0 else { throw POSIXError(.EIO) }
-            guard close(descriptor) == 0 else { throw POSIXError(.EIO) }
-            guard rename(temporary.path, index.path) == 0 else { throw POSIXError(.EIO) }
-            let dirFD = Darwin.open(directory.path, O_RDONLY)
-            if dirFD >= 0 { _ = fsync(dirFD); _ = close(dirFD) }
-            meetings = updated
-        } catch {
-            _ = close(descriptor)
-            throw error
         }
+        guard fsync(descriptor) == 0 else { throw POSIXError(.EIO) }
+        needsClose = false
+        guard close(descriptor) == 0 else { throw POSIXError(.EIO) }
+        try requireUnchangedIndex(at: index)
+        guard rename(temporary.path, index.path) == 0 else { throw POSIXError(.EIO) }
+        let dirFD = Darwin.open(directory.path, O_RDONLY)
+        if dirFD >= 0 { _ = fsync(dirFD); _ = close(dirFD) }
+        indexSnapshot = data
+        meetings = updated
     }
 }

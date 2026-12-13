@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Run the production provider-selection method against isolated state."""
+# Embedded Swift fixture keeps native formatting; Python E501 excludes only fixture lines.
+# ruff: noqa: E501
 import importlib.util
 import subprocess
 from pathlib import Path
@@ -18,6 +20,7 @@ choose = h.member("func chooseBackend(_ backend:", source=source)
 run_validation = h.member("private func runCloudValidation(", source=source)
 begin_key_edit = h.member("func beginCloudKeyEdit(", optional=True, source=source)
 provide_key = h.member("func provideCloudKey(", optional=True, source=source)
+provide_model = h.member("func provideCloudModel(", optional=True, source=source)
 present_paused = h.member("func presentPausedCloudRecovery(", optional=True, source=source)
 fixture = r"""
 import Foundation
@@ -28,10 +31,11 @@ struct Settings {
     var pausedCloudBackend: Backend?
     var pausedCloudReason: String?
     var cleanupModelOverride = ""
+    var saveSucceeds = true
     mutating func selectRewriteBackend(_ selected: Backend, available: Bool) -> Bool {
         backend = selected; return true
     }
-    func save() {}
+    @discardableResult func save() -> Bool { saveSucceeds }
 }
 enum NativeRewrite { static let available = true }
 @MainActor final class AppController {
@@ -64,6 +68,7 @@ enum NativeRewrite { static let available = true }
     __CHOOSE__
     __BEGIN_KEY_EDIT__
     __PROVIDE_KEY__
+    __PROVIDE_MODEL__
     __PRESENT_PAUSED__
 }
 struct FakeGate {
@@ -91,7 +96,7 @@ struct FakeGate {
         return nil
     }
 }
-enum FakeReason: String { case missingKey, invalidKey, storageUnavailable, timeout }
+enum FakeReason: String { case missingKey, invalidKey, invalidModel, storageUnavailable, timeout }
 typealias RewriteFailure = FakeReason
 struct FakeIssue {
     let reason: FakeReason
@@ -149,6 +154,67 @@ typealias RewriteRecoveryIssue = FakeIssue
             print("FAIL: Dashboard recheck of unchanged key disabled cleanup after a temporary timeout")
             exit(1)
         }
+        existing.settings.cleanupModelOverride = "working-model"
+        existing.validateCloudProvider = { _, _, model in model == "invalid" ? .invalidModel : .timeout }
+        existing.provideCloudModel("invalid", for: .openai)
+        for _ in 0..<30 where existing.cloudChecking { try? await Task.sleep(for: .milliseconds(20)) }
+        guard existing.settings.backend == .openai && existing.settings.cleanupModelOverride == "working-model" &&
+              existing.cloudStatusMessage?.contains("model") == true else {
+            print("FAIL: rejected model candidate disabled or replaced the working backend/model")
+            exit(1)
+        }
+        existing.provideCloudModel("temporary", for: .openai)
+        for _ in 0..<30 where existing.cloudChecking { try? await Task.sleep(for: .milliseconds(20)) }
+        guard existing.settings.backend == .openai && existing.settings.cleanupModelOverride == "working-model" else {
+            print("FAIL: transient model validation disabled working cleanup")
+            exit(1)
+        }
+        existing.validateCloudProvider = { _, _, model in model == "replacement" ? nil : .invalidModel }
+        existing.provideCloudModel("replacement", for: .openai)
+        for _ in 0..<30 where existing.cloudChecking { try? await Task.sleep(for: .milliseconds(20)) }
+        guard existing.settings.backend == .openai && existing.settings.cleanupModelOverride == "replacement" else {
+            print("FAIL: validated model replacement did not commit")
+            exit(1)
+        }
+        existing.settings.saveSucceeds=false
+        existing.validateCloudProvider = { _, _, _ in nil }
+        existing.provideCloudModel("unsaved-model", for: .openai)
+        for _ in 0..<30 where existing.cloudChecking { try? await Task.sleep(for: .milliseconds(20)) }
+        guard existing.settings.backend == .openai && existing.settings.cleanupModelOverride == "replacement" else {
+            print("FAIL: failed model persistence replaced the working model in memory")
+            exit(1)
+        }
+        existing.settings.saveSucceeds=true
+        let modelStale=AppController()
+        modelStale.settings.backend = .openai
+        modelStale.settings.cleanupModelOverride = "replacement"
+        modelStale.keyRead = { _ in "synthetic-test-only" }
+        var modelHeld: CheckedContinuation<FakeReason?, Never>?
+        modelStale.validateCloudProvider = { _, _, _ in await withCheckedContinuation { modelHeld = $0 } }
+        modelStale.provideCloudModel("too-late", for: .openai)
+        for _ in 0..<30 where modelHeld == nil { try? await Task.sleep(for: .milliseconds(20)) }
+        guard let modelHeld else { print("FAIL: model validation did not start"); exit(1) }
+        modelStale.chooseBackend(.none)
+        modelHeld.resume(returning: nil)
+        try? await Task.sleep(for: .milliseconds(30))
+        guard modelStale.settings.backend == .none && modelStale.settings.cleanupModelOverride == "replacement" else {
+            print("FAIL: late model check reactivated cleanup after explicit Off")
+            exit(1)
+        }
+        let modelEdit=AppController()
+        modelEdit.settings.backend = .openai
+        modelEdit.keyRead = { _ in "synthetic-test-only" }
+        var editHeld: CheckedContinuation<FakeReason?, Never>?
+        modelEdit.validateCloudProvider = { _, _, _ in await withCheckedContinuation { editHeld = $0 } }
+        modelEdit.provideCloudModel("candidate", for: .openai)
+        for _ in 0..<30 where editHeld == nil { try? await Task.sleep(for: .milliseconds(20)) }
+        guard let editHeld else { print("FAIL: model check did not start before key edit"); exit(1) }
+        modelEdit.beginCloudKeyEdit(for: .openai)
+        guard modelEdit.settings.backend == .openai && !modelEdit.cloudChecking else {
+            print("FAIL: editing the key left a cancelled model check stuck in progress")
+            exit(1)
+        }
+        editHeld.resume(returning: nil)
         existing.beginCloudKeyEdit(for: .openai)
         guard existing.settings.backend == .openai && existing.settings.pausedCloudBackend == nil else {
             print("FAIL: editing and reverting an uncommitted key stranded the validated provider off")
@@ -209,6 +275,20 @@ typealias RewriteRecoveryIssue = FakeIssue
               stored == "synthetic-new" && calls == 1 else {
             print("FAIL: a new key was not checked once before storing and enabling cleanup")
             exit(1)
+        }
+        let modelSetup=AppController()
+        modelSetup.settings.cleanupModelOverride="original-model"
+        modelSetup.keyRead = { _ in "synthetic-existing" }
+        modelSetup.validateCloudProvider = { _, _, model in model == "bad-model" ? .invalidModel : nil }
+        modelSetup.chooseBackend(.openai, modelOverride: "bad-model")
+        for _ in 0..<30 where modelSetup.cloudChecking { try? await Task.sleep(for: .milliseconds(20)) }
+        guard modelSetup.settings.backend == .none && modelSetup.settings.cleanupModelOverride == "original-model" else {
+            print("FAIL: invalid setup model replaced committed model before validation"); exit(1)
+        }
+        modelSetup.chooseBackend(.openai, modelOverride: "accepted-model")
+        for _ in 0..<30 where modelSetup.cloudChecking { try? await Task.sleep(for: .milliseconds(20)) }
+        guard modelSetup.settings.backend == .openai && modelSetup.settings.cleanupModelOverride == "accepted-model" else {
+            print("FAIL: validated setup model did not persist with provider selection"); exit(1)
         }
         let rejected = AppController()
         var rejectedWrites = 0
@@ -277,6 +357,7 @@ fixture = (
     .replace("__RUN_VALIDATION__", run_validation)
     .replace("__BEGIN_KEY_EDIT__", begin_key_edit)
     .replace("__PROVIDE_KEY__", provide_key)
+    .replace("__PROVIDE_MODEL__", provide_model)
     .replace("__PRESENT_PAUSED__", present_paused)
 )
 (scratch / "Probe.swift").write_text(fixture)

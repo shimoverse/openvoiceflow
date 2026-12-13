@@ -44,6 +44,8 @@ enum RewriteInstructions {
     }
 }
 enum RewriteEngine {
+    private static let capitalized = try! NSRegularExpression(pattern: #"\b[\p{Lu}][\p{L}\p{M}]+\b"#)
+    private static let protected = try! NSRegularExpression(pattern: #"https?://[^\s]+|\b\d+(?:[.,:]\d+)*\b|`[^`]+`"#)
     static func run(_ raw: String, style: Settings.Style, context: String, mode: RewriteMode, provider: CleanupProvider, timeoutSeconds: Double = 20) async -> RewriteOutcome {
         guard raw.utf8.count + context.utf8.count <= 12000 else { return .init(text: raw, reason: .contextOverflow) }
         do {
@@ -93,16 +95,18 @@ enum RewriteEngine {
         guard spokenNumbers(raw) == spokenNumbers(text) else { return false }
         // Protect ordered identifiers and amounts. A sorted set comparison
         // would accept swapping two recipients' numbers or URLs.
-        let protected = try! NSRegularExpression(pattern: #"https?://[^\s]+|\b\d+(?:[.,:]\d+)*\b|`[^`]+`"#)
         func tokens(_ s: String) -> [String] { protected.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { (s as NSString).substring(with: $0.range) } }
         guard tokens(raw) == tokens(text) else { return false }
-        let capitalized = try! NSRegularExpression(pattern: #"\b[\p{Lu}][\p{L}\p{M}]+\b"#)
+        // Sentence starters can be names too. Exempt only ordinary editorial
+        // starters, not every capitalized token after punctuation.
+        let editorialStarters: Set<String> = ["um", "uh", "hey", "hello", "hi", "how", "what", "when", "where", "why", "please", "can", "could", "do", "does", "is", "are", "the", "send", "check", "review", "investigate", "tell", "explain", "describe"]
         func namedTokens(_ s: String) -> [String] {
             capitalized.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { match in
                 guard let range = Range(match.range, in: s) else { return nil }
-                // Sentence-initial words such as How/Please are not entities.
-                let prefix = s[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-                return prefix.isEmpty || prefix.hasSuffix(".") || prefix.hasSuffix("?") || prefix.hasSuffix("!") ? nil : String(s[range]).lowercased()
+                let word = String(s[range]).lowercased()
+                let previous = s[..<range.lowerBound].last(where: { !$0.isWhitespace })
+                let sentenceStart = previous == nil || previous == "." || previous == "?" || previous == "!"
+                return sentenceStart && editorialStarters.contains(word) ? nil : word
             }
         }
         return namedTokens(raw) == namedTokens(text)

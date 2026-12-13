@@ -5,7 +5,7 @@ wins — and fixing this file is part of the change.
 
 ## The lay of the land
 
-- **`native/`** — the shipping macOS app (Swift/SwiftUI, v0.5.x). This is
+- **`native/`** — the shipping macOS app (Swift/SwiftUI, v0.6.x). This is
   where product work happens. The Xcode project is generated from
   `native/project.yml`; edit the yml, never the `.xcodeproj`.
 - **The website is not in this repo.** The marketing site, docs site, SEO

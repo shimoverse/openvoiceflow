@@ -39,6 +39,44 @@ private final class SyntheticClipboard: DictationPasteboard {
             await Paster.deliver("synthetic dictation", to: target, isCurrent: { true }, access: access,
                 clipboard: clipboard, sendCommandV: { dispatches += 1; return true }, wait: {})
         }
+        var cursorEnabled = true
+        var permitted = true
+        let cursor = DestinationAccess(frontmost: { front }, focused: { _ in
+            preconditionFailure("cursor mode must not require inspecting the field")
+        }, trusted: { permitted }, pasteAtCursor: { cursorEnabled })
+        let startCursor = event().captureFocusedFieldAtStart(using: cursor)
+        precondition(startCursor.deliveryFailure(using: cursor) != nil, "cursor mode still requires release")
+        let ready = startCursor.validatedAtRelease(using: cursor)
+        var cursorDispatches = 0
+        func pasteAtCursor(_ target: DictationDestination, _ board: SyntheticClipboard) async -> DeliveryStatus {
+            await Paster.deliver("cursor sample", to: target, isCurrent: { true }, access: cursor,
+                clipboard: board, sendCommandV: {
+                    precondition(board.text == "cursor sample")
+                    cursorDispatches += 1
+                    return true
+                }, wait: {})
+        }
+        let original = SyntheticClipboard()
+        let cursorResult = await pasteAtCursor(ready, original)
+        precondition(cursorResult == .pasteDispatched && original.text == "user clipboard" && cursorDispatches == 1)
+        let changed = SyntheticClipboard()
+        changed.onSnapshot = { front = .init(bundleID: app.bundleID, processID: 7009) }
+        let changedResult = await pasteAtCursor(ready, changed)
+        precondition(changedResult == .targetChanged && changed.text == "user clipboard")
+        let rejected = startCursor.validatedAtRelease(using: cursor)
+        front = app
+        precondition(rejected.deliveryFailure(using: cursor) == .targetChanged)
+        cursorEnabled = false
+        precondition(ready.deliveryFailure(using: cursor) == .targetChanged)
+        cursorEnabled = true
+        permitted = false
+        precondition(ready.deliveryFailure(using: cursor) == .accessibilityMissing)
+        permitted = true
+        let newerBoard = SyntheticClipboard()
+        newerBoard.changeCount += 1
+        let newerResult = await pasteAtCursor(ready, newerBoard)
+        precondition(newerResult == .copyAvailable && newerBoard.writes == 0 && cursorDispatches == 1)
+        print("PASS: cursor mode skips field metadata, checks app and permission, preserves clipboard and respects opt-out")
         var transientReads = 0
         let flaky = DestinationAccess(frontmost: { front }, focused: { _ in
             transientReads += 1
@@ -105,6 +143,21 @@ private final class SyntheticClipboard: DictationPasteboard {
                      recoveryClipboard.text == "finished result" && dispatches == 1,
                      "failed final editor verification must retain only its owned clipboard write, without dispatch")
         print("PASS: unverified editor after temporary write retains recoverable copy")
+        var unsafeReads = 0
+        let unsafeAfterPrepare = DestinationAccess(frontmost: { front }, focused: { _ in
+            unsafeReads += 1
+            return unsafeReads == 1 ? focused : DestinationFocus(window: window, field: firstField,
+                role: "AXSecureTextField", subrole: nil, editable: true, enabled: true)
+        })
+        let unsafeClipboard = SyntheticClipboard()
+        var unsafeCopies = 0
+        let lateUnsafe = await Paster.deliver("private result", to: stable, isCurrent: { true },
+            access: unsafeAfterPrepare, clipboard: unsafeClipboard,
+            keepOnUnverified: true, onCopy: { unsafeCopies += 1 },
+            sendCommandV: { dispatches += 1; return true }, wait: {})
+        precondition(lateUnsafe == .unsafeField && unsafeCopies == 0 &&
+                     unsafeClipboard.text == "user clipboard" && dispatches == 1,
+                     "known unsafe focus after temporary clipboard write must restore rather than recover-copy")
         let missingAccess = DestinationAccess(frontmost: { front }, focused: { _ in
             preconditionFailure("revoked access must not read the focused field")
         }, trusted: { false })
@@ -138,9 +191,15 @@ private final class SyntheticClipboard: DictationPasteboard {
         focused = DestinationFocus(window: window, field: secondField, role: "AXTextField", subrole: nil, editable: true, enabled: true)
         await blocked(stable, "field changed after release must not paste")
         focused = DestinationFocus(window: window, field: firstField, role: "AXTextField", subrole: "AXSecureTextField", editable: true, enabled: true)
-        await blocked(event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access), "secure field")
+        let secure = event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access)
+        precondition(secure.deliveryFailure(using: access) == .unsafeField,
+            "known secure target must not share the unknown-editor recovery reason")
+        await blocked(secure, "secure field")
         focused = DestinationFocus(window: window, field: firstField, role: "AXTextField", subrole: nil, editable: false, enabled: true)
-        await blocked(event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access), "noneditable field")
+        let readOnly = event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access)
+        precondition(readOnly.deliveryFailure(using: access) == .unsafeField,
+            "known read-only target must not share the unknown-editor recovery reason")
+        await blocked(readOnly, "noneditable field")
         focused = DestinationFocus(window: window, field: firstField, role: "AXTextArea", subrole: nil, editable: true, enabled: false)
         await blocked(event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access), "explicitly disabled field")
         focused = nil

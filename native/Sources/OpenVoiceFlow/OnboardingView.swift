@@ -26,7 +26,7 @@ struct OBPalette {
                 hairline: .white.opacity(0.07),
                 ink: DT.inkDark,
                 ink2: DT.ink2Dark,
-                ink3: Color(hex: 0x6B6558),
+                ink3: DT.ink2Dark,
                 accent: DT.emberDark,
                 onAccent: Color(hex: 0x1A1508))
             : OBPalette(
@@ -35,9 +35,30 @@ struct OBPalette {
                 hairline: .black.opacity(0.07),
                 ink: DT.inkLight,
                 ink2: DT.ink2Light,
-                ink3: Color(hex: 0x9A9384),
+                ink3: DT.ink2Light,
                 accent: DT.emberLight,
                 onAccent: .white)
+    }
+}
+
+/// One presentation decision owns both the visible payoff and its spoken announcement.
+struct FirstWordsPayoff {
+    let title: String
+    let text: String
+    let announcement: String
+
+    init(recognizedText: String?, skipped: Bool, comparison: String?) {
+        guard !skipped, let recognizedText,
+              !recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            title = "READY WHEN YOU ARE"
+            text = "Try your first dictation whenever you're ready."
+            announcement = text
+            return
+        }
+        title = "YOUR FIRST WORDS"
+        text = "“\(recognizedText)”"
+        announcement = "Your first words: \(recognizedText)" +
+            (comparison.map { ". \($0)" } ?? "")
     }
 }
 
@@ -53,6 +74,7 @@ struct OnboardingView: View {
     @State private var granted: [Permission: Bool] = [:]
     @State private var downloadDone = false
     @State private var helloDone = false
+    @State private var skippedFirstTake = false
     /// Polls TCC while the permissions step is on screen (see T4).
     @State private var permissionWatch: Task<Void, Never>?
     /// The menu-bar glyph waves once per run (T7).
@@ -354,7 +376,8 @@ struct OnboardingView: View {
             Spacer()
             if isGranted {
                 Text("Allowed")
-                    .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(DT.moss)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(scheme == .dark ? DT.moss : DT.mossLight)
             } else if reachable {
                 Button("Allow") {
                     permission.request()
@@ -383,10 +406,8 @@ struct OnboardingView: View {
                 .buttonStyle(.plain)
                 .fontWeight(.semibold)
                 .foregroundStyle(p.accent)
-            // One step dimmer than tertiary, per the spec's #514C42 on dark;
-            // derived rather than hardcoded so light mode stays legible.
             Text("— click + and pick OpenVoiceFlow from Applications.")
-                .foregroundStyle(p.ink3.opacity(0.75))
+                .foregroundStyle(p.ink3)
         }
         .font(.system(size: 11.5))
     }
@@ -459,7 +480,12 @@ struct OnboardingView: View {
                 .padding(.top, 18)
 
             if !helloDone {
-                Button("Skip") { helloDone = true; step = 4 }
+                Button("Skip") {
+                    fillTask?.cancel()
+                    skippedFirstTake = true
+                    helloDone = true
+                    step = 4
+                }
                     .buttonStyle(.plain)
                     .font(.system(size: 11.5)).foregroundStyle(p.ink3)
                     .padding(.top, 14)
@@ -534,12 +560,12 @@ struct OnboardingView: View {
             Spacer()
             RingGlyph(size: 76)
                 .padding(.bottom, 22)
-            Text("YOUR FIRST WORDS")
+            Text(payoff.title)
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .kerning(0.77)
-                .foregroundStyle(DT.moss)
+                .foregroundStyle(scheme == .dark ? DT.moss : DT.mossLight)
                 .accessibilityAddTraits(.isHeader)
-            Text("“\(controller.lastRecognizedText ?? Self.suggestion)”")
+            Text(payoff.text)
                 .font(.system(size: 21, weight: .medium))
                 .lineSpacing(10.5)
                 .foregroundStyle(p.ink)
@@ -557,7 +583,7 @@ struct OnboardingView: View {
         .onAppear {
             // The most important instant in the app shouldn't be silent.
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                                 userInfo: [.announcement: payoffAnnouncement,
+                                 userInfo: [.announcement: payoff.announcement,
                                             .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
     }
@@ -565,7 +591,8 @@ struct OnboardingView: View {
     /// "You spoke for 4 seconds. Typing that would have taken 18." — the same
     /// 40 wpm divisor the dashboard uses, so the two never disagree.
     private var spokenComparison: String? {
-        guard let text = controller.lastRecognizedText, !text.isEmpty else { return nil }
+        guard !skippedFirstTake, let text = controller.lastRecognizedText,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let words = text.split(whereSeparator: \.isWhitespace).count
         let spoke = max(1, Int(speechSeconds.rounded()))
         let typed = max(1, Int((Double(words) / 40.0 * 60).rounded()))
@@ -575,12 +602,9 @@ struct OnboardingView: View {
 
     private var speechSeconds: Double { controller.lastSpeechSeconds }
 
-    /// Includes the comparison, not just the sentence: a sighted user gets both
-    /// lines at once, so the announcement shouldn't stop at the first.
-    private var payoffAnnouncement: String {
-        let words = "Your first words: \(controller.lastRecognizedText ?? "")"
-        guard let comparison = spokenComparison else { return words }
-        return words + ". " + comparison
+    private var payoff: FirstWordsPayoff {
+        FirstWordsPayoff(recognizedText: controller.lastRecognizedText,
+                         skipped: skippedFirstTake, comparison: spokenComparison)
     }
 }
 

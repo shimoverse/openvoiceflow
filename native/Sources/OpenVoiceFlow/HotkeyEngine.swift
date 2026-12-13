@@ -148,8 +148,10 @@ final class HotkeyEngine {
     }
 
     func handle(type: CGEventType, event: CGEvent) {
-        // macOS can disable a slow tap; re-enable and move on.
+        // If macOS interrupts the listener, key-up may never arrive. Finish
+        // an active take and reset the hold before listening again.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            setDown(false)
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return
         }
@@ -161,11 +163,14 @@ final class HotkeyEngine {
             // flagsChanged event identifies the exact (left/right/fn) key.
             guard type == .flagsChanged, keyCode == hotkey.keyCode,
                   let flag = hotkey.modifierFlag else { return }
-            let pressed = event.flags.contains(flag)
-            setDown(pressed)
+            // Left/right variants share an aggregate flag. A flagsChanged
+            // event for the selected physical key ends its hold even if the
+            // opposite side still keeps the aggregate flag set. Fn has no pair.
+            let sided = hotkey != .fn
+            setDown(sided && isDown ? false : event.flags.contains(flag))
         } else {
             guard keyCode == hotkey.keyCode else { return }
-            if type == .keyDown { setDown(true) }
+            if type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { setDown(true) }
             else if type == .keyUp { setDown(false) }
         }
     }

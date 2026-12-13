@@ -46,7 +46,7 @@ struct Settings: Codable, Equatable {
     /// `false` was a silent default nobody chose, not a decision to honor.
     var loginItemMigrated: Bool = false
     /// Words appear in the HUD as they're spoken — proof of hearing, live.
-    /// Costs a re-transcription pass every 300 ms while the key is held.
+    /// Uses a short rolling audio window while the key is held.
     var liveTranscript: Bool = true
     /// Show a Dock icon (clicking it opens the dashboard). Off ⇒ menu-bar only.
     var showInDock: Bool = true

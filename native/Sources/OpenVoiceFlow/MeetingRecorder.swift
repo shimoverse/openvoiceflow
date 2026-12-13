@@ -78,7 +78,8 @@ final class MeetingRecorder {
         guard url.isFileURL, url.pathExtension.lowercased() == "caf" else { throw RecordingError.invalidDestination }
         guard !FileManager.default.fileExists(atPath: url.path) else { throw RecordingError.destinationExists }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard let conversion = AVAudioConverter(from: inputFormat, to: outputFormat) else {
+        guard inputFormat.sampleRate.isFinite, inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+              let conversion = AVAudioConverter(from: inputFormat, to: outputFormat) else {
             throw RecordingError.couldNotStart
         }
         // AVAudioFile creates the file, so protect it before any sample is written.

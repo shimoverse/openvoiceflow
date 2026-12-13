@@ -100,6 +100,21 @@ struct SlowCleanup: CleanupProvider {
         }
         let assignmentRewrite = await RewriteEngine.run(assignment, style: .default, context: "", mode: .humanProse, provider: FakeCleanup(response: "Please send 42 to Sarah and 43 to Mira."))
         precondition(assignmentRewrite.reason == nil, "safe human rephrasing must be allowed")
+        for mode in [RewriteMode.aiPrompt, .humanProse] {
+            for (original, changed) in [
+                ("Sarah, um, please send the invoice to Mira.", "Mira, um, please send the invoice to Mira."),
+                ("Please send the invoice to Mira. Sarah, please confirm.",
+                 "Please send the invoice to Mira. Mira, please confirm.")
+            ] {
+                let result = await RewriteEngine.run(original, style: .default, context: "", mode: mode, provider: FakeCleanup(response: changed))
+                precondition(result.reason == .suspiciousOutput && result.text == original,
+                             "sentence-boundary recipient substitution must fall back to raw")
+            }
+            let original = "Sarah, um, please send the invoice to Mira before tomorrow morning."
+            let faithful = "Sarah, please send the invoice to Mira before tomorrow morning."
+            let result = await RewriteEngine.run(original, style: .default, context: "", mode: mode, provider: FakeCleanup(response: faithful))
+            precondition(result.reason == nil && result.text == faithful, "disfluency cleanup must still pass")
+        }
         let missing = await RewriteEngine.run(raw, style: .default, context: "", mode: .aiPrompt, provider: OpenAICompatibleCleanup(backend: .openai, apiKey: ""))
         precondition(missing.reason == .missingKey && missing.text == raw)
         let huge = String(repeating: "hello ", count: 3000)

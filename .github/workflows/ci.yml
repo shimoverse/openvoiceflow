@@ -125,6 +125,10 @@ jobs:
             build
       - name: Home dashboard rendered card spacing
         run: bash native/scripts/test-home-card-layout.sh
+      - name: Native onboarding, feedback and contrast contracts
+        run: |
+          python3 native/Tests/contrast_contract.py
+          python3 native/Tests/onboarding_feedback_contracts.py
       - name: Meeting persistence and audio contracts
         run: bash native/scripts/test-meeting-contracts.sh
       - name: History load and write protection contracts

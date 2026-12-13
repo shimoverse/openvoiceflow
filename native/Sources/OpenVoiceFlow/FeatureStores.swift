@@ -251,12 +251,19 @@ final class SnippetStore: ObservableObject {
     func match(_ text: String) -> String? {
         guard !snippets.isEmpty else { return nil }
         let normalized = text.lowercased().trimmingCharacters(in: .whitespaces)
-        if let exact = snippets.first(where: { $0.trigger == normalized }) { return exact.expansion }
-        for s in snippets.sorted(by: { $0.trigger.count > $1.trigger.count }) where normalized.hasPrefix(s.trigger) {
-            let rest = normalized.dropFirst(s.trigger.count)
-            if rest.first.map({ !$0.isLetter && !$0.isNumber }) ?? true { return s.expansion }
+        // Select the longest whole trigger in one pass, without sorting the
+        // entire dictionary on every dictation.
+        var best: Snippet?
+        var length = 0
+        for snippet in snippets where normalized.hasPrefix(snippet.trigger) {
+            if snippet.trigger == normalized { return snippet.expansion }
+            let count = snippet.trigger.count
+            guard count > length, let next = normalized.dropFirst(count).first,
+                  !next.isLetter, !next.isNumber else { continue }
+            best = snippet
+            length = count
         }
-        return nil
+        return best?.expansion
     }
 }
 
@@ -511,10 +518,14 @@ final class HistoryStore: ObservableObject {
     var totalWords: Int { dailyWords.values.reduce(0, +) }
 
     /// Consecutive days up to today with at least one word.
-    var streak: Int {
+    var streak: Int { Self.streak(in: dailyWords) }
+
+    static func streak(in days: [String: Int]) -> Int {
         var count = 0
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
         var day = Date()
-        while (dailyWords[Self.key(day)] ?? 0) > 0 {
+        while (days[formatter.string(from: day)] ?? 0) > 0 {
             count += 1
             day = Calendar.current.date(byAdding: .day, value: -1, to: day)!
         }

@@ -95,18 +95,18 @@ final class AppController: ObservableObject {
     /// Ephemeral ASR preview for onboarding, NOT proof of Copy or insertion.
     /// Cleared for each take/retry/cancellation; never records completion by itself.
     @Published private(set) var lastRecognizedText: String?
-    /// Live partial transcript, published only while `streamPartials` is on.
-    /// Onboarding's ink fill is the sole consumer — see `streamPartials`.
+    /// Live words for the onboarding preview. Regular dictation updates only the HUD.
     @Published private(set) var partialTranscript: String?
     /// How long the last take was held, for onboarding's spoken-vs-typed line.
     @Published private(set) var lastSpeechSeconds: Double = 0
 
-    /// Opt-in live partials. Off everywhere except the onboarding try-it step:
-    /// re-transcribing a growing buffer every 300 ms costs real CPU, and the
-    /// normal dictation path has no use for it (the HUD shows a coil, not text).
+    /// Onboarding can request live words independently of the HUD settings.
     var streamPartials = false
     @Published var settings: Settings {
         didSet {
+            if isRecording && (!settings.liveTranscript || !settings.echoInsertedText) {
+                hud.updateLiveTail("")
+            }
             if oldValue.autoPaste != settings.autoPaste ||
                 oldValue.prepareVSCodeAccessibility != settings.prepareVSCodeAccessibility {
                 electronAccessibility.setEnabled(settings.autoPaste && settings.prepareVSCodeAccessibility)
@@ -168,7 +168,7 @@ final class AppController: ObservableObject {
             historyStore.historyLoadFailed || historyStore.historyWriteFailed || historyStore.storageFailed).isEmpty
     }
 
-    func chooseBackend(_ backend: Backend) {
+    func chooseBackend(_ backend: Backend, modelOverride: String? = nil) {
         if backend.needsAPIKey && settings.backend == backend && (isRecording || isWorking) {
             cloudStatusMessage = "Finish this dictation, then check the key and model again. AI cleanup stays on."
             return
@@ -196,18 +196,18 @@ final class AppController: ObservableObject {
                 return
             }
             runCloudValidation(key, for: backend, epoch: epoch, storeNew: false,
-                               previouslyValidated: recheckingActiveCloud)
+                               previouslyValidated: recheckingActiveCloud, modelOverride: modelOverride)
         } else {
             cloudStatusMessage = nil
             onRecoveryResolved?()
         }
     }
     private func runCloudValidation(_ key: String, for backend: Backend, epoch: Int, storeNew: Bool,
-                                    previouslyValidated: Bool = false) {
+                                    previouslyValidated: Bool = false, modelOverride: String? = nil) {
         validationTask?.cancel()
         cloudChecking = true
         cloudStatusMessage = "Checking API key and selected model…"
-        let model = settings.cleanupModelOverride
+        let model = modelOverride ?? settings.cleanupModelOverride
         validationTask = Task { [weak self] in
             guard let self else { return }
             let failure = await validateCloudProvider(backend, key, model)
@@ -217,6 +217,7 @@ final class AppController: ObservableObject {
             let stored = failure == nil ? (storeNew ? keyWrite(key, backend) : matchesSavedKey)
                                         : (!storeNew && matchesSavedKey)
             preserveActiveTakeDuringCloudTransition = isRecording || isWorking
+            if failure == nil && stored && modelOverride != nil { settings.cleanupModelOverride = model }
             let issue = cloudGate.finish(backend, epoch: epoch, failure: failure,
                                          keyStored: stored, previouslyValidated: previouslyValidated,
                                          settings: &settings)
@@ -242,6 +243,7 @@ final class AppController: ObservableObject {
     func beginCloudKeyEdit(for backend: Backend) {
         guard backend.needsAPIKey else { return }
         validationTask?.cancel()
+        cloudChecking = false
         if settings.backend == backend {
             cloudStatusMessage = "Your saved key stays active until the new key is checked."
             return
@@ -255,7 +257,7 @@ final class AppController: ObservableObject {
     }
     /// One bounded, potentially metered check after key entry or explicit
     /// Retry. Failed drafts never replace a previously saved working key.
-    func provideCloudKey(_ key: String, for backend: Backend) {
+    func provideCloudKey(_ key: String, for backend: Backend, modelOverride: String? = nil) {
         guard backend.needsAPIKey else { return }
         if settings.backend == backend && (isRecording || isWorking) {
             cloudStatusMessage = "Finish this dictation, then check the key again. Your saved key stays active."
@@ -280,7 +282,44 @@ final class AppController: ObservableObject {
             return
         }
         runCloudValidation(key, for: backend, epoch: epoch, storeNew: savedKey != key,
-                           previouslyValidated: recheckingActiveCloud)
+                           previouslyValidated: recheckingActiveCloud, modelOverride: modelOverride)
+    }
+    /// Validate a completed model draft without changing the committed backend
+    /// or model; a failed check leaves the previous working configuration on.
+    func provideCloudModel(_ model: String, for backend: Backend) {
+        guard backend.needsAPIKey, settings.backend == backend,
+              !isRecording && !isWorking && !cloudChecking,
+              model != settings.cleanupModelOverride else { return }
+        guard let key = keyRead(backend), !key.isEmpty else {
+            cloudStatusMessage = "Saved API key unavailable. Recheck the key before changing models."
+            return
+        }
+        validationTask?.cancel()
+        cloudChecking = true
+        cloudStatusMessage = "Checking selected model…"
+        let previous = settings.cleanupModelOverride
+        let epoch = cloudGate.epoch
+        validationTask = Task { [weak self] in
+            guard let self else { return }
+            let failure = await validateCloudProvider(backend, key, model)
+            guard !Task.isCancelled else { return }
+            cloudChecking = false
+            guard epoch == cloudGate.epoch, settings.backend == backend,
+                  settings.cleanupModelOverride == previous, keyRead(backend) == key else {
+                cloudStatusMessage = "Setup changed during the check. Check the model again."
+                return
+            }
+            if let failure {
+                cloudStatusMessage = "\(RewriteRecoveryIssue(backend: backend, reason: failure, paused: false).title). Previous model stays active."
+                return
+            }
+            preserveActiveTakeDuringCloudTransition = isRecording || isWorking
+            settings.cleanupModelOverride = model
+            let saved = settings.save()
+            if !saved { settings.cleanupModelOverride = previous }
+            preserveActiveTakeDuringCloudTransition = false
+            cloudStatusMessage = saved ? "Model accepted — AI cleanup stays on." : "Could not save model. Previous model stays active."
+        }
     }
     func presentPausedCloudRecovery() {
         guard let backend = settings.pausedCloudBackend, backend.needsAPIKey else { return }
@@ -628,6 +667,7 @@ final class AppController: ObservableObject {
         pressTime = Date()
         do {
             try audio.start()
+            lastError = nil
             isRecording = true
             hud.setMaxSeconds(maxRecordingSeconds)
             hud.setShowChip(shouldShowHotkeyChip)
@@ -689,28 +729,24 @@ final class AppController: ObservableObject {
         dictationTask = Task { await process(samples, take: released, generation: generation, selection: selection) }
     }
 
-    /// Re-transcribe the growing buffer on a 300 ms beat so the ink fill has
-    /// words to reveal while the key is still held. Every partial is
-    /// best-effort: a failure or a slow pass is skipped, never surfaced, and
-    /// never allowed to delay the real transcription on release.
+    /// Keep one preview in flight. In longer takes the HUD only displays
+    /// the tail, so refresh it less often and skip unchanged audio.
     private func startPartialStream() {
         partialTranscript = nil
         partialTask?.cancel()
+        guard settings.whisperModel != WhistleEngine.modelID else { return }
         partialTask = Task { [weak self] in
+            var frame = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(300))
-                guard let self, !Task.isCancelled, self.isRecording else { return }
-                let buffer = self.audio.snapshot()
-                guard let text = await self.transcriber.partial(buffer, language: self.take?.settings.language ?? self.settings.language),
-                      !text.isEmpty else { continue }
-                if !Task.isCancelled {
-                    self.partialTranscript = text
-                    // Echo the words into the HUD while the key is held —
-                    // unless the user turned text echo off, which covers the
-                    // dictating-passwords case for live words too.
-                    if self.settings.liveTranscript && self.settings.echoInsertedText {
-                        self.hud.updateLiveTail(text)
-                    }
+                try? await Task.sleep(for: .milliseconds(frame < 8 * 16_000 ? 300 : 750))
+                guard let self, !Task.isCancelled, self.isRecording,
+                      self.streamPartials || (self.settings.liveTranscript && self.settings.echoInsertedText) else { return }
+                guard let buffer = self.audio.preview(after: &frame),
+                      let text = await self.transcriber.partial(buffer, language: self.take?.settings.language ?? self.settings.language),
+                      !text.isEmpty, !Task.isCancelled else { continue }
+                if self.streamPartials { self.partialTranscript = text }
+                if self.settings.liveTranscript && self.settings.echoInsertedText {
+                    self.hud.updateLiveTail(text)
                 }
             }
         }
@@ -828,8 +864,8 @@ final class AppController: ObservableObject {
         let copyAllowed = take.settings.copyToClipboard && settings.copyToClipboard
         var copied = false
         let status: DeliveryStatus
-        if take.settings.autoPaste {
-            status = await Paster.deliver(text, to: destination, isCurrent: currentTake,
+        if take.settings.autoPaste && settings.autoPaste {
+            status = await Paster.deliver(text, to: destination, isCurrent: { currentTake() && self.settings.autoPaste },
                 keepOnClipboard: copyAllowed, shouldKeep: { self.settings.copyToClipboard },
                 keepOnUnverified: true, shouldKeepUnverified: { self.settings.autoPaste },
                 onCopy: { copied = true })
@@ -856,6 +892,9 @@ final class AppController: ObservableObject {
         case .fieldUnverified:
             notice = copied ? "\(label) — copied to clipboard; this editor could not be verified. Paste manually."
                             : "\(label) ready to copy — this editor could not be verified for automatic paste. Use Copy in Review results."
+        case .unsafeField:
+            notice = copied ? "\(label) — copied to clipboard; automatic paste blocked for this field."
+                            : "\(label) ready to copy — automatic paste blocked for this field. Use Copy in Review results if you intend to copy it."
         case .accessibilityMissing:
             notice = copied ? "\(label) — copied to clipboard; automatic paste needs Accessibility. Paste manually with ⌘V."
                             : "\(label) ready to copy — OpenVoiceFlow needs Accessibility access. In System Settings → Privacy & Security → Accessibility, turn on OpenVoiceFlow; if already on, turn it off and on. Use Copy before restarting: pending results disappear when you quit."

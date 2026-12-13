@@ -6,7 +6,7 @@ struct DestinationApplication: Equatable {
     let processID: pid_t
 }
 
-enum DestinationFailure: Equatable { case targetChanged, fieldUnverified, accessibilityMissing }
+enum DestinationFailure: Equatable { case targetChanged, fieldUnverified, unsafeField, accessibilityMissing }
 
 /// Identity and capabilities only; never field values, titles or selected text.
 struct DestinationFocus {
@@ -60,6 +60,14 @@ struct DestinationAccess {
         guard AXUIElementGetPid(window, &windowPID) == .success, windowPID == pid,
               AXUIElementGetPid(field, &fieldPID) == .success, fieldPID == pid,
               let role = value(field, kAXRoleAttribute) as? String else { return nil }
+        var subroleValue: CFTypeRef?
+        let subroleResult = AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &subroleValue)
+        let subrole = subroleValue as? String
+        if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
+            return DestinationFocus(window: window, field: field, role: role, subrole: subrole,
+                editable: false, enabled: nil)
+        }
+        guard subroleResult == .success || subroleResult == .attributeUnsupported || subroleResult == .noValue else { return nil }
         var enabledValue: CFTypeRef?
         let enabledResult = AXUIElementCopyAttributeValue(field, kAXEnabledAttribute as CFString, &enabledValue)
         let enabled: Bool?
@@ -72,12 +80,13 @@ struct DestinationAccess {
         default:
             return nil // A timeout/denial is not evidence that the field is enabled.
         }
-        var subroleValue: CFTypeRef?
-        let subroleResult = AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &subroleValue)
-        guard subroleResult == .success || subroleResult == .attributeUnsupported || subroleResult == .noValue else { return nil }
+        if enabled == false {
+            return DestinationFocus(window: window, field: field, role: role, subrole: subrole,
+                editable: false, enabled: false)
+        }
         var editable = DarwinBoolean(false)
         guard AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &editable) == .success else { return nil }
-        return DestinationFocus(window: window, field: field, role: role, subrole: subroleValue as? String,
+        return DestinationFocus(window: window, field: field, role: role, subrole: subrole,
             editable: editable.boolValue, enabled: enabled)
     }, trusted: { AXIsProcessTrusted() })
 }
@@ -154,7 +163,12 @@ struct DictationDestination {
         }
         guard access.trusted() else { return (nil, .accessibilityMissing) }
         guard matchesApplication(using: access) else { return (nil, .targetChanged) }
-        guard let current, current.acceptsPaste else { return (nil, .fieldUnverified) }
+        guard let current else { return (nil, .fieldUnverified) }
+        guard current.role != "AXSecureTextField", current.subrole != "AXSecureTextField",
+              current.editable, current.enabled != false else {
+            return (nil, .unsafeField)
+        }
+        guard current.acceptsPaste else { return (nil, .fieldUnverified) }
         guard expected == nil || expected?.sameIdentity(as: current) == true else { return (nil, .targetChanged) }
         return (current, nil)
     }

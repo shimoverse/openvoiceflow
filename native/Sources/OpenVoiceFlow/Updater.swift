@@ -222,14 +222,17 @@ final class UpdaterController: ObservableObject {
     /// Runs the background check when a deadline has passed unmet, and always
     /// (re)arms the timer for the next deadline. Safe to call repeatedly.
     func runScheduledCheckIfDue(now: Date = Date()) {
-        defer { armScheduledCheck(after: now) }
+        var retryBusySession = false
+        defer { armScheduledCheck(after: now, retryBusySession: retryBusySession) }
         guard controller.updater.automaticallyChecksForUpdates else { return }
         let last = UserDefaults.standard.object(forKey: Self.lastScheduledCheckKey) as? Date
         guard UpdateSchedule.isCheckDue(now: now, lastCheck: last) else { return }
-        // Sparkle drops a background check while a session is running (for
-        // instance the launch probe above). The deadline stays unmet, so the
-        // next timer tick or wake retries rather than skipping the day.
-        guard !controller.updater.sessionInProgress else { return }
+        // Sparkle drops a background check while a session is running. Retry
+        // this unmet deadline today, without starting a second session.
+        guard !controller.updater.sessionInProgress else {
+            retryBusySession = true
+            return
+        }
         UserDefaults.standard.set(now, forKey: Self.lastScheduledCheckKey)
         // The background driver, not the probe: with automatic downloads on
         // this is the path that fetches, verifies and stages the update, and
@@ -239,15 +242,15 @@ final class UpdaterController: ObservableObject {
         controller.updater.checkForUpdatesInBackground()
     }
 
-    private func armScheduledCheck(after now: Date) {
+    private func armScheduledCheck(after now: Date, retryBusySession: Bool) {
         scheduledCheck?.invalidate()
         // A minute past the deadline, so the timer never lands a hair early and
-        // computes "not due yet".
-        let fireAt = UpdateSchedule.nextDeadline(after: now).addingTimeInterval(60)
+        // computes "not due yet". A busy Sparkle session gets a short retry.
+        let fireAt = retryBusySession ? now.addingTimeInterval(15) : UpdateSchedule.nextDeadline(after: now).addingTimeInterval(60)
         let timer = Timer(fire: fireAt, interval: 0, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.runScheduledCheckIfDue() }
         }
-        timer.tolerance = 300
+        timer.tolerance = retryBusySession ? 5 : 300
         RunLoop.main.add(timer, forMode: .common)
         scheduledCheck = timer
     }

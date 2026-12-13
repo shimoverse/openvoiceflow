@@ -2,16 +2,21 @@ import SwiftUI
 
 /// The Know-Me interview — a short, friendly Q&A that builds the local profile
 /// (ported from interview.py, kept deliberately light per the "less texty"
-/// direction). One question per screen; answers write straight into the
-/// ProfileStore and seed the dictionary. Everything stays on this Mac.
+/// direction). One question per screen; Finish saves the draft locally and
+/// seeds the dictionary. Skip leaves the saved profile unchanged.
 struct KnowMeInterview: View {
     @ObservedObject var controller: AppController
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
 
     @State private var step = 0
-    @State private var draft = Profile()
+    @State private var draft: Profile
     @State private var textField = ""
+
+    init(controller: AppController) {
+        self.controller = controller
+        _draft = State(initialValue: controller.profileStore.profile)
+    }
 
     private var dark: Bool { scheme == .dark }
     private var ink: Color { dark ? DT.inkDark : DT.inkLight }
@@ -52,7 +57,7 @@ struct KnowMeInterview: View {
                     Circle().fill(i <= step ? DT.emberWave : ink2.opacity(0.3)).frame(width: 6, height: 6)
                 }
                 Spacer()
-                Button("Skip") { finish() }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(ink2)
+                Button("Skip") { dismiss() }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(ink2)
             }
 
             let q = questions[step]

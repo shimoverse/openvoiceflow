@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.16] — 2026-12-13
+
+### Fixed
+- You can retry dictation after the microphone fails to start. Releasing a left or right shortcut while holding its partner, or losing the keyboard listener, now ends recording.
+- Turning off automatic paste during a take stops that paste. With clipboard copying off, known password, disabled and read-only fields leave the result in Review for manual Copy.
+- Checking a new cleanup model keeps the working model active until the replacement passes. Cleanup also checks for changed names at the beginning of a sentence.
+- Meetings show the correct pause, retry and playback state. The app protects externally changed meeting libraries and waits for note generation before restarting for an update.
+- Leaderboard deletion asks for confirmation and checks the server response before clearing counters. Failed requests can be retried. Local dictation history stays intact.
+- Skipping setup preserves your existing profile and no longer presents sample text as your own words. Feedback stays available if the email app cannot open. Improved label contrast and menu bar status.
+- A busy updater retries a missed daily check without waiting until tomorrow.
+
+### Performance
+- Live dictation previews use the latest eight seconds of audio. Final transcription and Retry still use the full recording. Large meeting imports copy audio in the background.
+
 ## [0.6.15] — 2026-12-09
 
 ### Fixed

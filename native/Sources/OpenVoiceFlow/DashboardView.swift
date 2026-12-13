@@ -30,8 +30,10 @@ struct DashboardView: View {
     @ObservedObject private var modelPreparation: ModelPreparationStatus
     @State private var apiKeyDraft = ""       // mirrors the Keychain key for the selected backend
     @State private var loadedAPIKey = ""     // prevents a programmatic refresh from retesting the key
+    @State private var cloudModelDraft = ""
     @FocusState private var apiKeyFocused: Bool
     @State private var showDeleteHistory = false
+    @State private var showDeleteLeaderboard = false
     @State private var leaderboardNameDraft: String
     @State private var leaderboardNameValidationError: String?
     @State private var isRefreshingLeaderboard = false
@@ -67,6 +69,7 @@ struct DashboardView: View {
         self.usageCounters = controller.usageCounters
         self.analyticsIdentity = controller.analyticsIdentity
         self._leaderboardNameDraft = State(initialValue: controller.analyticsIdentity.identity.displayName)
+        self._cloudModelDraft = State(initialValue: controller.settings.cleanupModelOverride)
     }
 
     enum Pane: String, CaseIterable {
@@ -658,7 +661,7 @@ struct DashboardView: View {
     @ViewBuilder private var firstWordsCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Moss, the one non-ember accent on the pane.
-            eyebrow("YOUR FIRST WORDS", color: DT.moss)
+            eyebrow("YOUR FIRST WORDS", color: dark ? DT.moss : DT.mossLight)
             if let first = history.firstEntry {
                 Text(first.text)
                     .font(.system(size: 15, weight: .medium))
@@ -808,7 +811,7 @@ struct DashboardView: View {
         Circle().fill(ink3).frame(width: 3, height: 3)
     }
 
-    private var ink3: Color { dark ? Color(hex: 0x6B6558) : Color(hex: 0x9A9384) }
+    private var ink3: Color { dark ? DT.ink2Dark : DT.ink2Light }
 
     /// This week, in minutes returned rather than words dictated.
     private var weekChart: some View {
@@ -1446,17 +1449,27 @@ struct DashboardView: View {
                             .frame(maxWidth: 330, alignment: .trailing)
                         }
                     }
-                    settingsRow("Delete my leaderboard data") {
-                        Button("Delete…") {
-                            Task {
-                                await analyticsClient.deleteMyData(
-                                    deviceId: analyticsIdentity.identity.deviceId,
-                                    counters: usageCounters
-                                )
-                            }
-                        }
-                        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(DT.destructive)
+                }
+                settingsRow("Delete my leaderboard data") {
+                    Button(analyticsClient.isDeleting ? "Deleting…" : "Delete…") {
+                        showDeleteLeaderboard = true
                     }
+                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(DT.destructive)
+                    .disabled(analyticsClient.isDeleting)
+                    .confirmationDialog("Delete my leaderboard data?", isPresented: $showDeleteLeaderboard, titleVisibility: .visible) {
+                        Button("Delete leaderboard data", role: .destructive) {
+                            Task { await analyticsClient.deleteMyData(controller: controller) }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This removes your leaderboard entry and resets usage counters. Your dictation history stays on this Mac. Turn off sharing to stay off the leaderboard.")
+                    }
+                }
+                if let message = analyticsClient.deletionMessage {
+                    Text(message)
+                        .font(.caption).foregroundStyle(ink2)
+                        .padding(.horizontal, 16).padding(.bottom, 9)
+                        .accessibilityLabel("Leaderboard deletion: \(message)")
                 }
                 settingsToggle("Automatic updates", isOn: autoUpdateBinding)
                 settingsRow("You're on v\(updater.appVersion)") {
@@ -1485,6 +1498,7 @@ struct DashboardView: View {
         .frame(maxWidth: 620, alignment: .leading)
         .onAppear {
             reloadAPIKeyDraft()
+            cloudModelDraft = controller.settings.cleanupModelOverride
             permissionWatch = Permission.watch { statuses in
                 permissionStatus = statuses
                 // A revoked permission is also why the key listener would be
@@ -1582,11 +1596,19 @@ struct DashboardView: View {
                     }
                 }
                 settingsRow("Model (optional)") {
-                    TextField(CleanupFactory.defaultModel(for: configuredRewriteBackend),
-                              text: cloudModelBinding)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 230)
-                        .disabled(controller.isRecording || controller.isWorking)
+                    HStack(spacing: 8) {
+                        TextField(CleanupFactory.defaultModel(for: configuredRewriteBackend),
+                                  text: cloudModelBinding)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 230)
+                            .disabled(controller.isRecording || controller.isWorking)
+                            .onSubmit { submitCloudModel() }
+                        if controller.settings.backend == configuredRewriteBackend {
+                            Button("Check model") { submitCloudModel() }
+                                .disabled(controller.cloudChecking || controller.isRecording || controller.isWorking ||
+                                          cloudModelDraft == controller.settings.cleanupModelOverride)
+                        }
+                    }
                 }
                 if controller.isRecording || controller.isWorking {
                     Text("Finish this dictation before checking a new key or model.")
@@ -1605,7 +1627,7 @@ struct DashboardView: View {
                 if let status = controller.cloudStatusMessage {
                     Text(status).font(.caption).foregroundStyle(ink2)
                 }
-                Text("Finish entering the key with Return, leave the field, or choose Check & enable. The check sends one small provider request and may consume API credits; no dictated words are sent.")
+                Text("Leaving the key field, pressing Return, or clicking Check can send a small test request that may use API credits. No dictated words are sent. A model change takes effect only after a successful check.")
                     .font(.caption).foregroundStyle(ink2)
                 if !loadedAPIKey.isEmpty {
                     Text("To remove the saved key, clear this field and press Return or leave it.")
@@ -1629,7 +1651,17 @@ struct DashboardView: View {
         guard backend.needsAPIKey, !controller.cloudChecking,
               !controller.isRecording && !controller.isWorking else { return }
         loadedAPIKey = apiKeyDraft
-        controller.provideCloudKey(apiKeyDraft, for: backend)
+        let pendingModel = controller.settings.backend == .none && cloudModelDraft != controller.settings.cleanupModelOverride
+            ? cloudModelDraft : nil
+        controller.provideCloudKey(apiKeyDraft, for: backend, modelOverride: pendingModel)
+    }
+    private func submitCloudModel() {
+        let backend = configuredRewriteBackend
+        guard backend.needsAPIKey, !controller.cloudChecking,
+              !controller.isRecording && !controller.isWorking,
+              cloudModelDraft != controller.settings.cleanupModelOverride else { return }
+        if controller.settings.backend == backend { controller.provideCloudModel(cloudModelDraft, for: backend) }
+        else { submitCloudKey() }
     }
 
     private func providerLabel(_ b: Backend) -> String {
@@ -1725,15 +1757,7 @@ struct DashboardView: View {
     }
 
     private var cloudModelBinding: Binding<String> {
-        Binding(get: { controller.settings.cleanupModelOverride }, set: { model in
-            guard !controller.isRecording && !controller.isWorking else { return }
-            guard model != controller.settings.cleanupModelOverride else { return }
-            let backend = configuredRewriteBackend
-            controller.settings.cleanupModelOverride = model
-            controller.chooseBackend(.none)
-            controller.beginCloudKeyEdit(for: backend)
-            controller.settings.save()
-        })
+        Binding(get: { cloudModelDraft }, set: { cloudModelDraft = $0 })
     }
     private var backendBinding: Binding<Backend> {
         Binding(
@@ -1742,6 +1766,7 @@ struct DashboardView: View {
                 controller.chooseBackend(b)
                 usageCounters.record(.cleanupBackendChanged)
                 reloadAPIKeyDraft()
+                cloudModelDraft = controller.settings.cleanupModelOverride
             }
         )
     }

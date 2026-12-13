@@ -41,6 +41,7 @@ struct FeedbackView: View {
     @State private var category: Category = .idea
     @State private var message = ""
     @State private var contact = ""
+    @State private var handoffFailed = false
 
     private var dark: Bool { scheme == .dark }
     private var ink: Color { dark ? DT.inkDark : DT.inkLight }
@@ -81,6 +82,15 @@ struct FeedbackView: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 13))
 
+            if handoffFailed {
+                Text("Couldn’t open your email app. Your draft is still here; try again or copy it.")
+                    .font(.system(size: 12)).foregroundStyle(DT.errorAccent)
+                Button("Copy message") {
+                    _ = Paster.copy(message)
+                }
+                    .buttonStyle(.plain).foregroundStyle(ink)
+            }
+
             Spacer(minLength: 0)
 
             HStack {
@@ -92,7 +102,9 @@ struct FeedbackView: View {
         }
         .padding(24)
         .frame(width: 480, height: 380)
-        .background(SheetOutsideClickDismissal(onOutsideClick: onDismiss))
+        .background(SheetOutsideClickDismissal(onOutsideClick: {
+            if !handoffFailed { onDismiss() }
+        }))
     }
 
     private func send() {
@@ -109,9 +121,11 @@ struct FeedbackView: View {
             URLQueryItem(name: "subject", value: "OpenVoiceFlow feedback: \(category.rawValue)"),
             URLQueryItem(name: "body", value: body),
         ]
-        if let url = components.url {
-            NSWorkspace.shared.open(url)
+        guard let url = components.url, NSWorkspace.shared.open(url) else {
+            handoffFailed = true
+            return
         }
+        handoffFailed = false
         controller.usageCounters.record(.feedbackSent)
         onDismiss()
     }

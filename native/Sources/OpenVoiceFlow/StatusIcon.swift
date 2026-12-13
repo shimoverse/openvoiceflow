@@ -153,6 +153,7 @@ final class StatusIconAnimator: ObservableObject {
     /// While a hello is playing, real state changes are recorded but not drawn
     /// until it finishes — the wave is a one-shot and shouldn't be cut off.
     private var helloTask: Task<Void, Never>?
+    private var afterHello: StatusIconState = .idle
 
     /// Three amplitude swells, 700 ms apart, then back to whatever the app is
     /// actually doing. Plays once, on first launch only (the caller owns that
@@ -161,13 +162,13 @@ final class StatusIconAnimator: ObservableObject {
     func playHello() {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         guard helloTask == nil else { return }
-        let resumeState = state
+        afterHello = state
         timer?.invalidate()
         state = .hello
         start = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.state == .hello else { return }
                 let t = CGFloat(Date().timeIntervalSince(self.start))
                 self.image = StatusIconRenderer.image(for: .hello, t: t)
             }
@@ -181,14 +182,17 @@ final class StatusIconAnimator: ObservableObject {
             self.timer?.invalidate()
             self.timer = nil
             self.state = .hello  // force set() past its equality guard
-            self.set(resumeState == .hello ? .idle : resumeState)
+            self.set(self.afterHello == .hello ? .idle : self.afterHello)
         }
     }
 
     func set(_ state: StatusIconState) {
         guard state != self.state else { return }
         // A hello in flight wins; the new state lands when it ends.
-        guard helloTask == nil else { return }
+        guard helloTask == nil else {
+            afterHello = state
+            return
+        }
         self.state = state
         timer?.invalidate()
         timer = nil

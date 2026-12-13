@@ -13,6 +13,8 @@ def test_update_relaunch_waits_for_unacknowledged_results():
         "historyStore.historyLoadFailed || historyStore.historyWriteFailed || "
         "historyStore.storageFailed"
     ) in controller
+    assert "controller.meetingStore.notesGenerationID != nil" in app
+    assert "controller.analyticsClient.isDeleting" in app
     assert "waitingForResultReview = needsResultReview()" in updater
     assert 'Text("Update waiting for a result")' in app
     assert 'Button("Review results to finish update")' in dashboard

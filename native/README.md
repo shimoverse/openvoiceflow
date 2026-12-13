@@ -1,6 +1,6 @@
 # OpenVoiceFlow — native macOS app
 
-**Status: shipping.** This is the app users run (v0.5.x, signed + notarized,
+**Status: shipping.** This is the app users run (v0.6.x, signed + notarized,
 auto-updating via Sparkle). It replaced the legacy Python app at 0.4.0.
 
 - Swift 5.10 / SwiftUI, no storyboards

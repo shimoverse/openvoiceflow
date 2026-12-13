@@ -79,7 +79,7 @@ import ApplicationServices
         let readOnly = DictationDestination.captureEvent().captureFocusedFieldAtStart().validatedAtRelease()
         let beforeReadOnly = NSPasteboard.general.changeCount
         let blockedReadOnly = await Paster.deliver("MUST NOT PASTE", to: readOnly, isCurrent: { true })
-        guard blockedReadOnly == .fieldUnverified, richText.string == "Synthetic rich editor paste.",
+        guard blockedReadOnly == .unsafeField, richText.string == "Synthetic rich editor paste.",
               NSPasteboard.general.changeCount == beforeReadOnly else {
             print("FAIL: read-only NSTextView was treated as an editable target; status=\(blockedReadOnly)"); return
         }
@@ -123,7 +123,7 @@ import ApplicationServices
         await focus(secure)
         let secretTarget = DictationDestination.captureEvent().captureFocusedFieldAtStart().validatedAtRelease()
         let blockedSecure = await Paster.deliver("MUST NOT PASTE", to: secretTarget, isCurrent: { true })
-        guard blockedSecure == .fieldUnverified, secure.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
+        guard blockedSecure == .unsafeField, secure.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
             print("FAIL: secure field was not blocked; status=\(blockedSecure)"); return
         }
         print("PASS REAL-MAC: empty NSSecureTextField rejected; no secure content read or entered")

@@ -118,7 +118,9 @@ import Foundation
         legacy.removeValue(forKey: "onDeviceRewrite")
         try JSONSerialization.data(withJSONObject: legacy).write(to: file, options: .atomic)
         let loaded = Settings.load()
-        precondition(loaded.backend == .onDevice && !loaded.shareAnalytics)
+        precondition(loaded.backend == .onDevice && !loaded.shareAnalytics &&
+                     loaded.cleanupModelOverride == "synthetic-model",
+                     "saved model override must survive Settings.load without changing privacy choices")
         let normalized = try Data(contentsOf: file)
         let downgraded: OldSettings
         do { downgraded = try JSONDecoder().decode(OldSettings.self, from: normalized) }

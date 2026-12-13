@@ -45,6 +45,14 @@ dependencies = "import AppKit\n" + declaration((SOURCES / "HotkeyEngine.swift").
 dependencies += "\n" + declaration((SOURCES / "RewriteRouting.swift").read_text(), "enum RewriteMode:")
 dependencies += "\nfinal class PreferenceController {\n"
 dependencies += "let electronAccessibility: ElectronAccessibilityPrewarmer\n"
+dependencies += """
+var isRecording = false
+final class HUD {
+    var tail = "synthetic words"
+    func updateLiveTail(_ text: String) { tail = text }
+}
+let hud = HUD()
+""" + "\n"
 dependencies += "var preserveActiveTakeDuringCloudTransition = false\nfunc invalidateDictation() {}\n"
 dependencies += observer
 dependencies += "\ninit(settings: Settings, warmer: ElectronAccessibilityPrewarmer) {\n"
@@ -77,6 +85,11 @@ import AppKit
                     trusted: { true }, request: { _ in requests += 1; return .success }),
                     notifications: NotificationCenter(), enqueue: { jobs.append($0) })
                 let controller = PreferenceController(settings: restored, warmer: warmer)
+                controller.isRecording = true
+                controller.settings.echoInsertedText = false
+                precondition(controller.hud.tail.isEmpty, "hiding the preview must clear live words immediately")
+                controller.isRecording = false
+                controller.settings.echoInsertedText = restored.echoInsertedText
                 for job in jobs { job() }; jobs.removeAll()
                 precondition(requests == (paste && prepare ? 1 : 0), "startup must require BOTH settings")
                 _ = controller

@@ -276,8 +276,10 @@ import AVFoundation
         var unproductive = store.meetings
         unproductive[unproductive.count - 1].transcript = "Hi everyone. Thanks."
         unproductive[unproductive.count - 1].generatedNotes = "Previously saved notes"
-        try JSONEncoder().encode(unproductive).write(to: library.appendingPathComponent("meetings.json"))
-        let emptyResultStore = MeetingStore(directory: library)
+        let emptyResultLibrary = root.appendingPathComponent("empty-result-library")
+        try FileManager.default.createDirectory(at: emptyResultLibrary, withIntermediateDirectories: true)
+        try JSONEncoder().encode(unproductive).write(to: emptyResultLibrary.appendingPathComponent("meetings.json"))
+        let emptyResultStore = MeetingStore(directory: emptyResultLibrary)
         do { try await emptyResultStore.generateNotes(for: empty, condense: { _ in "" }); fatalError("empty notes silently succeeded") }
         catch { }
         check(emptyResultStore.notesFailureID == empty.id && emptyResultStore.notesError?.contains("No meaningful notes") == true &&
@@ -320,6 +322,8 @@ import AVFoundation
               "pause released meeting capture guard")
         let before = store.recordedDuration
         for _ in 0..<10 { try recorder.append(buffer) }
+        try await Task.sleep(for: .milliseconds(600))
+        check(store.transcriptionStatus?.hasPrefix("Paused") == true, "live reader overwrote the pause message")
         check(store.recordedDuration == before, "paused store appended private audio")
         await store.stopRecording()
         check(!store.isRecording && !store.isPaused && store.activeMeetingID == nil &&
@@ -481,6 +485,7 @@ import AVFoundation
         check(FileManager.default.fileExists(atPath: store.audioURL(for: failed).path), "failure deleted audio")
         try await store.transcribe(failed, using: { _ in "retry" })
         check(store.meetings[0].transcript.contains("retry"), "post-stop retry failed")
+        check(store.transcriptionStatus == nil, "retry left the earlier failure on screen")
         // A slow in-flight model call cannot be duplicated or write into the next take.
         try await store.startRecording(using: { _ in
             try await Task.sleep(for: .milliseconds(200))
@@ -579,7 +584,85 @@ import AVFoundation
         check(consumed == saved.length, "CAF minimum read lost or duplicated frames")
     }
 
+    @MainActor private static func indexWriteSafety(in root: URL) async throws {
+        let source = root.appendingPathComponent("index-source.wav")
+        try wav(seconds: 1).write(to: source)
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+        for path in ["update", "delete", "import", "transcribe", "notes", "start", "stop"] {
+            for damage in ["changed", "malformed", "dangling-symlink", "unreadable"] {
+                let library = root.appendingPathComponent("index-\(path)-\(damage)")
+                try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+                let index = library.appendingPathComponent("meetings.json")
+                let entry = MeetingRecord(id: UUID(), title: "Original", createdAt: Date(), duration: 1,
+                                          transcript: "Cedar garden watering is planned for Friday.", notes: "Original note",
+                                          audioFilename: "source.wav")
+                try FileManager.default.copyItem(at: source, to: library.appendingPathComponent("source.wav"))
+                try JSONEncoder().encode([entry]).write(to: index)
+                let store = MeetingStore(directory: library)
+                check(store.meetings == [entry], "index safety fixture failed to load")
+                if path == "stop" { try await store.startRecording(using: { _ in "" }, feeding: format) }
+                let newer = try JSONEncoder().encode([entry, MeetingRecord(id: UUID(), title: "External",
+                    createdAt: Date(), duration: 0, transcript: "", notes: "", audioFilename: "external.wav")])
+                let external = damage == "malformed" ? Data("{damaged".utf8) : newer
+                if damage == "dangling-symlink" || damage == "unreadable" {
+                    try FileManager.default.removeItem(at: index)
+                    if damage == "unreadable" {
+                        try FileManager.default.createDirectory(at: index, withIntermediateDirectories: false)
+                    } else {
+                        try FileManager.default.createSymbolicLink(at: index, withDestinationURL:
+                            library.appendingPathComponent("absent.json"))
+                    }
+                } else { try external.write(to: index) }
+                var rejected = false
+                do {
+                    switch path {
+                    case "update":
+                        var edited = entry; edited.title = "Edited"; try store.update(edited)
+                    case "delete": try store.delete(entry)
+                    case "import": _ = try await store.importAudio(source)
+                    case "transcribe": try await store.transcribe(entry, using: { _ in "Different words" })
+                    case "notes": try await store.generateNotes(for: entry, condense: { _ in "Different notes" })
+                    case "start": try await store.startRecording(using: { _ in "" }, feeding: format)
+                    case "stop": await store.stopRecording()
+                    default: fatalError("unknown index path")
+                    }
+                } catch { rejected = true }
+                if path == "stop" { rejected = store.errorMessage != nil }
+                check(rejected, "\(path) accepted a \(damage) meeting index")
+                check(store.meetings.first?.title == entry.title && store.meetings.count == (path == "stop" ? 2 : 1),
+                      "\(path) mutated in-memory meetings after \(damage)")
+                if damage == "dangling-symlink" {
+                    check((try? FileManager.default.destinationOfSymbolicLink(atPath: index.path)) != nil,
+                          "\(path) replaced the dangling index symlink")
+                } else if damage == "unreadable" {
+                    var isDirectory: ObjCBool = false
+                    check(FileManager.default.fileExists(atPath: index.path, isDirectory: &isDirectory) && isDirectory.boolValue,
+                          "\(path) replaced an unreadable index directory")
+                } else {
+                    let actual = try Data(contentsOf: index)
+                    check(actual == external, "\(path) replaced \(damage) index bytes")
+                }
+                check(path == "notes" ? store.notesError != nil : store.errorMessage != nil,
+                      "\(path) hid \(damage) index recovery failure")
+                check(FileManager.default.fileExists(atPath: library.appendingPathComponent("source.wav").path),
+                      "\(path) deleted recoverable audio")
+            }
+        }
+        let library = root.appendingPathComponent("index-initial-dangling")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        let index = library.appendingPathComponent("meetings.json")
+        try FileManager.default.createSymbolicLink(at: index, withDestinationURL: library.appendingPathComponent("absent.json"))
+        let store = MeetingStore(directory: library)
+        check(store.errorMessage != nil, "initial dangling index was mistaken for a new empty library")
+        do { _ = try await store.importAudio(source); fatalError("loaded dangling index allowed an import") }
+        catch { }
+        check((try? FileManager.default.destinationOfSymbolicLink(atPath: index.path)) != nil,
+              "initial dangling index was replaced")
+        print("meeting index changed/malformed/symlink/unreadable write paths passed")
+    }
+
     @MainActor private static func run(in root: URL) async throws {
+        try await indexWriteSafety(in: root)
         try await pausedDeadline(in: root)
         try await emptyRetryPreservesCommittedText(in: root)
         try pauseAndResume(in: root)
@@ -615,6 +698,10 @@ import AVFoundation
         let copiedBytes = try Data(contentsOf: savedAudio)
         check(copiedBytes == bytes, "import did not preserve audio bytes")
 
+        var mismatched = imported
+        mismatched.audioFilename = "meetings.json"
+        do { try store.delete(mismatched); fatalError("mismatched audio accepted") } catch {}
+        check(MeetingStore(directory: library).meetings == [imported], "bad delete removed meeting data")
         var edited = imported
         edited.title = "Edited meeting"
         edited.notes = "Keep these notes"

@@ -5,7 +5,7 @@ import SwiftUI
 enum DT {
     // MARK: accents (identical in both themes unless noted)
     static let emberDark = Color(hex: 0xE8974E)   // accent on dark surfaces
-    static let emberLight = Color(hex: 0xB4661F)  // accent on light surfaces (4.6:1)
+    static let emberLight = Color(hex: 0xA75E1C)  // accent on light surfaces; white labels ≥4.5:1
     static let emberWave = Color(hex: 0xC97B35)   // brand/active mid-tone
     static let moss = Color(hex: 0x7FAF8A)        // success / PRIVATE badges (dark)
     static let mossLight = Color(hex: 0x4E7A58)
@@ -33,7 +33,7 @@ enum DT {
     static let inkDark = Color(hex: 0xEAE6DD)
     static let inkLight = Color(hex: 0x26221B)
     static let ink2Dark = Color(hex: 0x96907F)
-    static let ink2Light = Color(hex: 0x847D6E)
+    static let ink2Light = Color(hex: 0x716B60)
 
     // MARK: radii (design "Radii: 6 control · 10 card · 16 window · capsule h/2")
     static let rControl: CGFloat = 6

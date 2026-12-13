@@ -75,7 +75,7 @@ __COPY_PROTOCOLS__
         NSPasteboard.general.changeCount+=1
     }
 }
-enum DeliveryStatus { case copyAvailable, targetChanged, fieldUnverified, accessibilityMissing, pasteDispatched }
+enum DeliveryStatus { case copyAvailable, targetChanged, fieldUnverified, unsafeField, accessibilityMissing, pasteDispatched }
 struct DictationDestination { let appName: String; let clipboardVersion: Int }
 struct FixtureSettings {
     var autoPaste=true; var copyToClipboard=false; var shareAnalytics=true
@@ -130,9 +130,9 @@ final class HUD {
     var producedRaw:(id:UUID,text:String)?
     var lastError:String?; var lastTranscript:String?; var partialTranscript:String?
     __METHODS__
-    func probe(_ text:String="synthetic text") async -> UUID {
+    func probe(_ text:String="synthetic text", captured:FixtureSettings?=nil) async -> UUID {
         let id=lifecycle.begin()
-        await deliver(text,take:Take(id:id,settings:settings),destination:DictationDestination(appName:"Synthetic browser",clipboardVersion:NSPasteboard.general.changeCount),label:"Raw transcript")
+        await deliver(text,take:Take(id:id,settings:captured ?? settings),destination:DictationDestination(appName:"Synthetic browser",clipboardVersion:NSPasteboard.general.changeCount),label:"Raw transcript")
         return id
     }
 }
@@ -195,6 +195,25 @@ final class HUD {
                 unavailable.lifecycle.pending[0].completed && unavailable.lifecycle.pending[0].notice.contains("copied to clipboard") &&
                 unavailable.lifecycle.pending[0].notice.contains("editor") && !unavailable.lifecycle.pending[0].notice.contains("paste dispatched"),
                 "unverified editor must copy and complete even with ordinary clipboard retention off, without claiming insertion")
+        let disabled=AppController()
+        let captured=disabled.settings
+        disabled.settings.autoPaste=false
+        Paster.result = .pasteDispatched
+        _ = await disabled.probe("do not paste", captured:captured)
+        require(disabled.historyStore.rows.isEmpty && !disabled.lifecycle.pending[0].completed,
+                "switching off automatic paste before delivery must leave text for manual review")
+        let unsafe=AppController(); Paster.result = .unsafeField
+        _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("protected user copy",forType:.string)
+        let unsafeWrites=NSPasteboard.general.writes
+        _ = await unsafe.probe("synthetic secure-field dictation")
+        require(NSPasteboard.general.text=="protected user copy" && NSPasteboard.general.writes==unsafeWrites &&
+                unsafe.historyStore.rows.isEmpty && unsafe.lifecycle.pending.count==1 &&
+                !unsafe.lifecycle.pending[0].completed && unsafe.lifecycle.pending[0].notice.contains("Copy"),
+                "known unsafe focus must not automatically copy or complete with Copy off")
+        unsafe.copyPending(unsafe.lifecycle.pending[0])
+        require(NSPasteboard.general.text=="synthetic secure-field dictation" &&
+                unsafe.historyStore.rows==["synthetic secure-field dictation"],
+                "explicit Review Copy must remain available for known unsafe focus")
         let changedClipboard=AppController(); Paster.result = .fieldUnverified
         _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("newer user copy",forType:.string)
         NSPasteboard.general.onSnapshot={ NSPasteboard.general.changeCount+=1 }

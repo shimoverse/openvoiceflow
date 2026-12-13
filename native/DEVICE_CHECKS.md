@@ -37,6 +37,7 @@ a release verified — they cover everything a compile can't.
    current one within a check cycle, and the update must apply and relaunch.
 8. **Paste across apps** — dictate into TextEdit, a browser text field, and a
    terminal; clipboard contents must be restored afterwards.
+   - In a synthetic window, verify default mode rejects secure or changed fields. Enable Paste at cursor and repeat with synthetic text only. Confirm the current field, including NSSecureTextField, accepts ⌘V, the clipboard is restored, and the History entry appears once. An app switch must still block paste.
 9. **Menu-bar squeeze** — on a crowded bar (or a notched laptop), confirm the
    dashboard Home banner appears when the icon is hidden and disappears when
    it's visible again.

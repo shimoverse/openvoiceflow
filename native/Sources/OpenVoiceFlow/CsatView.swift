@@ -162,7 +162,7 @@ struct CsatView: View {
                 } label: {
                     Text(stage == .sending ? "Sending…" : "Send")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(dark ? DT.inkLight : .white)
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .background(Capsule().fill(accent))
                 }

@@ -3,12 +3,13 @@ import ApplicationServices
 import CoreGraphics
 
 enum DeliveryStatus: Equatable {
-    case pasteDispatched, copyAvailable, targetChanged, fieldUnverified, accessibilityMissing
+    case pasteDispatched, copyAvailable, targetChanged, fieldUnverified, unsafeField, accessibilityMissing
 
     init(_ failure: DestinationFailure) {
         switch failure {
         case .targetChanged: self = .targetChanged
         case .fieldUnverified: self = .fieldUnverified
+        case .unsafeField: self = .unsafeField
         case .accessibilityMissing: self = .accessibilityMissing
         }
     }

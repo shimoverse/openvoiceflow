@@ -80,6 +80,7 @@ def test_check_model_missing(monkeypatch, tmp_path) -> None:
 
 def test_check_api_key_no_key(monkeypatch) -> None:
     from voiceflow import doctor
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     config = {"llm_backend": "openrouter", "openrouter_api_key": ""}
     result = doctor.check_api_key(config)
     assert result.status == doctor.Status.FAIL

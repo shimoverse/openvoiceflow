@@ -81,7 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         UpdaterController.shared.isBusy = { [weak controller] in
             guard let controller else { return false }
-            return controller.needsResultReviewBeforeUpdate || controller.isRecording || controller.isWorking || controller.meetingOperation || controller.meetingStore.isRecording || controller.meetingStore.isTranscribing || controller.meetingStore.isFinalizing
+            return controller.needsResultReviewBeforeUpdate || controller.isRecording || controller.isWorking ||
+                controller.meetingOperation || controller.meetingStore.isRecording || controller.meetingStore.isTranscribing ||
+                controller.meetingStore.isFinalizing || controller.meetingStore.notesGenerationID != nil ||
+                controller.analyticsClient.isDeleting
         }
         #if DEBUG
         let forceOnboarding = ProcessInfo.processInfo.arguments.contains("-ovf-force-onboarding")
@@ -172,12 +175,8 @@ private struct RewriteRecoveryPanelHost: View {
                             canCheck: !controller.isRecording && !controller.isWorking,
                             onCheck: { key, model in
             guard !controller.isRecording && !controller.isWorking else { return }
-            if let model, model != controller.settings.cleanupModelOverride {
-                controller.settings.cleanupModelOverride = model
-                controller.settings.save()
-            }
-            if let key { controller.provideCloudKey(key, for: issue.backend) }
-            else { controller.chooseBackend(issue.backend) }
+            if let key { controller.provideCloudKey(key, for: issue.backend, modelOverride: model) }
+            else { controller.chooseBackend(issue.backend, modelOverride: model) }
         }, onDismiss: onDismiss)
     }
 }

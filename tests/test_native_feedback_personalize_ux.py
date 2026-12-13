@@ -37,7 +37,9 @@ def test_feedback_sheet_dismisses_when_the_user_clicks_outside_it() -> None:
     feedback = source("FeedbackView.swift")
     dismissal = source("SheetOutsideClickDismissal.swift")
 
-    assert ".background(SheetOutsideClickDismissal(onOutsideClick: onDismiss))" in feedback
+    # Ordinary parent clicks still dismiss. A failed mail handoff must preserve the draft.
+    assert ".background(SheetOutsideClickDismissal(onOutsideClick: {" in feedback
+    assert "if !handoffFailed { onDismiss() }" in feedback
     assert "NSEvent.addLocalMonitorForEvents" in dismissal
     assert ".leftMouseDown, .rightMouseDown, .otherMouseDown" in dismissal
     assert "let parentWindow = sheetWindow.sheetParent" in dismissal

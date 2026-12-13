@@ -3,6 +3,14 @@ import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+private final class MeetingPlaybackDelegate: NSObject, AVAudioPlayerDelegate {
+    var didFinish: ((AVAudioPlayer) -> Void)?
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        didFinish?(player)
+    }
+}
+
 /// A local meeting library. Recording and transcription enter through AppController
 /// so they cannot overlap dictation or another model job.
 struct MeetingsView: View {
@@ -30,6 +38,7 @@ struct MeetingsView: View {
 
     @State private var player: AVAudioPlayer?
     @State private var playingID: UUID?
+    @State private var playbackDelegate: MeetingPlaybackDelegate?
 
     init(controller: AppController, store: MeetingStore) {
         self.controller = controller
@@ -62,7 +71,10 @@ struct MeetingsView: View {
             .background(dark ? DT.winDark : DT.winLight)
         }
         .foregroundStyle(ink)
-        .onAppear { reconcileSelection() }
+        .onAppear {
+            reconcileSelection()
+            if let message = store.errorMessage { alertMessage = message }
+        }
         .onDisappear { persistDrafts(); stopPlayback() }
         .onChange(of: selectedID) { previous, _ in
             if let previous, let record = store.meetings.first(where: { $0.id == previous }), hasChanges(record) {
@@ -652,10 +664,22 @@ struct MeetingsView: View {
         stopPlayback()
         do {
             let audio = try AVAudioPlayer(contentsOf: store.audioURL(for: meeting))
+            let delegate = MeetingPlaybackDelegate()
+            delegate.didFinish = { [self] finished in
+                DispatchQueue.main.async { [self] in
+                    guard player === finished else { return }
+                    player = nil
+                    playingID = nil
+                    playbackDelegate?.didFinish = nil
+                    playbackDelegate = nil
+                }
+            }
+            audio.delegate = delegate
             guard audio.play() else {
                 alertMessage = "Unable to play this audio file."
                 return
             }
+            playbackDelegate = delegate
             player = audio
             playingID = meeting.id
         } catch {
@@ -664,6 +688,8 @@ struct MeetingsView: View {
     }
 
     private func stopPlayback() {
+        playbackDelegate?.didFinish = nil
+        playbackDelegate = nil
         player?.stop()
         player = nil
         playingID = nil

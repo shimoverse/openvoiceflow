@@ -6,7 +6,7 @@ struct DestinationApplication: Equatable {
     let processID: pid_t
 }
 
-enum DestinationFailure: Equatable { case targetChanged, fieldUnverified, accessibilityMissing }
+enum DestinationFailure: Equatable { case targetChanged, fieldUnverified, unsafeField, accessibilityMissing }
 
 /// Identity and capabilities only; never field values, titles or selected text.
 struct DestinationFocus {
@@ -33,10 +33,13 @@ struct DestinationAccess {
     let frontmost: () -> DestinationApplication?
     let focused: (pid_t) -> DestinationFocus?
     let trusted: () -> Bool
+    static let cursorPasteKey = "pasteAtCursor"
+    let pasteAtCursor: () -> Bool
 
     init(frontmost: @escaping () -> DestinationApplication?, focused: @escaping (pid_t) -> DestinationFocus?,
-         trusted: @escaping () -> Bool = { true }) {
+         trusted: @escaping () -> Bool = { true }, pasteAtCursor: @escaping () -> Bool = { false }) {
         self.frontmost = frontmost; self.focused = focused; self.trusted = trusted
+        self.pasteAtCursor = pasteAtCursor
     }
 
     static let live = DestinationAccess(frontmost: {
@@ -60,6 +63,14 @@ struct DestinationAccess {
         guard AXUIElementGetPid(window, &windowPID) == .success, windowPID == pid,
               AXUIElementGetPid(field, &fieldPID) == .success, fieldPID == pid,
               let role = value(field, kAXRoleAttribute) as? String else { return nil }
+        var subroleValue: CFTypeRef?
+        let subroleResult = AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &subroleValue)
+        let subrole = subroleValue as? String
+        if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
+            return DestinationFocus(window: window, field: field, role: role, subrole: subrole,
+                editable: false, enabled: nil)
+        }
+        guard subroleResult == .success || subroleResult == .attributeUnsupported || subroleResult == .noValue else { return nil }
         var enabledValue: CFTypeRef?
         let enabledResult = AXUIElementCopyAttributeValue(field, kAXEnabledAttribute as CFString, &enabledValue)
         let enabled: Bool?
@@ -72,14 +83,17 @@ struct DestinationAccess {
         default:
             return nil // A timeout/denial is not evidence that the field is enabled.
         }
-        var subroleValue: CFTypeRef?
-        let subroleResult = AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &subroleValue)
-        guard subroleResult == .success || subroleResult == .attributeUnsupported || subroleResult == .noValue else { return nil }
+        if enabled == false {
+            return DestinationFocus(window: window, field: field, role: role, subrole: subrole,
+                editable: false, enabled: false)
+        }
         var editable = DarwinBoolean(false)
         guard AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &editable) == .success else { return nil }
-        return DestinationFocus(window: window, field: field, role: role, subrole: subroleValue as? String,
+        return DestinationFocus(window: window, field: field, role: role, subrole: subrole,
             editable: editable.boolValue, enabled: enabled)
-    }, trusted: { AXIsProcessTrusted() })
+    }, trusted: { AXIsProcessTrusted() }, pasteAtCursor: {
+        UserDefaults.standard.bool(forKey: DestinationAccess.cursorPasteKey)
+    })
 }
 
 /// App identity is captured on Fn-down. Field identity is acquired at accepted
@@ -92,7 +106,9 @@ struct DictationDestination {
     let clipboardVersion: Int
     private let focus: DestinationFocus?
     private let release: ReleaseCheck
-    private enum ReleaseCheck: Equatable { case unchecked, matched, failed(DestinationFailure) }
+    private enum ReleaseCheck: Equatable {
+        case unchecked, matched, cursorStarted, cursorReleased, failed(DestinationFailure)
+    }
 
     init(bundleID: String?, processID: pid_t, appName: String, clipboardVersion: Int) {
         self.init(bundleID: bundleID, processID: processID, appName: appName,
@@ -114,6 +130,14 @@ struct DictationDestination {
     }
     func captureFocusedFieldAtStart(using access: DestinationAccess = .live) -> Self {
         guard release == .unchecked, focus == nil else { return self }
+        // Cursor mode delegates field selection to the app's normal Paste
+        // command. Never query field metadata or values in this mode.
+        if access.pasteAtCursor(), bundleID != "app.openvoiceflow" {
+            if let failure = cursorFailure(using: access) {
+                return replacing(focus: nil, release: .failed(failure))
+            }
+            return replacing(focus: nil, release: .cursorStarted)
+        }
         let (current, failure) = inspect(using: access, matching: nil)
         guard let current else { return replacing(focus: nil, release: .failed(failure ?? .fieldUnverified)) }
         return replacing(focus: current, release: .unchecked)
@@ -122,6 +146,12 @@ struct DictationDestination {
     /// later must not resurrect a take already known to have lost its target.
     func validatedAtRelease(using access: DestinationAccess = .live) -> Self {
         if case .failed = release { return self }
+        if release == .cursorStarted {
+            if let failure = cursorFailure(using: access) {
+                return replacing(focus: nil, release: .failed(failure))
+            }
+            return replacing(focus: nil, release: .cursorReleased)
+        }
         let (_, failure) = inspect(using: access, matching: focus)
         if let failure { return replacing(focus: focus, release: .failed(failure)) }
         return replacing(focus: focus, release: .matched)
@@ -135,8 +165,17 @@ struct DictationDestination {
     func deliveryFailure(using access: DestinationAccess = .live) -> DestinationFailure? {
         guard access.trusted() else { return .accessibilityMissing }
         if case .failed(let failure) = release { return failure }
+        if release == .cursorReleased { return cursorFailure(using: access) }
+        if release == .cursorStarted { return .targetChanged }
         guard release == .matched, let focus else { return .fieldUnverified }
         return inspect(using: access, matching: focus).1
+    }
+    /// Called at start, release, and both sides of the temporary clipboard
+    /// write. Never promote an ordinary take or retry to cursor mode later.
+    private func cursorFailure(using access: DestinationAccess) -> DestinationFailure? {
+        guard access.trusted() else { return .accessibilityMissing }
+        guard access.pasteAtCursor(), matchesApplication(using: access) else { return .targetChanged }
+        return nil
     }
     private func inspect(using access: DestinationAccess, matching expected: DestinationFocus?) -> (DestinationFocus?, DestinationFailure?) {
         guard access.trusted() else { return (nil, .accessibilityMissing) }
@@ -154,7 +193,12 @@ struct DictationDestination {
         }
         guard access.trusted() else { return (nil, .accessibilityMissing) }
         guard matchesApplication(using: access) else { return (nil, .targetChanged) }
-        guard let current, current.acceptsPaste else { return (nil, .fieldUnverified) }
+        guard let current else { return (nil, .fieldUnverified) }
+        guard current.role != "AXSecureTextField", current.subrole != "AXSecureTextField",
+              current.editable, current.enabled != false else {
+            return (nil, .unsafeField)
+        }
+        guard current.acceptsPaste else { return (nil, .fieldUnverified) }
         guard expected == nil || expected?.sameIdentity(as: current) == true else { return (nil, .targetChanged) }
         return (current, nil)
     }

@@ -145,9 +145,9 @@ import ApplicationServices
             DestinationFocus(window: window, field: field, role: "AXTextArea", subrole: nil, editable: true, enabled: false)
         ] {
             focus = rejected
-            precondition(ready.deliveryFailure(using: destinationAccess) == .fieldUnverified)
+            precondition(ready.deliveryFailure(using: destinationAccess) == .unsafeField)
             precondition(event().captureFocusedFieldAtStart(using: destinationAccess).validatedAtRelease(using: destinationAccess)
-                .deliveryFailure(using: destinationAccess) == .fieldUnverified)
+                .deliveryFailure(using: destinationAccess) == .unsafeField)
         }
         focus = DestinationFocus(window: window, field: AXUIElementCreateApplication(7502), role: "AXTextArea", subrole: nil, editable: true, enabled: true)
         precondition(ready.deliveryFailure(using: destinationAccess) == .targetChanged)

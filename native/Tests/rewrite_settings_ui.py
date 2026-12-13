@@ -39,6 +39,7 @@ members = "\n".join(
         "@ViewBuilder private var cleanupCard:",
         "private var configuredRewriteBackend:",
         "private func submitCloudKey(",
+        "private func submitCloudModel(",
         "private func providerLabel(",
         "private var backendBinding:",
         "private var cloudModelBinding:",
@@ -49,9 +50,9 @@ providers = next(line.strip() for line in text.splitlines() if "static let clean
 assert "controller.provideCloudKey(" in members and "controller.beginCloudKeyEdit(" in members, (
     "Settings must validate a completed key instead of only storing every keystroke"
 )
-assert "guard !controller.isRecording && !controller.isWorking else { return }" in member(
-    "private var cloudModelBinding:"
-), "model edits must not discard an active take before the controller can reject a recheck"
+assert "!controller.isRecording && !controller.isWorking" in member(
+    "private func submitCloudModel("
+), "model submission must not discard an active take"
 assert members.count(".disabled(controller.isRecording || controller.isWorking)") >= 2, (
     "key and model inputs must be unavailable during active dictation"
 )
@@ -74,7 +75,8 @@ import ApplicationServices
     func chooseBackend(_ backend: Backend) { settings.backend = backend }
     func setRewriteMode(_ mode: RewriteMode, for id: String?) {}
     func beginCloudKeyEdit(for backend: Backend) { settings.backend = .none; settings.pausedCloudBackend = backend }
-    func provideCloudKey(_ key: String, for backend: Backend) { validationCalls += 1 }
+    func provideCloudKey(_ key: String, for backend: Backend, modelOverride: String? = nil) { validationCalls += 1 }
+    func provideCloudModel(_ model: String, for backend: Backend) { validationCalls += 1 }
 }
 struct FixtureCounters {
     enum Event { case cleanupBackendChanged }
@@ -84,6 +86,7 @@ struct SettingsProbe: View {
     @ObservedObject var controller: FixtureController
     @State private var apiKeyDraft = ""
     @State private var loadedAPIKey = ""
+    @State private var cloudModelDraft = ""
     @FocusState private var apiKeyFocused: Bool
     let usageCounters = FixtureCounters()
     var ink2: Color { .secondary }

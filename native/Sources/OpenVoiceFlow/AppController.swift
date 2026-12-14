@@ -159,7 +159,10 @@ final class AppController: ObservableObject {
         hud.show(.result(tail: "Copied — paste manually"),
                  autoHideAfter: HUDPresentationPolicy.dwell(for: .routineReceipt))
     }
-    func dismissPending(_ id: UUID) { lifecycle.removePending(id) }
+    func dismissPending(_ id: UUID) {
+        if pasteLastID == id { pasteLastID = nil }
+        lifecycle.removePending(id)
+    }
 
     /// An update may relaunch only after session-only speech is acknowledged.
     /// A completed take also needs review when its local store is uncertain.
@@ -434,6 +437,12 @@ final class AppController: ObservableObject {
     var wordsToday: Int { historyStore.wordsToday }
 
     private let log = Logger(subsystem: "app.openvoiceflow", category: "controller")
+    @Published private(set) var pasteShortcut = PasteShortcut(
+        rawValue: UserDefaults.standard.string(forKey: PasteShortcut.preference) ?? "") ?? .off
+    @Published private(set) var shortcutWarning: String?
+    private let pasteRegistration = PasteShortcutRegistration()
+    private(set) var replaying = false
+    private var pasteLastID: UUID?
     private let hotkey: HotkeyEngine
     private let audio = AudioCapture()
     private let transcriber: Transcriber
@@ -495,7 +504,9 @@ final class AppController: ObservableObject {
         self.settings = settings
         self.hotkey = HotkeyEngine(hotkey: settings.hotkey)
         self.transcriber = Transcriber(model: settings.whisperModel)
-        historyStore.onDailyWordsCleared = { [weak analyticsClient] in
+        pasteRegistration.onPress = { [weak self] in self?.requestLastPaste() }
+        historyStore.onDailyWordsCleared = { [weak self, weak analyticsClient] in
+            self?.pasteLastID = nil
             analyticsClient?.historyCleared()
         }
         electronAccessibility.setEnabled(settings.autoPaste && settings.prepareVSCodeAccessibility)
@@ -578,6 +589,7 @@ final class AppController: ObservableObject {
     /// (missing Accessibility/Input Monitoring) so the UI can surface it.
     @discardableResult
     func startListening() -> Bool {
+        defer { refreshPasteShortcut() }
         hotkey.hotkey = settings.hotkey
         guard hotkey.start() else {
             isListening = false
@@ -590,6 +602,7 @@ final class AppController: ObservableObject {
     }
 
     func stopListening() {
+        pasteRegistration.stop()
         hotkey.stop()
         invalidateDictation()
         isListening = false
@@ -611,6 +624,64 @@ final class AppController: ObservableObject {
         resumeTask?.cancel()
         pausedUntil = nil
         _ = startListening()
+    }
+
+    func setPasteShortcut(_ value: PasteShortcut) {
+        pasteShortcut = value
+        UserDefaults.standard.set(value.rawValue, forKey: PasteShortcut.preference)
+        refreshPasteShortcut()
+    }
+
+    private func refreshPasteShortcut() {
+        shortcutWarning = pasteRegistration.configure(
+            isListening && settings.didOnboard ? pasteShortcut : .off, hotkey: settings.hotkey)
+    }
+
+    private func requestLastPaste() {
+        guard isListening, !streamPartials, !isWorking, !isRecording, !replaying else { return }
+        guard let id = pasteLastID, lifecycle.isCurrent(id),
+              let result = lifecycle.pending.first(where: { $0.id == id }) else {
+            hud.show(.result(tail: "No recent dictation. Dictate first or open History."),
+                     autoHideAfter: HUDPresentationPolicy.dwell(for: .copyRequired))
+            return
+        }
+        // Capture the new application and clipboard at the user's shortcut.
+        // Never use the original recording's target or read old History.
+        let target = DictationDestination.captureEvent()
+        let choice = pasteShortcut
+        replaying = true
+        Task { @MainActor in
+            defer { replaying = false }
+            await pasteLast(result, to: target, shortcut: choice)
+        }
+    }
+
+    private func pasteLast(_ result: DictationLifecycle.Pending, to target: DictationDestination,
+                           shortcut: PasteShortcut) async {
+        let valid = {
+            self.isListening && !self.isRecording && !self.isWorking && !self.streamPartials &&
+            self.pasteShortcut == shortcut && shortcut != .off && self.pasteLastID == result.id &&
+            self.lifecycle.isCurrent(result.id) && !Task.isCancelled
+        }
+        guard valid() else { return }
+        let destination = target.captureFocusedFieldAtStart().validatedAtRelease()
+        // No automatic Copy or editor fallback here. Always restore a temporary
+        // paste, even if ordinary dictation is configured to leave a copy.
+        let status = await Paster.deliver(result.text, to: destination, isCurrent: valid)
+        if status == .pasteDispatched {
+            completePending(result.id, updateTranscript: valid())
+        }
+        guard valid() else { return }
+        let notice: String
+        switch status {
+        case .pasteDispatched: notice = "Last dictation sent"
+        case .accessibilityMissing: notice = "Allow Accessibility to paste"
+        case .targetChanged: notice = "Focus changed. Try the shortcut again."
+        case .fieldUnverified, .unsafeField: notice = "Select an editable field or use Review results."
+        case .copyAvailable: notice = "Paste unavailable. Try again or use Review results."
+        }
+        hud.show(.result(tail: notice), autoHideAfter: HUDPresentationPolicy.dwell(
+            for: status == .pasteDispatched ? .routineReceipt : .copyRequired))
     }
 
     func updateHotkey(_ newHotkey: Hotkey) {
@@ -908,23 +979,25 @@ final class AppController: ObservableObject {
         guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
         let currentTake = { self.lifecycle.isCurrent(take.id) && !Task.isCancelled }
         let copyAllowed = take.settings.copyToClipboard && settings.copyToClipboard
+        // With recovery enabled an unknown editor can wait for an explicit
+        // shortcut. Never trade the user's clipboard for an implicit Copy.
+        let implicitCopy = pasteShortcut == .off
         var copied = false
         let status: DeliveryStatus
         if take.settings.autoPaste && settings.autoPaste {
             status = await Paster.deliver(text, to: destination, isCurrent: { currentTake() && self.settings.autoPaste },
                 keepOnClipboard: copyAllowed, shouldKeep: { self.settings.copyToClipboard },
-                keepOnUnverified: true, shouldKeepUnverified: { self.settings.autoPaste },
+                keepOnUnverified: implicitCopy, shouldKeepUnverified: { self.settings.autoPaste && self.pasteShortcut == .off },
                 onCopy: { copied = true })
         } else { status = .copyAvailable }
-        // An unverifiable editor gets a copy even with ordinary clipboard
-        // retention off, so the finished text is usable without opening Review.
         // Never replace a newer copy made since Fn-down; failed writes and
         // superseded takes remain available in Review results.
-        let editorRecoveryCopy = take.settings.autoPaste && settings.autoPaste && status == .fieldUnverified
+        let editorRecoveryCopy = implicitCopy && pasteShortcut == .off &&
+            take.settings.autoPaste && settings.autoPaste && status == .fieldUnverified
         if (copyAllowed || editorRecoveryCopy) && !copied && status != .pasteDispatched {
             copied = Paster.copy(text, expectedClipboard: destination.clipboardVersion,
                 isCurrent: { currentTake() && (self.settings.copyToClipboard ||
-                    (editorRecoveryCopy && self.settings.autoPaste)) })
+                    (editorRecoveryCopy && self.settings.autoPaste && self.pasteShortcut == .off)) })
         }
         let notice: String
         switch status {
@@ -950,6 +1023,7 @@ final class AppController: ObservableObject {
         // another take starts during the clipboard wait. Neither proves insertion.
         guard current || status == .pasteDispatched || copied else { return }
         lifecycle.recover(text, operation: take.id, notice: notice, appName: destination.appName)
+        if current && !streamPartials { pasteLastID = take.id }
         if status == .pasteDispatched || copied { completePending(take.id, updateTranscript: current) }
         guard current else { return }
         producedRaw = nil

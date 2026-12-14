@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.18] — 2026-12-13
+
+### Added
+- **Paste last dictation** in **Settings → Dictation**. Choose ⌘⇧V or ⌃⌥V, click where you want your latest finished text, and press the shortcut. It works across apps without another recording, AI request or duplicate History entry. It is off by default. While enabled and listening, the chosen shortcut takes precedence over other uses such as Paste Without Formatting.
+- **⌘V stays unchanged.** The shortcut temporarily uses the clipboard and restores it after paste unless you copied something newer. With the shortcut enabled and **Copy finished dictation to clipboard** off, an unverified editor now leaves the result in Review instead of replacing your clipboard.
+
 ## [0.6.17] — 2026-12-13
 
 ### Added

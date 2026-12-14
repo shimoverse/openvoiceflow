@@ -68,7 +68,10 @@ struct PasteboardWriteResult { let written: Bool; let ownership: Int }
     var changeCount: Int { NSPasteboard.general.changeCount }
     func snapshot() -> [[NSPasteboard.PasteboardType: Data]]? {
         var saved: [[NSPasteboard.PasteboardType: Data]] = []
-        for item in NSPasteboard.general.pasteboardItems ?? [] {
+        guard let items = NSPasteboard.general.pasteboardItems else {
+            return NSPasteboard.general.types?.isEmpty == false ? nil : []
+        }
+        for item in items {
             guard !item.types.isEmpty else { return nil }
             var values: [NSPasteboard.PasteboardType: Data] = [:]
             for type in item.types {

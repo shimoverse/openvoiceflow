@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         UpdaterController.shared.isBusy = { [weak controller] in
             guard let controller else { return false }
-            return controller.needsResultReviewBeforeUpdate || controller.isRecording || controller.isWorking ||
+            return controller.needsResultReviewBeforeUpdate || controller.isRecording || controller.isWorking || controller.replaying ||
                 controller.meetingOperation || controller.meetingStore.isRecording || controller.meetingStore.isTranscribing ||
                 controller.meetingStore.isFinalizing || controller.meetingStore.notesGenerationID != nil ||
                 controller.analyticsClient.isDeleting

@@ -9,5 +9,6 @@ swiftc "$root"/native/Sources/OpenVoiceFlow/{Paster,DictationDestination,Dictati
 swiftc "$root"/native/Sources/OpenVoiceFlow/{DictationDestination,ElectronAccessibilityPrewarmer}.swift "$root/native/Tests/ElectronAccessibilityContracts.swift" -o "$root/.build/rewrite-contracts/electron-accessibility"
 "$root/.build/rewrite-contracts/electron-accessibility"
 python3 "$root/native/Tests/vscode_preparation_contract.py"
+python3 "$root/native/Tests/paste_last_contract.py"
 swiftc "$root"/native/Sources/OpenVoiceFlow/{Paster,DictationDestination}.swift "$root/native/Tests/ExplicitCopyContracts.swift" -o "$root/.build/rewrite-contracts/explicit-copy"
 "$root/.build/rewrite-contracts/explicit-copy"

@@ -125,6 +125,10 @@ final class HUD {
 @MainActor final class AppController {
     struct Take { let id:UUID; let settings:FixtureSettings }
     var settings=FixtureSettings()
+    enum FixtureShortcut { case off, commandShiftV }
+    var pasteShortcut=FixtureShortcut.off
+    var pasteLastID:UUID?
+    var streamPartials=false
     var lifecycle=DictationLifecycle()
     let historyStore=History(); let usageCounters=Counters(); let analyticsClient=Analytics(); let hud=HUD()
     var producedRaw:(id:UUID,text:String)?

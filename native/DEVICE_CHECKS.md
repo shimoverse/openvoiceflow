@@ -48,3 +48,7 @@ a release verified — they cover everything a compile can't.
 - Test with generated phrases and an isolated receiver first. Confirm partial corrections replace earlier drafts, no partial is pasted, release sends the final short packet and only one result reaches History. Disconnect and confirm full local recovery. Retry stays on the Mac.
 - For a live test use an authorized Meta Model API key and a test audio budget. Verify key checking sends no audio, automatic language detection, optional English/Hindi hints, ending a take online and offline, and switching to local mode during a take. Measure release to paste separately from optional text cleanup.
 - Never dictate real secrets. A password field does not prevent streaming an enabled take to Meta.
+
+## Paste last dictation
+
+Use generated text and an isolated destination. Leave automatic Copy off. Copy a sample with formatting, dictate, then choose a different field and press the configured shortcut. Check that only the final text is dispatched once, ⌘V still pastes the original sample and History records one entry. Repeat for both shortcuts. With Off, confirm the receiving app handles its normal shortcut. Dismiss the result and confirm it cannot be pasted again. Verify a new copy during the clipboard wait wins.

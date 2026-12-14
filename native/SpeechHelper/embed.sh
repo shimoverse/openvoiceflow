@@ -16,6 +16,12 @@ if [[ "${CODE_SIGNING_ALLOWED:-YES}" == "YES" ]]; then
   identity="${EXPANDED_CODE_SIGN_IDENTITY:--}"
   args=(--options runtime)
   if [[ "$identity" != "-" ]]; then args+=(--timestamp); fi
+  # Xcode copies its Swift compatibility runtime even in unsigned builds.
+  # Sign nested code first, then seal and validate the complete helper.
+  for library in "$dest"/Contents/Frameworks/*.dylib; do
+    [[ -f "$library" ]] || continue
+    codesign --force "${args[@]}" --sign "$identity" "$library"
+  done
   codesign --force "${args[@]}" --sign "$identity" "$dest"
-  codesign --verify --strict "$dest"
+  codesign --verify --deep --strict "$dest"
 fi

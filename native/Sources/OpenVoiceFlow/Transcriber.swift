@@ -189,7 +189,14 @@ actor Transcriber {
         // have replaced it with a newer load that must not be evicted.
         defer { if loadToken == token { loadTask = nil } }
 
-        let loaded = try await task.value
+        // Only the caller that started this load owns its cancellation.
+        // An isolated Large v3 candidate never receives setModel on a switch.
+        let loaded = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        try Task.checkCancellation()
         // A setModel that raced this load already cancelled the task; this
         // guard covers the narrow window where the swap lands between the
         // last await and here — a stale model must never become `kit`.

@@ -1437,6 +1437,10 @@ struct DashboardView: View {
             }
 
             settingsCard("TRANSCRIPTION — ON THIS MAC") {
+                if controller.muse.consent != nil || controller.router.consent != nil {
+                    Text("Cloud speech is enabled. For local dictation, select On this Mac under Speech provider.")
+                        .font(.callout).foregroundStyle(ink2).padding(.horizontal, 16).padding(.top, 8)
+                }
                 settingsRow("Speech engine") {
                     Button("Compare models") { guide = LocalModel(rawValue: controller.settings.whisperModel) ?? .turbo }
                         .buttonStyle(.plain).foregroundStyle(DT.emberLight)

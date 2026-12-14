@@ -157,6 +157,7 @@ jobs:
       - name: Update-check lifecycle contracts
         run: |
           bash native/scripts/test-update-check-status.sh
+          bash native/scripts/test-dashboard-window.sh --policy-only
           python3 native/Tests/update_pending_result_contract.py
       - name: Non-blocking dictation HUD contracts
         run: bash native/scripts/test-hud-interaction.sh

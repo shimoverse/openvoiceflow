@@ -70,6 +70,7 @@ struct FirstWordsPayoff {
 /// failure details expose the actual error rather than guessing its cause.
 struct OnboardingView: View {
     @ObservedObject var controller: AppController
+    let showDashboard: () -> Void
     @State private var step = 0
     @State private var granted: [Permission: Bool] = [:]
     @State private var downloadDone = false
@@ -167,8 +168,7 @@ struct OnboardingView: View {
                 // Land somewhere, not nowhere: a menu-bar app whose onboarding
                 // just closed leaves a desktop with no visible change. The
                 // dashboard is the room they were just promised.
-                NotificationCenter.default.post(name: .ovfOpenDashboard, object: nil)
-                NSApp.activate(ignoringOtherApps: true)
+                showDashboard()
             }
         }
     }

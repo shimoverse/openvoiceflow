@@ -89,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return controller.needsResultReviewBeforeUpdate || controller.isRecording || controller.isWorking || controller.replaying ||
                 controller.meetingOperation || controller.meetingStore.isRecording || controller.meetingStore.isTranscribing ||
                 controller.meetingStore.isFinalizing || controller.meetingStore.notesGenerationID != nil ||
-                controller.analyticsClient.isDeleting
+                controller.modelPreparation.preparing || controller.analyticsClient.isDeleting
         }
         #if DEBUG
         let forceOnboarding = ProcessInfo.processInfo.arguments.contains("-ovf-force-onboarding")

@@ -32,6 +32,130 @@ def run_swift(source):
             raise AssertionError(result.stdout + result.stderr)
 
 
+class OnboardingModelContracts(unittest.TestCase):
+    def test_first_install_recommendation_and_live_preview(self):
+        models = (ONBOARDING.parent / "LocalModel.swift").read_text()
+        run_swift(models + """
+func pick(_ free: Int64, arm: Bool = true, helper: Bool = true,
+          language: String = "en", mixed: Bool = false) -> LocalModel {
+    OnboardingModelPolicy.recommended(appleSilicon: arm, helperAvailable: helper,
+                                      availableBytes: free, language: language, mixed: mixed)
+}
+let enough: Int64 = 6_000_000_000
+precondition(pick(enough) == .parakeet)
+precondition(pick(enough, arm: false) == .small)
+precondition(pick(enough, helper: false) == .turbo)
+precondition(pick(enough, mixed: true) == .turbo)
+precondition(pick(enough - 1) == .turbo && pick(5_000_000_000) == .turbo)
+precondition(pick(4_999_999_999) == .small && pick(0) == .small)
+for language in LocalModel.parakeet.codes! {
+    precondition(pick(enough, language: language) == .parakeet)
+}
+for language in ["", "hi", "en+hi", "ur", "zh", "auto"] {
+    precondition(pick(enough, language: language) == .turbo)
+}
+for model in LocalModel.allCases {
+    precondition(model.showsLivePreview == [.turbo, .large, .small, .medium, .tiny].contains(model))
+}
+""")
+
+    def test_resumed_setup_explicit_download_retry_and_superseded_choice(self):
+        source = ONBOARDING.read_text()
+        models = (ONBOARDING.parent / "LocalModel.swift").read_text()
+        phase = extract_block(source, "enum SetupPhase")
+        step = source.split("private struct KnowMeDownloadStep:", 1)[1]
+        actions = step[step.index("    private func appear()"):step.index("    /// Answers are written")]
+        # Run the real picker actions with a controlled preparation and readiness boundary.
+        run_swift(models + phase + '''
+enum LocalSpeechError: Error { case failed }
+enum Transcriber { typealias DownloadProgressObserver = @Sendable (Int64, Int64) -> Void }
+@MainActor final class Controller {
+    struct Settings { var whisperModel = "base.en"; var language = "en" }
+    struct Tools { var mixed = false }
+    struct Profile { var name = "" }
+    struct Store { var profile = Profile() }
+    var settings = Settings(), tools = Tools(), profileStore = Store()
+    var modelSelectionGeneration = 0
+    var downloads = 0, ready = false, interrupt = false
+    func selectModel(_ id: String) async throws -> Int {
+        try Task.checkCancellation()
+        settings.whisperModel = id
+        modelSelectionGeneration += 1
+        return modelSelectionGeneration
+    }
+    func isModelReady(_ id: String, generation: Int) async -> Bool {
+        ready && id == settings.whisperModel && generation == modelSelectionGeneration
+    }
+    func prepareOnboardingChoice(_ model: LocalModel,
+        progress: Transcriber.DownloadProgressObserver) async throws -> Int {
+        downloads += 1
+        if interrupt { throw CancellationError() }
+        progress(1, 1)
+        return try await selectModel(model.id)
+    }
+    func prepareModelForOnboarding(_ id: String, generation: Int,
+        progress: Transcriber.DownloadProgressObserver) async throws {
+        downloads += 1
+        progress(1, 1)
+    }
+}
+@MainActor final class Meter {
+    func update(received: Int64, expected: Int64) {}
+    func beginOptimizing() {}
+    func complete() {}
+    func reset() {}
+}
+@MainActor final class Setup {
+    let controller = Controller(), meter = Meter()
+    var phase = SetupPhase.checking, recommended = LocalModel.small
+    var hydrated = false, showDetail = false, name = ""
+    var selected: String?, failureDetail: String?
+    var generation = 0, fraction = 0.0
+    var pending: Task<Void, Never>?
+''' + actions + '''
+    func check() async {
+        for saved in ["base.en", "legacy-model"] + LocalModel.allCases.map({ $0.id }) {
+            controller.settings.whisperModel = saved
+            appear()
+            await pending?.value
+            precondition(selected == saved && phase == .choose && controller.downloads == 0)
+        }
+        controller.ready = true
+        appear()
+        await pending?.value
+        precondition(phase == .ready && controller.downloads == 0)
+        choose(LocalModel.parakeet.id)
+        precondition(phase == .choose && controller.downloads == 0)
+        let old = controller.settings.whisperModel
+        controller.interrupt = true
+        phase = .preparing
+        startDownload(LocalModel.parakeet.id)
+        await pending?.value
+        precondition(phase == .failed && failureDetail != nil && controller.settings.whisperModel == old)
+        controller.interrupt = false
+        phase = .preparing
+        startDownload(LocalModel.parakeet.id)
+        await pending?.value
+        precondition(phase == .ready && controller.settings.whisperModel == LocalModel.parakeet.id)
+        controller.ready = false
+        choose(LocalModel.turbo.id)
+        phase = .preparing
+        startDownload(LocalModel.turbo.id)
+        await pending?.value
+        precondition(phase == .failed, "transfer without readiness must offer retry")
+        phase = .preparing
+        startDownload(LocalModel.small.id)
+        let obsolete = pending
+        choose(LocalModel.medium.id)
+        await obsolete?.value
+        precondition(selected == LocalModel.medium.id && phase == .choose)
+        precondition(controller.settings.whisperModel == LocalModel.turbo.id)
+    }
+}
+await Setup().check()
+''')
+
+
 class OnboardingPayoffContracts(unittest.TestCase):
     def test_skip_empty_and_recognition_have_consistent_visible_and_spoken_attribution(self):
         source = ONBOARDING.read_text()

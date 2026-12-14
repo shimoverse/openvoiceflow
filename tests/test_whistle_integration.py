@@ -153,13 +153,18 @@ def test_arm64_only_vendor_binary_fails_closed_on_other_macs():
     assert "Apple Silicon" in engine
 
 
-def test_whisper_choices_and_recommended_default_remain_in_onboarding_and_menu():
+def test_explicit_parakeet_setup_preserves_whisper_choices_and_restored_models():
     onboarding = (ROOT / "OnboardingView.swift").read_text()
     menu = (ROOT / "OpenVoiceFlowApp.swift").read_text()
     for model in ["tiny", "small", "medium", "large-v3-v20240930"]:
         assert f'("{model}",' in onboarding
         assert f'("{model}",' in menu
-    assert 'return (appleSilicon && roomy) ? "large-v3-v20240930" : "small"' in onboarding
+    assert "if recommended == .parakeet" in onboarding
+    assert "choose(controller.settings.whisperModel)" in onboarding
+    assert 'pill("Download & use") { setupPhase = .preparing }' in onboarding
+    assert "controller.prepareOnboardingChoice(choice, progress: progress)" in onboarding
+    assert "Release the key to see your words." in onboarding
+    assert "controller.streamPartials = true" in onboarding  # Keeps cloud speech off in setup.
     assert "controller.modelPreparation.choose(model.id, controller: controller)" in menu
 
 

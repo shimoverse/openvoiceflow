@@ -31,11 +31,13 @@ import Foundation
         let directory = support.appendingPathComponent("OpenVoiceFlow")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appendingPathComponent("settings.json")
+        precondition(Settings.load().isNewInstall)
         var settings = Settings()
         settings.shareAnalytics = true
         settings.language = "synthetic-language"
         settings.save()
         precondition(Settings.load().shareAnalytics)
+        precondition(!Settings.load().isNewInstall)
         let before = try Data(contentsOf: file)
         // A write-denied app directory leaves a valid, readable settings file.
         try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
@@ -43,7 +45,8 @@ import Foundation
         precondition(!FileManager.default.isWritableFile(atPath: directory.path), "fixture directory remains writable")
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
         settings.shareAnalytics = false
-        settings.save()
+        precondition(settings.save())
+        precondition(!settings.save(requiringSettingsWrite: true), "Opt-out alone cannot confirm a model switch")
         let unchanged = try Data(contentsOf: file)
         precondition(unchanged == before, "fixture must block the primary settings write")
         let after = Settings.load()

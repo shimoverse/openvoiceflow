@@ -28,6 +28,11 @@ struct DashboardView: View {
     @State private var showInterview = false
     @State private var showFeedback = false
     @State private var showShare = false
+    @StateObject private var discovery = DiscoveryState()
+    @State private var showNews = false
+    @State private var showParakeetOffer = false
+    @State private var offeredThisActivation = false
+    @State private var discoveryTarget: DiscoveryItem?
     @ObservedObject private var modelPreparation: ModelPreparationStatus
     @State private var apiKeyDraft = ""       // mirrors the Keychain key for the selected backend
     @State private var loadedAPIKey = ""     // prevents a programmatic refresh from retesting the key
@@ -155,6 +160,21 @@ struct DashboardView: View {
                 ConfettiBurst(startedAt: confettiStartedAt)
             }
         }
+        .sheet(isPresented: $showParakeetOffer) {
+            ParakeetOfferView(canSwitch: controller.parakeetOfferContext().canSwitch,
+                              accept: tryParakeet, decline: keepWhisper)
+                .onAppear {
+                    guard NSApp.isActive, controller.parakeetOfferContext().canSwitch else {
+                        showParakeetOffer = false
+                        return
+                    }
+                    offeredThisActivation = true
+                    if discovery.recordOfferShown() { controller.recordDiscovery(.offerShown) }
+                }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            if !showParakeetOffer { offeredThisActivation = false }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .csatCelebrate)) { _ in
             // Celebration is not worth a motion trigger.
             guard !reduceMotion else { return }
@@ -164,6 +184,8 @@ struct DashboardView: View {
         .onChange(of: controller.showModelGuide, initial: true) { _, requested in
             guard requested else { return }
             controller.showModelGuide = false
+            showParakeetOffer = false
+            showNews = false
             pane = .settings
             guide = LocalModel(rawValue: controller.settings.whisperModel) ?? .turbo
         }
@@ -225,7 +247,22 @@ struct DashboardView: View {
     private func offerCsatIfDue() {
         guard !showCsat, NSApp.isActive,
               NSApp.keyWindow?.isVisible == true,
-              NSApp.keyWindow?.title == "OpenVoiceFlow" else { return }
+              NSApp.keyWindow?.title == "OpenVoiceFlow",
+              NSApp.keyWindow?.attachedSheet == nil, NSApp.modalWindow == nil,
+              !showParakeetOffer, !offeredThisActivation, !showNews, guide == nil,
+              !showInterview, !showFeedback, !showShare, !showDeleteHistory,
+              editingEntry == nil, deletingEntry == nil, !showDeleteLeaderboard,
+              !analyticsPersistenceError, !controller.showModelGuide,
+              controller.settings.didOnboard, !controller.settings.settingsLoadFailed,
+              !controller.streamPartials, !modelPreparation.preparing, !updater.isBusy(),
+              !NSApp.windows.contains(where: { $0.isVisible && $0.title == "Welcome to OpenVoiceFlow" })
+        else { return }
+        // The upgrade recommendation takes priority over the rating card.
+        // Neither prompt can open a dashboard or interrupt a take.
+        if pane == .home, discovery.shouldOffer(controller.parakeetOfferContext()) {
+            showParakeetOffer = true
+            return
+        }
         // The old aggregate count proves an accepted response; an old
         // next-prompt date alone could be a dismissal. Persist migration once.
         if controller.settings.csatSubmittedAt == nil,
@@ -263,6 +300,56 @@ struct DashboardView: View {
         }
     }
 
+    private func keepWhisper() {
+        showParakeetOffer = false
+        discovery.markRead(.parakeet)
+        controller.recordDiscovery(.offerDeclined)
+    }
+
+    private func tryParakeet() {
+        guard controller.parakeetOfferContext().canSwitch else { return }
+        showParakeetOffer = false
+        discovery.markRead(.parakeet)
+        controller.recordDiscovery(.offerAccepted)
+        pane = .settings
+        discoveryTarget = .parakeet
+        controller.modelPreparation.choose(LocalModel.parakeet.id, controller: controller, fromOffer: true)
+    }
+
+    private var newsBell: some View {
+        DiscoveryBell(discovery: discovery, presented: $showNews,
+                      opened: { controller.recordDiscovery(.bellOpened) },
+                      expanded: { item in
+                          if item.version == nil { controller.recordDiscovery(.tipOpened) }
+                          else { controller.recordDiscovery(.itemOpened) }
+                      },
+                      navigate: openDiscoveryItem,
+                      markedAll: { controller.recordDiscovery(.markAllRead) })
+    }
+
+    private func openDiscoveryItem(_ item: DiscoveryItem) {
+        switch item {
+        case .compare, .parakeet:
+            controller.recordDiscovery(.modelsOpened)
+            pane = .settings
+            discoveryTarget = .compare
+        case .paste:
+            controller.recordDiscovery(.pasteOpened)
+            pane = .settings
+            discoveryTarget = .paste
+        case .dictionary:
+            controller.recordDiscovery(.dictionaryOpened)
+            personalizeTab = .dictionary
+            pane = .personalize
+            discoveryTarget = .dictionary
+        case .performance:
+            controller.recordDiscovery(.performanceOpened)
+            pane = .home
+            discoveryTarget = .performance
+        case .relaunch: break
+        }
+    }
+
     // MARK: sidebar (212 pt, dot + label rows)
 
     private var sidebar: some View {
@@ -270,6 +357,8 @@ struct DashboardView: View {
             HStack(spacing: 8) {
                 RingGlyph(size: 22)
                 Text("OpenVoiceFlow").font(.system(size: 13, weight: .bold)).foregroundStyle(ink)
+                Spacer(minLength: 0)
+                newsBell
             }
             .padding(.bottom, 14)
             .padding(.top, 34)  // room for traffic lights
@@ -284,6 +373,16 @@ struct DashboardView: View {
                             .font(.system(size: 13, weight: pane == item ? .semibold : .regular))
                             .foregroundStyle(ink)
                         Spacer()
+                        if item == .personalize, dictionary.entries.isEmpty, discovery.isUnread(.dictionary) {
+                            Image(systemName: "lightbulb")
+                                .foregroundStyle(ink2)
+                                .help("Add names and tricky spellings to your Dictionary. See the bell for tips.")
+                        }
+                        if item == .settings, controller.pasteShortcut == .off, discovery.isUnread(.paste) {
+                            Image(systemName: "lightbulb")
+                                .foregroundStyle(ink2)
+                                .help("Choose a shortcut for Paste last dictation. See the bell for tips.")
+                        }
                     }
                     .padding(.vertical, 7)
                     .padding(.horizontal, 10)
@@ -433,18 +532,31 @@ struct DashboardView: View {
                 MeetingsView(controller: controller, store: controller.meetingStore)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        switch pane {
-                        case .home: home
-                        case .history: historyPane
-                        case .meetings: EmptyView()
-                        case .personalize: personalizePane
-                        case .settings: settingsPane
-                        case .leaderboard: leaderboardPane
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            switch pane {
+                            case .home: home
+                            case .history: historyPane
+                            case .meetings: EmptyView()
+                            case .personalize: personalizePane
+                            case .settings: settingsPane
+                            case .leaderboard: leaderboardPane
+                            }
                         }
+                        .padding(.bottom, 30)
                     }
-                    .padding(.bottom, 30)
+                    .task(id: discoveryTarget) {
+                        guard let target = discoveryTarget else { return }
+                        // Let the destination pane attach its cards before scrolling.
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        proxy.scrollTo(target == .compare ? .parakeet : target, anchor: .top)
+                        if target == .compare {
+                            guide = LocalModel(rawValue: controller.settings.whisperModel) ?? .turbo
+                        }
+                        discoveryTarget = nil
+                    }
                 }
             }
         }
@@ -517,6 +629,8 @@ struct DashboardView: View {
             }
 
             PerformanceCard(tools: controller.tools)
+                .id(DiscoveryItem.performance)
+                .help("Time from releasing the shortcut until text is ready, before paste.")
             weekChart
 
             HomeCardRow(minimumHeight: 214, rightWidth: nil) {
@@ -1107,6 +1221,7 @@ struct DashboardView: View {
     @ViewBuilder private var personalizePane: some View {
         VStack(alignment: .leading, spacing: 16) {
             paneTitle("Personalize", personalizeTab.caption)
+                .id(DiscoveryItem.dictionary)
             personalizeTabBar
             personalizeCard
         }
@@ -1410,6 +1525,7 @@ struct DashboardView: View {
                     }
                     .labelsHidden().pickerStyle(.menu).frame(width: 140)
                 }
+                .id(DiscoveryItem.paste)
                 Text("Press the shortcut in any app to paste your latest dictation again. ⌘V stays unchanged. ⌘⇧V replaces Paste Without Formatting in some apps while listening. Choose Off to release the shortcut.")
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
@@ -1481,7 +1597,7 @@ struct DashboardView: View {
                         if modelPreparation.canRetry {
                             Button("Try again") {
                                 if let target = modelPreparation.target, target != controller.settings.whisperModel {
-                                    modelPreparation.choose(target, controller: controller)
+                                    modelPreparation.retry(controller: controller)
                                 } else {
                                     modelPreparation.choose(controller.settings.whisperModel, controller: controller)
                                 }
@@ -1506,6 +1622,7 @@ struct DashboardView: View {
                     }
                 }
             }
+            .id(DiscoveryItem.parakeet)
 
             cleanupCard
 

@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         UpdaterController.shared.isBusy = { [weak controller] in
             guard let controller else { return false }
-            return controller.needsResultReviewBeforeUpdate || controller.isRecording || controller.isWorking ||
+            return controller.needsResultReviewBeforeUpdate || controller.isRecording || controller.isWorking || controller.replaying ||
                 controller.meetingOperation || controller.meetingStore.isRecording || controller.meetingStore.isTranscribing ||
                 controller.meetingStore.isFinalizing || controller.meetingStore.notesGenerationID != nil ||
                 controller.analyticsClient.isDeleting
@@ -249,6 +249,8 @@ private struct MenuContent: View {
             Button("Turn On Dictation") { _ = controller.startListening() }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
         }
+        Toggle("Private dictation", isOn: Binding(get: { controller.privateMode }, set: controller.setPrivateMode))
+            .disabled(controller.isWorking || controller.isRecording || controller.replaying)
         Button(controller.isPaused ? "Resume" : "Pause for 1 hour") {
             controller.isPaused ? controller.resume() : controller.pause()
         }

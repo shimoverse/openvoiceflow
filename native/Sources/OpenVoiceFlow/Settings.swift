@@ -314,6 +314,8 @@ enum Keychain {
     }
 
     // A speech provider must never inherit the key of a text cleanup provider.
+    static var routerSpeechKey: String? { key(account: "openrouter.speech") }
+    static func setRouterSpeechKey(_ key: String?) -> Bool { setKey(key, account: "openrouter.speech") }
     static var museKey: String? { key(account: "meta.voice.transcribe") }
     static func setMuseKey(_ key: String?) -> Bool { setKey(key, account: "meta.voice.transcribe") }
 

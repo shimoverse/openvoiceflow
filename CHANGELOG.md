@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.3] — 2026-12-13
+
+### Fixed
+- **Clear feedback after Install and Relaunch.** Starting with your next update from 0.8.3, you’ll see when OpenVoiceFlow is restarting. If a recording or other work is in progress, the app explains what’s waiting and restarts automatically when it finishes.
+- **Faster restarts after a recording.** You can start an update while you work. OpenVoiceFlow checks again within half a second after you finish. If a restart takes longer than expected, you’ll see how to finish the update.
+
 ## [0.8.2] — 2026-12-13
 
 ### Fixed

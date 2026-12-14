@@ -131,18 +131,14 @@ final class UpdaterController: ObservableObject {
     }
     var hasCheckedForUpdates: Bool { status.result == .current }
 
-    /// Asked before an automatic install relaunches the app. Set by the app at
-    /// launch to "a dictation is in progress"; a relaunch mid-take would lose
-    /// the take, so the install waits for a quiet moment instead.
-    var isBusy: () -> Bool = { false }
+    let relaunch = UpdateRelaunch()
+    private let progressPanel = UpdateProgressPanel()
+    @Published private(set) var progress: UpdateProgress?
+    func isBusy() -> Bool { relaunch.activeWork() != nil }
 
-    /// The install handler Sparkle handed over for a downloaded, verified
-    /// update, held until `isBusy` clears. Sparkle allows calling it more than
-    /// once, but one relaunch is all that is wanted, so it is cleared on use.
-    private var pendingInstall: (() -> Void)?
-    private var pendingInstallRetry: Timer?
-    private var postponedRelaunch: (() -> Void)?
-    private var postponedRelaunchRetry: Timer?
+    func showUpdateProgress() {
+        if let progress { progressPanel.show(progress) }
+    }
 
     /// Fires at the next 3 PM Pacific deadline (UpdateSchedule).
     private var scheduledCheck: Timer?
@@ -173,27 +169,37 @@ final class UpdaterController: ObservableObject {
             self.saveSuccessfulCheck()
         }
         probe.onAborted = { [weak self] expectedNoUpdate, userCanceled in
+            self?.relaunch.reset()
             self?.status.aborted(expectedNoUpdate: expectedNoUpdate, userCanceled: userCanceled)
         }
         probe.onFinished = { [weak self] errorOccurred in
+            self?.relaunch.reset()
             self?.status.finished(errorOccurred: errorOccurred)
             self?.loadedFreshAppcast = false
         }
-        probe.onReadyToInstall = { [weak self] item, install in
+        relaunch.onChange = { [weak self] progress, automatic in
             guard let self else { return }
-            self.pendingInstall = {
+            let first = self.progress == nil
+            self.progress = progress
+            if first, let progress, !automatic {
+                // Sparkle consumes the Install and Relaunch click once. Retire
+                // its spent button, leaving the actual installer in charge.
+                self.controller.userDriver.dismissUpdateInstallation()
+                self.progressPanel.show(progress)
+            } else {
+                self.progressPanel.update(progress)
+            }
+        }
+        probe.onReadyToInstall = { [weak self] item, install in
+            self?.relaunch.stageAutomatic {
                 if !NSApp.isActive {
                     DashboardLaunch.markBackgroundInstall(build: item.versionString)
                 }
                 install()
             }
-            self.installPendingUpdateWhenIdle()
         }
         probe.onPostponeRelaunch = { [weak self] continueInstall in
-            guard let self, self.isBusy() else { return false }
-            self.postponedRelaunch = continueInstall
-            self.resumeRelaunchWhenIdle()
-            return true
+            self?.relaunch.shouldPostpone(continueInstall) ?? false
         }
         // Honor the user's saved preference for automatic updates.
         apply(automatic: Settings.load().automaticUpdates)
@@ -258,40 +264,7 @@ final class UpdaterController: ObservableObject {
         scheduledCheck = timer
     }
 
-    // MARK: Automatic install
-
-    /// Installs the staged update the moment nothing would be lost by a
-    /// relaunch; while a dictation is in flight, polls until it is not.
-    private func installPendingUpdateWhenIdle() {
-        pendingInstallRetry?.invalidate()
-        pendingInstallRetry = nil
-        guard let install = pendingInstall else { return }
-        guard !isBusy() else {
-            pendingInstallRetry = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
-                Task { @MainActor in self?.installPendingUpdateWhenIdle() }
-            }
-            return
-        }
-        pendingInstall = nil
-        install()
-    }
-
-    /// The same idle gate covers a user-confirmed install that became unsafe
-    /// after the update sheet opened; changing auto-update preferences does not
-    /// cancel this user-initiated relaunch.
-    private func resumeRelaunchWhenIdle() {
-        postponedRelaunchRetry?.invalidate()
-        postponedRelaunchRetry = nil
-        guard let resume = postponedRelaunch else { return }
-        guard !isBusy() else {
-            postponedRelaunchRetry = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
-                Task { @MainActor in self?.resumeRelaunchWhenIdle() }
-            }
-            return
-        }
-        postponedRelaunch = nil
-        resume()
-    }
+    // MARK: Manual updates
 
     /// The running app's marketing version (e.g. "0.4.2"), read from the bundle
     /// so the UI never hardcodes it.
@@ -316,6 +289,7 @@ final class UpdaterController: ObservableObject {
     /// Manual "Check for Updates…" / "Check for updates now" — shows Sparkle's
     /// standard UI so an on-demand check always has clear feedback.
     func checkForUpdates() {
+        if progress != nil { showUpdateProgress(); return }
         guard canCheckForUpdates else { return }
         // Sparkle focuses an existing update dialog instead of launching a
         // second session. Do not discard a result already received by it.
@@ -332,7 +306,7 @@ final class UpdaterController: ObservableObject {
     /// notarization checks, and the relaunch, so this hands the user straight
     /// to that flow for the version the probe already found.
     func installAvailableUpdate() {
-        guard updateAvailable, !isBusy() else { return }
+        guard updateAvailable else { return }
         checkForUpdates()
     }
 

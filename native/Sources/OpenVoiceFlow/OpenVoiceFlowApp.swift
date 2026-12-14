@@ -35,9 +35,10 @@ struct OpenVoiceFlowApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(controller: delegate.controller, showOnboarding: delegate.showOnboarding)
+            MenuContent(controller: delegate.controller, showOnboarding: delegate.showOnboarding,
+                        showDashboard: delegate.showMainWindow)
         } label: {
-            MenuBarLabel(controller: delegate.controller, icon: icon)
+            MenuBarLabel(controller: delegate.controller, icon: icon, dashboard: delegate.dashboard)
         }
 
         Window("Dictation results", id: "dictation-results") {
@@ -45,6 +46,7 @@ struct OpenVoiceFlowApp: App {
         }
         Window("OpenVoiceFlow", id: "dashboard") {
             DashboardView(controller: delegate.controller)
+                .background(DashboardWindowReader(presenter: delegate.dashboard))
         }
         .windowResizability(.contentSize)
         .defaultSize(width: 1000, height: 768)
@@ -56,6 +58,7 @@ struct OpenVoiceFlowApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = AppController()
+    let dashboard = DashboardPresenter()
     private var onboardingWindow: NSWindow?
     private var rewriteRecoveryWindow: NSPanel?
 
@@ -64,15 +67,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // straight off the install DMG, hand off to the copy in /Applications
         // and stop here — this process is already on its way out.
         if FirstLaunchRelocator.relocateToApplicationsIfNeeded() { return }
+        let openDashboard = DashboardLaunch.shouldOpen(
+            login: DashboardLaunch.isLogin(NSAppleEventManager.shared().currentAppleEvent),
+            build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
         // No-op unless this launch was itself the relaunch a relocation just
         // triggered, in which case the install DMG may still be mounted —
         // sweep it away rather than leave a stray disk-image icon.
         FirstLaunchRelocator.ejectStaleInstallVolumesIfAny()
         controller.onRecoveryIssue = { [weak self] issue in self?.showRewriteRecovery(issue) }
         controller.onRecoveryResolved = { [weak self] in self?.rewriteRecoveryWindow?.orderOut(nil) }
-        // The app launches as an accessory (LSUIElement) so the dashboard scene
-        // stays dormant; promoting to .regular here adds the Dock icon without
-        // auto-presenting that window. Settings ▸ Show in Dock flips it back.
+        // LSUIElement starts as an accessory. Showing the Dock icon and
+        // opening the dashboard are separate decisions.
         if controller.settings.showInDock { NSApp.setActivationPolicy(.regular) }
         // Start Sparkle at launch so background appcast checks run on schedule.
         // An automatic install relaunches the app; never do that mid-take.
@@ -105,6 +110,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // reads as broken. Status-guarded, so this is a no-op when the
             // registration already matches the setting.
             LoginItem.apply(controller.settings.launchAtLogin)
+            if openDashboard {
+                DispatchQueue.main.async { [weak self] in self?.dashboard.show() }
+            }
         }
     }
 
@@ -112,17 +120,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the thing a Dock icon is expected to do. During first run it re-presents
     /// onboarding instead, so the setup flow is never stranded behind the Dock.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !controller.settings.didOnboard {
-            showOnboarding()
+        showMainWindow()
+        // We chose a specific window. Don't also let AppKit reopen a results
+        // window or a panel just because it happens to be the front window.
+        return false
+    }
+
+    func showMainWindow() {
+        if controller.settings.didOnboard {
+            dashboard.show()
         } else {
-            NotificationCenter.default.post(name: .ovfOpenDashboard, object: nil)
-            NSApp.activate(ignoringOtherApps: true)
+            showOnboarding()
         }
-        return true
     }
 
     func showOnboarding() {
         if let onboardingWindow {
+            if NSApp.isHidden { NSApp.unhide(nil) }
+            if onboardingWindow.isMiniaturized { onboardingWindow.deminiaturize(nil) }
             onboardingWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -136,7 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         window.title = "Welcome to OpenVoiceFlow"
         window.isReleasedWhenClosed = false
-        window.contentViewController = NSHostingController(rootView: OnboardingView(controller: controller))
+        window.contentViewController = NSHostingController(rootView: OnboardingView(
+            controller: controller, showDashboard: dashboard.show))
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -182,10 +198,6 @@ private struct RewriteRecoveryPanelHost: View {
 }
 
 extension Notification.Name {
-    /// Posted when something outside SwiftUI (a Dock-icon click) wants the
-    /// dashboard. `MenuBarLabel` is always alive, so it holds the `openWindow`
-    /// action that can actually present the Window scene.
-    static let ovfOpenDashboard = Notification.Name("ovfOpenDashboard")
     /// Posted by onboarding's welcome step: the menu-bar glyph waves once so
     /// "I live up there" has something to point at. MenuBarLabel owns the
     /// animator, so it does the playing.
@@ -196,15 +208,16 @@ extension Notification.Name {
 private struct MenuBarLabel: View {
     @ObservedObject var controller: AppController
     @ObservedObject var icon: StatusIconAnimator
+    let dashboard: DashboardPresenter
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Image(nsImage: icon.image)
-            .onAppear { icon.set(controller.iconState) }
-            .onChange(of: controller.iconState) { icon.set($0) }
-            .onReceive(NotificationCenter.default.publisher(for: .ovfOpenDashboard)) { _ in
-                openWindow(id: "dashboard")
+            .onAppear {
+                icon.set(controller.iconState)
+                dashboard.connect { [openWindow] in openWindow(id: "dashboard") }
             }
+            .onChange(of: controller.iconState) { icon.set($0) }
             .onReceive(NotificationCenter.default.publisher(for: .ovfPlayHello)) { _ in
                 icon.playHello()
             }
@@ -218,9 +231,11 @@ private struct MenuContent: View {
     @ObservedObject var controller: AppController
     @ObservedObject private var updater = UpdaterController.shared
     let showOnboarding: () -> Void
+    let showDashboard: () -> Void
     @Environment(\.openWindow) private var openWindow
 
-    init(controller: AppController, showOnboarding: @escaping () -> Void) {
+    init(controller: AppController, showOnboarding: @escaping () -> Void, showDashboard: @escaping () -> Void) {
+        self.showDashboard = showDashboard
         self.controller = controller
         self.showOnboarding = showOnboarding
     }
@@ -315,7 +330,7 @@ private struct MenuContent: View {
         Divider()
 
         // 10–11. Windows + updates.
-        Button("Open Dashboard…") { openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true) }
+        Button("Open Dashboard…") { showDashboard() }
             .keyboardShortcut("d")
         Button("Setup & Permissions…") { showOnboarding() }
         Button("Check for Updates…") { UpdaterController.shared.checkForUpdates() }

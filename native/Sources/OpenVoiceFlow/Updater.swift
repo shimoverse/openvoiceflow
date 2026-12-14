@@ -183,7 +183,12 @@ final class UpdaterController: ObservableObject {
         }
         probe.onReadyToInstall = { [weak self] item, install in
             guard let self else { return }
-            self.pendingInstall = install
+            self.pendingInstall = {
+                if !NSApp.isActive {
+                    DashboardLaunch.markBackgroundInstall(build: item.versionString)
+                }
+                install()
+            }
             self.installPendingUpdateWhenIdle()
         }
         probe.onPostponeRelaunch = { [weak self] continueInstall in

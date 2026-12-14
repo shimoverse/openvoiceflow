@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.17] — 2026-12-13
+
+### Added
+- Optional **Meta Muse Voice Transcribe** in **Settings → Live dictation**. Check your own Meta Model API key to enable it. While you hold the hotkey, microphone audio goes directly to Meta and may incur charges. This includes dictation in password fields. Avoid dictating secrets. The default remains on this Mac.
+- Choose automatic language detection or prefer English and Hindi. Only the final text goes through your usual cleanup, paste and History steps. If the stream fails, the app uses the full recording on your Mac. Meetings and Retry stay local.
+
+### Performance
+- Live Meta dictation uses the final streamed text without a second transcription after release. Local Whisper can reuse a complete English or Hindi sentence when two previews agree at a quiet pause. Uncertain boundaries keep the full recording available.
+
 ## [0.6.16] — 2026-12-13
 
 ### Added

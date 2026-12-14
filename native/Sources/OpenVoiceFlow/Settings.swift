@@ -310,10 +310,18 @@ enum Keychain {
 
     @discardableResult
     static func setKey(_ key: String?, for backend: Backend) -> Bool {
+        setKey(key, account: backend.rawValue)
+    }
+
+    // A speech provider must never inherit the key of a text cleanup provider.
+    static var museKey: String? { key(account: "meta.voice.transcribe") }
+    static func setMuseKey(_ key: String?) -> Bool { setKey(key, account: "meta.voice.transcribe") }
+
+    private static func setKey(_ key: String?, account: String) -> Bool {
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: backend.rawValue,
+            kSecAttrAccount as String: account,
         ]
         guard let key, !key.isEmpty else {
             let status = SecItemDelete(base as CFDictionary)
@@ -329,11 +337,13 @@ enum Keychain {
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
-    static func key(for backend: Backend) -> String? {
+    static func key(for backend: Backend) -> String? { key(account: backend.rawValue) }
+
+    private static func key(account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: backend.rawValue,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]

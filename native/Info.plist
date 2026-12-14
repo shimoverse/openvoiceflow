@@ -8,8 +8,8 @@
     <key>CFBundleExecutable</key><string>OpenVoiceFlow</string>
     <key>CFBundleIconFile</key><string>OpenVoiceFlow.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.6.16</string>
-    <key>CFBundleVersion</key><string>51</string>
+    <key>CFBundleShortVersionString</key><string>0.6.17</string>
+    <key>CFBundleVersion</key><string>52</string>
     <key>NSHumanReadableCopyright</key><string>© Shimoverse Studios. Free and open source under the GNU Affero General Public License v3.0.</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <!-- Launch as an accessory so the dashboard Window scene stays dormant (a
@@ -21,7 +21,7 @@
     <key>NSHighResolutionCapable</key><true/>
     <!-- TCC usage strings (shown in the OS consent dialogs). -->
     <key>NSMicrophoneUsageDescription</key>
-    <string>OpenVoiceFlow uses the microphone to dictate and record meetings you choose to save locally.</string>
+    <string>Dictate and record meetings on this Mac. Optional Meta live dictation streams your microphone audio to Meta when enabled.</string>
     <!-- Sparkle in-app updates. The appcast is served from the website root. -->
     <key>SUFeedURL</key><string>https://openvoiceflow.com/appcast.xml</string>
     <key>SUEnableInstallerLauncherService</key><false/>

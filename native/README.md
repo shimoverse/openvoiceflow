@@ -28,7 +28,8 @@ signed, notarized, stapled release pipeline — and why each step exists — rea
 | `AppController.swift` | the state machine: idle → recording → transcribing → cleaning → pasting |
 | `HotkeyEngine.swift` | CGEvent tap for the push-to-talk key |
 | `AudioCapture.swift` | 16 kHz mono capture + level metering |
-| `Transcriber.swift` | WhisperKit lifecycle, model downloads, live partials |
+| `Transcriber.swift`, `LocalSpeechProgress.swift` | WhisperKit lifecycle, model downloads, stable local sentences and live previews |
+| `MuseDictation.swift`, `MuseStream.swift`, `MuseSettingsView.swift` | Per-Mac opt-in, separate Keychain entry and one real-time speech connection per press |
 | `MeetingRecorder.swift`, `MeetingStore.swift`, `MeetingSummarizer.swift` | private CAF meeting capture/pause, disk library, bounded local note generation |
 | `CleanupProvider.swift` | optional LLM cleanup (5 backends, one protocol) |
 | `Paster.swift` | ⌘V synthesis with clipboard restore |

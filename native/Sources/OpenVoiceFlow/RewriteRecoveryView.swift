@@ -29,7 +29,7 @@ struct RewriteRecoveryView: View {
             Text(issue.guidance)
                 .font(.body)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("If a transcript is waiting, open Review results to Copy it before quitting. Results remain in memory until dismissed or the app quits.")
+            Text("Open History to copy a finished dictation.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

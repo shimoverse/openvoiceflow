@@ -12,19 +12,6 @@ root = Path(__file__).resolve().parents[2]
 sources = root / "native/Sources/OpenVoiceFlow"
 scratch = root / ".build/release-blockers/results-ui"
 scratch.mkdir(parents=True, exist_ok=True)
-s = (sources / "DashboardView.swift").read_text()
-start = s.index("if !reviewResults.isEmpty")
-opening = s.index("{", start)
-depth = 0
-end = opening
-for end in range(opening, len(s)):
-    if s[end] == "{":
-        depth += 1
-    elif s[end] == "}":
-        depth -= 1
-        if depth == 0:
-            break
-card = s[start : end + 1]
 fixture = r"""
 import AppKit
 import SwiftUI
@@ -35,18 +22,10 @@ import ApplicationServices
         let waiting=UUID(), copied=UUID()
         lifecycle.recover("Synthetic waiting text",operation:waiting,notice:"Raw transcript ready to copy")
         lifecycle.recover("Synthetic copied text",operation:copied,notice:"Raw transcript ready to copy")
-        _ = lifecycle.markCompleted(copied) // Auto-dispatched, not manually acknowledged.
+        _ = lifecycle.markRecorded(copied)
     }
     func copyPending(_ item:DictationLifecycle.Pending) {}
     func dismissPending(_ id:UUID) {}
-}
-struct DashboardRecoveryProbe:View {
-    @ObservedObject var controller:AppController
-    var uncertain=false
-    var body:some View {
-        let reviewResults=controller.lifecycle.resultsNeedingReview(historyIsUncertain:uncertain)
-        return VStack { __CARD__ }.padding(20)
-    }
 }
 @MainActor final class Delegate:NSObject,NSApplicationDelegate {
     let controller=AppController()
@@ -85,29 +64,17 @@ struct DashboardRecoveryProbe:View {
         return result
     }
     func run() async {
-        var failures:[String]=[]
-        window.contentView=NSHostingView(rootView:PendingResultsView(controller:controller))
+        window.contentView=NSHostingView(rootView:InterruptedDictations(controller:controller))
         try? await Task.sleep(for:.milliseconds(250))
-        let pending=strings()
-        if !pending.contains(where:{$0.contains("Waiting for Copy")}) || !pending.contains(where:{$0.contains("Copied or paste dispatched")}) || pending.contains("Completed") {
-            failures.append("production PendingResultsView suggests unverified insertion instead of explicit Copy/paste-dispatch state")
+        let labels=strings()
+        guard labels.contains(where:{$0.contains("Interrupted dictations")}),
+              !labels.contains("Dismiss"), !labels.contains("Copy"), !labels.contains("Synthetic copied text") else {
+            print("FAIL: History should have one collapsed section for interrupted text"); finish(1)
         }
-        window.contentView=NSHostingView(rootView:DashboardRecoveryProbe(controller:controller))
+        controller.lifecycle.clearResults()
         try? await Task.sleep(for:.milliseconds(250))
-        let dashboard=strings()
-        if dashboard.contains(where:{$0.contains("latest 10")}) { failures.append("production dashboard still claims latest-10 eviction") }
-        if !dashboard.contains(where:{$0.contains("Waiting for Copy")}) || dashboard.contains(where:{$0.contains("Copied or paste dispatched")}) {
-            failures.append("production Home did not keep only the waiting result visible")
-        }
-        window.contentView=NSHostingView(rootView:DashboardRecoveryProbe(controller:controller,uncertain:true))
-        try? await Task.sleep(for:.milliseconds(250))
-        let uncertainDashboard=strings()
-        if !uncertainDashboard.contains(where:{$0.contains("Copied or paste dispatched")}) {
-            print("Synthetic uncertain dashboard AX labels: \(uncertainDashboard)")
-            failures.append("production Home hid a completed result while its history save was uncertain")
-        }
-        if !failures.isEmpty { failures.forEach { print("FAIL: \($0)") }; finish(1) }
-        print("PASS REAL-MAC: Review results keeps completed takes; Home shows waiting or uncertain results without claiming insertion")
+        guard !strings().contains(where:{$0.contains("Interrupted dictations")}) else { finish(1) }
+        print("PASS: interrupted speech stays collapsed in History, with no results queue")
         finish(0)
     }
 }
@@ -118,7 +85,7 @@ struct DashboardRecoveryProbe:View {
         withExtendedLifetime(delegate) { app.run() }
     }
 }
-""".replace("__CARD__", card)
+"""
 path = scratch / "ResultsFixture.swift"
 path.write_text(fixture)
 app = scratch / "ResultsFixture.app"
@@ -138,7 +105,7 @@ subprocess.run(
     [
         "swiftc",
         str(sources / "DictationLifecycle.swift"),
-        str(sources / "PendingResultsView.swift"),
+        str(sources / "InterruptedDictations.swift"),
         str(path),
         "-o",
         str(exe),

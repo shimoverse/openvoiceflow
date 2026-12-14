@@ -23,6 +23,7 @@ def member(signature):
 
 
 methods = "\n".join(member(signature) for signature in (
+    "private func installPendingUpdateWhenIdle()", "private func resumeRelaunchWhenIdle()",
     "func runScheduledCheckIfDue(", "private func armScheduledCheck("))
 # Isolate the persisted scheduled-check receipt; never touch the user's defaults.
 methods = methods.replace("UserDefaults.standard", "defaults")
@@ -46,6 +47,14 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
     let status = FakeStatus()
     var loadedFreshAppcast = false
     var scheduledCheck: Timer?
+    var busy = true
+    func isBusy() -> Bool { busy }
+    var pendingInstallRetry: Timer?
+    var postponedRelaunchRetry: Timer?
+    var pendingInstall: (() -> Void)?
+    var postponedRelaunch: (() -> Void)?
+    func checkInstall() { installPendingUpdateWhenIdle() }
+    func checkRelaunch() { resumeRelaunchWhenIdle() }
     __METHODS__
 }
 @main struct Probe {
@@ -65,7 +74,18 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
         precondition(owner.controller.updater.calls == 1, "idle session checks once")
         owner.runScheduledCheckIfDue(now: now.addingTimeInterval(45))
         precondition(owner.controller.updater.calls == 1, "completed due check is not duplicated")
-        print("PASS: due check retries today after busy Sparkle session, one session at a time")
+        var installs = 0, relaunches = 0
+        owner.pendingInstall = { installs += 1 }
+        owner.postponedRelaunch = { relaunches += 1 }
+        owner.checkInstall()
+        owner.checkRelaunch()
+        precondition(installs == 0 && relaunches == 0)
+        precondition(owner.pendingInstallRetry != nil && owner.postponedRelaunchRetry != nil)
+        owner.busy = false
+        for _ in 0..<2 { owner.checkInstall(); owner.checkRelaunch() }
+        precondition(installs == 1 && relaunches == 1)
+        precondition(owner.pendingInstallRetry == nil && owner.postponedRelaunchRetry == nil)
+        print("PASS: scheduled checks, automatic install and manual relaunch resume exactly once after active work")
     }
 }
 '''.replace("__METHODS__", methods)

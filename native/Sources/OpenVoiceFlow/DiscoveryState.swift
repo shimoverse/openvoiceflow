@@ -4,6 +4,7 @@ import Foundation
 /// Keep IDs stable across copy changes. Append older releases below the
 /// current one. The bell is local, including its read history.
 enum DiscoveryItem: String, CaseIterable, Identifiable {
+    case history = "release.0.8.2"
     case parakeet = "release.0.8.1"
     case compare = "release.0.8.0"
     case relaunch = "release.0.7.1"
@@ -15,6 +16,7 @@ enum DiscoveryItem: String, CaseIterable, Identifiable {
 
     var version: String? {
         switch self {
+        case .history: return "0.8.2"
         case .parakeet: return "0.8.1"
         case .compare: return "0.8.0"
         case .relaunch: return "0.7.1"

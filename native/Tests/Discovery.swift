@@ -10,11 +10,11 @@ struct DiscoveryTests {
 
         let discovery = DiscoveryState(defaults: defaults)
         precondition(Set(DiscoveryItem.allCases.map(\.id)).count == DiscoveryItem.allCases.count)
-        precondition(discovery.unreadCount == 4)
+        precondition(discovery.unreadCount == 5 && discovery.isUnread(.history))
         precondition(!discovery.isUnread(.compare) && !discovery.isUnread(.relaunch))
         discovery.markRead(.paste)
         discovery.markRead(.paste)
-        precondition(discovery.unreadCount == 3)
+        precondition(discovery.unreadCount == 4)
         let reopened = DiscoveryState(defaults: defaults)
         precondition(!reopened.isUnread(.paste) && reopened.isUnread(.dictionary))
         reopened.markAllRead()

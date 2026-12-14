@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2] — 2026-12-13
+
+### Fixed
+- **Updates no longer ask you to copy or dismiss dictations.** The app still waits for active recordings and other work to finish.
+
+### Changed
+- **Recover missed pastes in History.** Finished dictations are saved locally even when paste and copy fail. Open History and click Copy. Private dictation stays out of History.
+
 ## [0.8.1] — 2026-12-13
 
 ### Added

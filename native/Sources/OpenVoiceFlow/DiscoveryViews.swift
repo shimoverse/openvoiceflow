@@ -46,6 +46,7 @@ struct ParakeetOfferView: View {
 private extension DiscoveryItem {
     var title: String {
         switch self {
+        case .history: return "Missed a paste? Find it in History"
         case .parakeet: return "Faster local dictation with Parakeet"
         case .compare: return "Compare local speech models"
         case .relaunch: return "Your dashboard reopens after an update"
@@ -57,6 +58,8 @@ private extension DiscoveryItem {
 
     var detail: String {
         switch self {
+        case .history:
+            return "Updates no longer ask you to review results. Finished dictations are saved on this Mac even if paste or copy fails. Private dictations stay out of History."
         case .parakeet:
             return "New installs on compatible Apple silicon Macs start with NVIDIA Parakeet V3. It detects 25 languages and shows text after release. For live previews, Hindi or Hinglish, choose Whisper. Updates keep your model."
         case .compare:
@@ -74,6 +77,7 @@ private extension DiscoveryItem {
 
     var actionTitle: String? {
         switch self {
+        case .history: return "Open History"
         case .parakeet, .compare: return "Compare models"
         case .relaunch: return nil
         case .paste: return "Choose a shortcut"

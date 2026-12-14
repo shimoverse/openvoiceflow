@@ -1,6 +1,6 @@
 # OpenVoiceFlow — native macOS app
 
-**Status: shipping.** This is the app users run (v0.6.x, signed + notarized,
+**Status: shipping.** This is the app users run (v0.8.x, signed + notarized,
 auto-updating via Sparkle). It replaced the legacy Python app at 0.4.0.
 
 - Swift 5.10 / SwiftUI, no storyboards
@@ -10,6 +10,15 @@ auto-updating via Sparkle). It replaced the legacy Python app at 0.4.0.
   `project.yml`
 
 ## Build
+
+Use Xcode 26.5 with the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
+The build scripts compile an arm64 speech helper separately to keep MLX and its tokenizer
+dependencies independent of the universal WhisperKit application. For a manual Xcode build,
+run `bash native/SpeechHelper/build.sh` first to include those choices. The helper uses
+[MLX Audio Swift](https://github.com/Blaizzy/mlx-audio-swift) at the revision pinned in
+that script. Its only source adjustment inserts Tara’s mixed-language prompt token.
+The three model conversions are pinned with per-file digests in `Resources/LocalModels.json`.
+No weights ship in the app. Run `bash native/scripts/test-local-models.sh` for offline checks.
 
 ```bash
 brew install xcodegen

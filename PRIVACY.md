@@ -35,7 +35,7 @@ See [LICENSING.md](LICENSING.md).
 
 ## 1. TL;DR
 
-- **Audio stays on your Mac by default.** WhisperKit remains the default speech engine. If you explicitly select **Whistle (Beta)** in Settings, the app separately downloads Cactus's executable and model, then passes audio through a local FIFO to the executable in a network-denied macOS sandbox. Neither local speech engine uploads dictation audio. Audio can remain briefly in memory for the app's Retry action; it is not saved as a recording.
+- **Audio stays on your Mac by default.** WhisperKit remains the default speech engine. If you explicitly select **Whistle (Beta)** in Settings, the app separately downloads Cactus's executable and model, then passes audio through a local FIFO to the executable in a network-denied macOS sandbox. The optional Parakeet, Qwen and Tara models use a bundled local worker and in-memory pipes. Local recognition does not upload audio. Audio can remain briefly in memory for the app's Retry action; it is not saved as a recording.
 - **Private dictation** is optional and runs only local recognition. It skips cleanup, History, corrections, usage reporting for that take, session metrics, Retry and Paste last dictation. It requires automatic paste. Delivery can temporarily use the system clipboard. Clipboard managers and the destination may keep a copy. No private result is available for recovery if delivery fails.
 - **OpenRouter speech is optional and off by default.** Check your own speech key without audio to enable sending the complete recording to OpenRouter after release. This includes speech in password fields. Avoid dictating secrets. The speech key and consent are separate from text cleanup. Switching providers turns off the old connection. Switching cannot recall audio already sent.
 - **Live dictation with Meta is optional and off by default.** Choosing **Check key and enable Meta** sends your key to Meta for an audio-free check. After success, the key is stored in Keychain and this Mac remembers your consent. Microphone audio streams directly to Meta while the hotkey is held, including for short or cancelled takes and in password fields. Avoid dictating secrets. Turning it off stops further streaming but cannot recall audio already sent. You can remove the saved key separately.
@@ -78,7 +78,7 @@ Everything OpenVoiceFlow knows about you lives in one of the rows below.
 ### Data flow for a single dictation
 
 ```
-  mic audio  ──►  WhisperKit (default), Whistle (local) or Meta / OpenRouter (cloud opt-in)  ──►  raw transcript (RAM)
+  mic audio  ──►  WhisperKit (default), MLX or Whistle (local) or Meta / OpenRouter (cloud opt-in)  ──►  raw transcript (RAM)
                   on-device             local FIFO + network-denied vendor CLI
                                                      │
                                                      ▼
@@ -112,6 +112,7 @@ The third parties your install can talk to:
 - **Other cloud providers** — some builds also let you point cleanup directly at Anthropic, OpenAI, or Groq instead of OpenRouter. Whichever provider you select is the one that receives your transcript + context, under your own API key. OpenRouter is the recommended path.
 - **Ollama** (`http://localhost:11434` by default) — runs on your machine. No third party.
 - **Off** — no cleanup call. The raw transcript from your selected speech engine is pasted without cleanup.
+- **Parakeet, Qwen and Tara** download verified model files from Hugging Face and its CDN only when you choose to prepare one. The host sees your IP address and model choice. Files stay under Application Support/OpenVoiceFlow/LocalModels. Audio and text travel between the app and its bundled worker through local pipes.
 - **WhisperKit model download** (`huggingface.co`) — used during first-run onboarding or when you switch WhisperKit models. No account required; the request does not include dictated content.
 - **Whistle (Beta) executable and weights download** (`huggingface.co` and its CDN) — only after you explicitly select Whistle in Settings. The app pins and verifies both files before running the vendor CLI. The download request exposes your IP address to the download host, but carries no dictated audio/text or app account. During transcription the CLI runs in a macOS sandbox that denies network, file writes, and unrelated user-file reads; the vendor's normal telemetry cannot send while confined. The native engine source is not public, so this sandbox and local tests are behavioral protections, not a full source audit.
 - **Sparkle updates** — the app checks a signed appcast for newer builds and can download and install them in place. The request is anonymous (no auth, no key, no user ID); updates are Developer-ID-signed and verified before install.
@@ -139,7 +140,7 @@ Every privacy-relevant default is a toggle in the app's menu-bar settings. There
 
 | Setting | Default | What it controls |
 |---|---|---|
-| **Speech engine** | **WhisperKit (`base.en`)** | Select a WhisperKit model, or explicitly download and use Whistle (Beta) on a supported Apple Silicon Mac and language. Switching back to WhisperKit remains available. |
+| **Speech engine** | **WhisperKit** | Setup recommends Turbo on Apple silicon with sufficient free space and Small otherwise. You can also select full Large v3, Parakeet, Qwen, Tara or Whistle (Beta) on compatible Macs. Switching back to WhisperKit remains available. |
 | **Cleanup backend** | **Off** | Whether — and how — your transcript is cleaned up. Off = raw local transcript; Ollama = local model; OpenRouter (or OpenAI / Anthropic / Groq) = cloud cleanup with your key. |
 | **Auto-learn** | **off** | Reads the focused text field briefly post-paste to learn corrections. |
 | **Paste last dictation** | **off** | Registers the selected shortcut while listening. It sends the latest session result with temporary clipboard use. Enabling it disables the implicit Copy for unverified editors. |

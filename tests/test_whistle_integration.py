@@ -27,7 +27,7 @@ def test_switching_model_from_menu_uses_controller_hotswap():
     assert "controller.modelPreparation.choose(model.id, controller: controller)" in text
     preparation = (ROOT / "AppController.swift").read_text()
     assert "let selection = try await controller.selectModel(model)" in preparation
-    assert "controller.prepareModelForOnboarding(model, generation: selection)" in preparation
+    assert "controller.prepareModelForOnboarding(model, generation: selection, progress: progress)" in preparation
     assert "controller.modelPreparation" in (ROOT / "DashboardView.swift").read_text()
 
 

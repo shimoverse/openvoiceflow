@@ -45,6 +45,7 @@ echo "▸ Building OpenVoiceFlow $VERSION (notarize=$NOTARIZE)"
 if ! command -v xcodegen >/dev/null 2>&1; then
   echo "::error::xcodegen not found (brew install xcodegen)"; exit 1
 fi
+bash SpeechHelper/build.sh
 xcodegen generate
 
 # ── archive (universal, hardened runtime) ───────────────────────────────────

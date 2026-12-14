@@ -50,6 +50,7 @@ fi
 
 # ── build ───────────────────────────────────────────────────────────────────
 step "Generating the Xcode project"
+if [[ "$(uname -m)" == "arm64" ]]; then bash SpeechHelper/build.sh; fi
 xcodegen generate
 
 DERIVED="$HERE/build/local"

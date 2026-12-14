@@ -10,18 +10,23 @@ final class ModelPreparationStatus: ObservableObject {
     @Published private(set) var errorDetail: String?
     @Published private(set) var canRetry = false
     private var generation = 0
-    private var target: String?
-    private var task: Task<Void, Never>?
-
-    func selectionChanged(to model: String) {
-        guard target != model else { return }
+    @Published private(set) var target: String?
+    @Published private(set) var preparing = false
+    func cancel() {
         generation += 1
         task?.cancel()
         task = nil
+        preparing = false
         target = nil
         message = nil
         errorDetail = nil
         canRetry = false
+    }
+    private var task: Task<Void, Never>?
+
+    func selectionChanged(to model: String) {
+        guard target != model else { return }
+        cancel()
     }
 
     func choose(_ model: String, controller: AppController) {
@@ -29,29 +34,43 @@ final class ModelPreparationStatus: ObservableObject {
         let current = generation
         task?.cancel()
         target = model
+        preparing = true
         // A model switch first checks the cache and (re)loads Core ML; it is
         // not necessarily a transfer. Only progress callbacks label a download.
         message = "Preparing model…"
         errorDetail = nil
         canRetry = false
         task = Task {
+            defer { if current == generation { preparing = false } }
             do {
-                let selection = try await controller.selectModel(model)
-                guard !Task.isCancelled, current == generation else { return }
-                if !(await controller.isModelReady(model, generation: selection)) {
-                    try await controller.prepareModelForOnboarding(model, generation: selection) { received, expected in
-                        Task { @MainActor in
-                            guard current == self.generation else { return }
-                            if expected > 0, received >= expected {
-                                self.message = "Preparing model…"
-                            } else if expected > 0 {
-                                self.message = "Downloading \(Int(min(100, max(0, Double(received) / Double(expected) * 100))))%"
-                            }
+                let progress: Transcriber.DownloadProgressObserver = { [weak self] received, expected in
+                    Task { @MainActor in
+                        guard let self, current == self.generation, self.preparing, expected > 0 else { return }
+                        if received >= expected {
+                            self.message = "Preparing model…"
+                        } else {
+                            self.message = "Downloading \(Int(min(100, max(0, Double(received) / Double(expected) * 100))))%"
                         }
                     }
                 }
+                if let choice = LocalModel(rawValue: model), choice.needsPreparation {
+                    // A failed download, cancelled selection or busy microphone must
+                    // leave the user's working model and language untouched.
+                    guard choice.available else { throw LocalSpeechError.unavailable }
+                    let candidate = Transcriber(model: model)
+                    try await candidate.downloadSelectedModel(model, progress: progress)
+                    guard await candidate.isReady(for: model), current == generation,
+                          !Task.isCancelled else { throw CancellationError() }
+                    try controller.activate(candidate, choice: choice)
+                } else {
+                    let selection = try await controller.selectModel(model)
+                    guard !Task.isCancelled, current == generation else { return }
+                    if !(await controller.isModelReady(model, generation: selection)) {
+                        try await controller.prepareModelForOnboarding(model, generation: selection, progress: progress)
+                    }
+                    guard await controller.isModelReady(model, generation: selection) else { throw WhistleError.notDownloaded }
+                }
                 guard !Task.isCancelled, current == generation else { return }
-                guard await controller.isModelReady(model, generation: selection) else { throw WhistleError.notDownloaded }
                 message = "Ready to transcribe"
             } catch is CancellationError {
                 if current == generation {
@@ -69,7 +88,7 @@ final class ModelPreparationStatus: ObservableObject {
                 errorDetail = WhistleError.unsupportedLanguage.localizedDescription
             } catch {
                 guard current == generation else { return }
-                message = "Download failed"
+                message = "Couldn’t prepare the model"
                 errorDetail = error.localizedDescription
                 canRetry = true
             }
@@ -345,6 +364,7 @@ final class AppController: ObservableObject {
         }
     }
     let rewriteTargets = RewriteTargetTracker()
+    @Published var showModelGuide = false
     let modelPreparation = ModelPreparationStatus()
     let meetingStore = MeetingStore()
     @Published private(set) var meetingOperation = false
@@ -449,7 +469,7 @@ final class AppController: ObservableObject {
     private var pasteLastID: UUID?
     private let hotkey: HotkeyEngine
     private let audio = AudioCapture()
-    private let transcriber: Transcriber
+    private var transcriber: Transcriber
     private let hud = HUDController()
     private let electronAccessibility = ElectronAccessibilityPrewarmer()
 
@@ -554,6 +574,18 @@ final class AppController: ObservableObject {
         try validateSelection(model, generation: generation)
     }
 
+    fileprivate func activate(_ candidate: Transcriber, choice: LocalModel) throws {
+        guard !meetingOperation, !meetingStore.isRecording, !meetingStore.isTranscribing,
+              !meetingStore.isFinalizing, !isRecording, !isWorking else { throw LocalSpeechError.busy }
+        guard choice.supports(settings.language) else { throw LocalSpeechError.language }
+        modelSelectionGeneration += 1
+        invalidateDictation()
+        transcriber = candidate
+        settings.whisperModel = choice.id
+        settings.save()
+        lastError = nil
+    }
+
     /// Onboarding's engine choice. Unlike `updateModel` this awaits the swap,
     /// so the download the caller starts next fetches the chosen model instead
     /// of racing the transcriber's async set.
@@ -655,7 +687,7 @@ final class AppController: ObservableObject {
 
     private func speechLanguage(_ take: Take) -> String {
         let model = take.settings.whisperModel
-        return tools.mixed && !streamPartials && !model.hasSuffix(".en") && model != WhistleEngine.modelID
+        return tools.mixed && !streamPartials && LocalModel.allowsMixed(model)
             ? "en+hi" : take.settings.language
     }
 
@@ -918,7 +950,8 @@ final class AppController: ObservableObject {
     private func startPartialStream() {
         partialTranscript = nil
         partialTask?.cancel()
-        guard settings.whisperModel != WhistleEngine.modelID else { return }
+        guard settings.whisperModel != WhistleEngine.modelID,
+              LocalModel(rawValue: settings.whisperModel)?.usesMLX != true else { return }
         partialTask = Task { [weak self] in
             var frame = 0
             while !Task.isCancelled {

@@ -1,0 +1,14 @@
+--- a/Sources/MLXAudioSTT/Models/Whisper/WhisperTokenizer.swift
++++ b/Sources/MLXAudioSTT/Models/Whisper/WhisperTokenizer.swift
+@@ -100,7 +100,10 @@
+     ) -> [Int] {
+         var tokens: [Int] = [startOfTranscriptId]
+         if isMultilingual {
+-            if let resolved = resolveLanguage(language) {
++            if language == "en+hi", let hindi = resolveLanguage("hi") {
++                tokens.append(hindi)
++                tokens.append(51866) // <|mixedcode|> in the pinned Tara vocabulary
++            } else if let resolved = resolveLanguage(language) {
+                 tokens.append(resolved)
+             }
+             switch task.lowercased() {

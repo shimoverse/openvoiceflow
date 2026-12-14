@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-13
+
+### Added
+- **Compare local models** in Settings before downloading. See the supported languages, download size and when to use each model. Your current selection stays in place when you update.
+- **NVIDIA Parakeet V3** automatically detects 25 European languages. Try it for quick English dictation. Hindi and Hinglish are outside its language list.
+- **Qwen3-ASR 1.7B** supports 30 languages including Hindi. **Trelis Tara** specializes in Hindi and Hinglish. Enable English + Hindi for mixed dictation.
+- **Whisper Large v3** joins Turbo for people who want to try the full model. Turbo remains the recommended everyday choice on Apple silicon.
+- Parakeet, Qwen and Tara run on Apple silicon and show text after you release the shortcut. Each model is an optional download. Local transcription needs no API key.
+
 ## [0.7.1] — 2026-12-13
 
 ### Fixed

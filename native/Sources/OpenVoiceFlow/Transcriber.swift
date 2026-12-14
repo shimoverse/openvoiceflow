@@ -11,6 +11,9 @@ actor Transcriber {
     /// percentage. `expected` is 0 while the total is still unknown.
     typealias DownloadProgressObserver = @Sendable (_ received: Int64, _ expected: Int64) -> Void
 
+    private var worker: LocalSpeechEngine?
+    private var workerToken = UUID()
+    private var loadingWorker: Task<LocalSpeechEngine, Error>?
     private var kit: WhisperKit?
     private let whistle = WhistleEngine()
     private var modelName: String
@@ -50,6 +53,10 @@ actor Transcriber {
         // selection must invalidate that A's in-flight result.
         selectionGeneration += 1
         modelName = name
+        worker?.stop()
+        worker = nil
+        loadingWorker?.cancel()
+        loadingWorker = nil
         kit = nil
         loadTask?.cancel()
         loadTask = nil
@@ -68,6 +75,7 @@ actor Transcriber {
             let ready = await whistle.isReady()
             return ready && model == modelName && generation == selectionGeneration
         }
+        if LocalModel(rawValue: model)?.usesMLX == true { return worker?.isRunning == true }
         return kit != nil
     }
 
@@ -79,10 +87,44 @@ actor Transcriber {
         let generation = selectionGeneration
         if model == WhistleEngine.modelID {
             try await whistle.download(progress: observer)
+        } else if let selected = LocalModel(rawValue: model), selected.usesMLX {
+            try await prepareWorker(selected, download: true, progress: observer)
         } else {
             try await warmUp(progress: observer)
         }
         try validate(model, generation: generation)
+    }
+
+    private func prepareWorker(_ selected: LocalModel, download: Bool,
+                               progress: @escaping DownloadProgressObserver) async throws {
+        guard selected.available else { throw LocalSpeechError.unavailable }
+        if worker?.isRunning == true { return }
+        let generation = selectionGeneration
+        let pending: Task<LocalSpeechEngine, Error>
+        if let loadingWorker {
+            pending = loadingWorker
+        } else {
+            pending = Task {
+                let manifest = try LocalModelFiles.read(selected)
+                let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("OpenVoiceFlow/LocalModels", isDirectory: true)
+                let folder = try await manifest.prepare(under: base, allowDownload: download, progress: progress)
+                let engine = LocalSpeechEngine(model: selected)
+                try await engine.start(at: folder)
+                return engine
+            }
+            workerToken = UUID()
+            loadingWorker = pending
+        }
+        let token = workerToken
+        defer { if workerToken == token { loadingWorker = nil } }
+        let engine = try await withTaskCancellationHandler {
+            try await pending.value
+        } onCancel: {
+            if download { pending.cancel() }
+        }
+        try validate(selected.id, generation: generation)
+        worker = engine
     }
 
     /// Load the model once (lazily). The observer receives only actual
@@ -99,6 +141,10 @@ actor Transcriber {
             try validate(model, generation: generation)
             guard ready else { throw WhistleError.notDownloaded }
             observer(1, 1)
+            return
+        }
+        if let selected = LocalModel(rawValue: model), selected.usesMLX {
+            try await prepareWorker(selected, download: false, progress: observer)
             return
         }
         guard kit == nil else {
@@ -143,7 +189,14 @@ actor Transcriber {
         // have replaced it with a newer load that must not be evicted.
         defer { if loadToken == token { loadTask = nil } }
 
-        let loaded = try await task.value
+        // Only the caller that started this load owns its cancellation.
+        // An isolated Large v3 candidate never receives setModel on a switch.
+        let loaded = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        try Task.checkCancellation()
         // A setModel that raced this load already cancelled the task; this
         // guard covers the narrow window where the swap lands between the
         // last await and here — a stale model must never become `kit`.
@@ -208,6 +261,11 @@ actor Transcriber {
         }
         try await warmUp()
         try validate(model, generation: generation)
+        if let worker {
+            let result = try await worker.transcribe(samples, language: language)
+            try validate(model, generation: generation)
+            return result
+        }
         guard let kit else { return "" }
         // Let multilingual Whisper detect the spoken language without forcing
         // a single output language or translating spoken Hindi into English.

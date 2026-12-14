@@ -792,7 +792,7 @@ private struct KnowMeDownloadStep: View {
         // The id is the WhisperKit repo folder suffix (openai_whisper-…);
         // "large-v3-turbo" shipped in 0.5.2 and matched NOTHING — every user
         // who picked it hit a guaranteed "no models found" failure.
-        ("large-v3-v20240930", "Large turbo", "1.6 GB", "Hears the most. Best on Apple Silicon."),
+        ("large-v3-v20240930", "Large turbo", "1.6 GB", "Balanced choice for Apple silicon."),
     ]
 
     /// Which engine the RECOMMENDED chip sits on, decided from this Mac —
@@ -824,7 +824,7 @@ private struct KnowMeDownloadStep: View {
                 .foregroundStyle(p.ink)
             Text(skipProgress
                  ? "One answer, and your name comes out spelled right the first time."
-                 : "Whisper models run offline on this Mac.")
+                 : "99 languages offline. Compare more models later in Settings.")
                 .font(.system(size: 13)).foregroundStyle(p.ink2)
                 .padding(.top, 6)
 

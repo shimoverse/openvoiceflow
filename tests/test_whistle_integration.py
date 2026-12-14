@@ -27,7 +27,7 @@ def test_switching_model_from_menu_uses_controller_hotswap():
     assert "controller.modelPreparation.choose(model.id, controller: controller)" in text
     preparation = (ROOT / "AppController.swift").read_text()
     assert "let selection = try await controller.selectModel(model)" in preparation
-    assert "controller.prepareModelForOnboarding(model, generation: selection)" in preparation
+    assert "controller.prepareModelForOnboarding(model, generation: selection, progress: progress)" in preparation
     assert "controller.modelPreparation" in (ROOT / "DashboardView.swift").read_text()
 
 
@@ -161,3 +161,15 @@ def test_whisper_choices_and_recommended_default_remain_in_onboarding_and_menu()
         assert f'("{model}",' in menu
     assert 'return (appleSilicon && roomy) ? "large-v3-v20240930" : "small"' in onboarding
     assert "controller.modelPreparation.choose(model.id, controller: controller)" in menu
+
+
+
+def test_candidate_cancellation_reaches_the_transfer_owner():
+    text = (ROOT / "Transcriber.swift").read_text()
+    load = text.split("loadTask = task", 1)[1].split("kit = loaded", 1)[0]
+    assert "withTaskCancellationHandler" in load
+    assert load.index("try await task.value") < load.index("task.cancel()") < load.index("try Task.checkCancellation()")
+    controller = (ROOT / "AppController.swift").read_text()
+    branch = controller.split("let candidate = Transcriber(model: model)", 1)[1].split("try controller.activate", 1)[0]
+    assert "candidate.isReady(for: model)" in branch
+    assert "current == generation" in branch and "!Task.isCancelled" in branch

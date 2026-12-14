@@ -297,7 +297,7 @@ private struct MenuContent: View {
         }
 
         // 7. Model picker.
-        Menu("Model — \(Self.models.first(where: { $0.id == controller.settings.whisperModel })?.id ?? "Manage in Settings")") {
+        Menu("Model — \(LocalModel(rawValue: controller.settings.whisperModel)?.name ?? "Manage in Settings")") {
             ForEach(Self.models, id: \.id) { model in
                 Button {
                     controller.modelPreparation.choose(model.id, controller: controller)
@@ -308,6 +308,11 @@ private struct MenuContent: View {
                         Text(model.label)
                     }
                 }
+            }
+            Divider()
+            Button("Compare models in Settings…") {
+                controller.showModelGuide = true
+                showDashboard()
             }
         }
 

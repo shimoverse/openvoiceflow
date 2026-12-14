@@ -1,0 +1,34 @@
+name: LocalSpeech
+options:
+  deploymentTarget:
+    macOS: "14.0"
+packages:
+  MLXAudio:
+    path: Vendor/mlx-audio-swift
+  MLX:
+    url: https://github.com/ml-explore/mlx-swift.git
+    exactVersion: 0.33.0
+targets:
+  LocalSpeech:
+    type: application
+    platform: macOS
+    sources: [Sources, ../Sources/OpenVoiceFlow/SpeechFrames.swift]
+    dependencies:
+      - package: MLXAudio
+        product: MLXAudioSTT
+      - package: MLX
+        product: MLX
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.openvoiceflow.LocalSpeech
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSBackgroundOnly: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        SWIFT_VERSION: "5.10"
+        ARCHS: arm64
+        SKIP_INSTALL: YES
+schemes:
+  LocalSpeech:
+    build:
+      targets:
+        LocalSpeech: all

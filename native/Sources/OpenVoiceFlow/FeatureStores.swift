@@ -310,6 +310,8 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
     var app: String
     var text: String
     var words: Int
+    // Optional so older history files load without migration.
+    var favorite: Bool? = nil
 }
 
 @MainActor
@@ -407,7 +409,8 @@ final class HistoryStore: ObservableObject {
         var firstFile = AppSupport.GuardedFile(url: directory.appending(path: "first_entry.json"))
         let storedFirst: HistoryEntry? = firstFile.load(HistoryEntry?.self) ?? nil
         self.firstFile = firstFile
-        let resolvedFirst = storedFirst ?? loadedEntries.last  // migrate: oldest surviving take
+        let hasFirstFile = FileManager.default.fileExists(atPath: firstFile.url.path)
+        let resolvedFirst = hasFirstFile ? storedFirst : loadedEntries.last
         firstEntry = resolvedFirst
         var statsFile = AppSupport.GuardedFile(url: directory.appending(path: "stats.json"))
         let savedStats = statsFile.load([String: Int].self)
@@ -437,33 +440,72 @@ final class HistoryStore: ObservableObject {
         // Write it explicitly, from the local rather than the property — reading
         // `firstEntry` back before every stored property is initialized doesn't
         // compile.
-        if storedFirst == nil, let migrated = resolvedFirst {
+        if !hasFirstFile, let migrated = resolvedFirst {
             self.firstFile.save(migrated)
         }
     }
 
-    func record(app: String, text: String, words: Int, now: Date = Date()) {
-        let entry = HistoryEntry(timestamp: now, app: app, text: text, words: words)
+    func record(app: String, text: String, words: Int, now: Date = Date(), id: UUID = UUID()) {
+        let entry = HistoryEntry(id: id, timestamp: now, app: app, text: text, words: words)
         if firstEntry == nil { firstEntry = entry }
         let usePending = !mainIsUnchanged()
+        var updated = entries
+        updated.insert(entry, at: 0)
+        if !usePending {
+            while updated.count > Self.maxEntries {
+                // Reserve space for the newest result even at the cap.
+                let index = updated.lastIndex { $0.favorite != true } ?? updated.count - 1
+                updated.remove(at: index == 0 ? updated.count - 1 : index)
+            }
+        }
         if usePending {
             pendingEntries.insert(entry, at: 0)
             writeHistory(pendingEntries, pending: true)
         } else {
-            var updated = entries
-            updated.insert(entry, at: 0)
-            if updated.count > Self.maxEntries { updated.removeLast(updated.count - Self.maxEntries) }
             if !writeHistory(updated, pending: false) {
                 pendingEntries.insert(entry, at: 0)
                 writeHistory(pendingEntries, pending: true)
             }
         }
-        entries.insert(entry, at: 0)
-        if entries.count > Self.maxEntries && !historyLoadFailed {
-            entries.removeLast(entries.count - Self.maxEntries)
-        }
+        entries = updated
         dailyWords[Self.key(now), default: 0] += words
         appWords[app, default: 0] += words
+    }
+
+    func matching(_ query: String, favoritesOnly: Bool) -> [HistoryEntry] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if term.isEmpty && !favoritesOnly { return entries }
+        return entries.filter {
+            (!favoritesOnly || $0.favorite == true) && (term.isEmpty ||
+                $0.text.localizedStandardContains(term) || $0.app.localizedStandardContains(term))
+        }
+    }
+
+    /// The aggregate counters measure speech at dictation time. Editing a
+    /// transcript never adds a second take or rewrites past activity.
+    @discardableResult
+    func revise(_ original: HistoryEntry, text: String? = nil, favorite: Bool? = nil, delete: Bool = false) -> Bool {
+        guard !historyLoadFailed, !historyWriteFailed, !storageFailed, mainIsUnchanged(),
+              let index = entries.firstIndex(of: original), firstFile.unchanged() else { return false }
+        var updated = entries
+        if delete {
+            updated.remove(at: index)
+        } else {
+            if let text {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return false }
+                updated[index].text = trimmed
+                updated[index].words = trimmed.split(whereSeparator: \.isWhitespace).count
+            }
+            if let favorite {
+                guard !favorite || entries.filter({ $0.favorite == true }).count < Self.maxEntries - 1 else { return false }
+                updated[index].favorite = favorite
+            }
+        }
+        guard writeHistory(updated, pending: false) else { return false }
+        entries = updated
+        if firstEntry?.id == original.id { firstEntry = delete ? nil : updated[index] }
+        return !firstFile.failed
     }
 
     var onDailyWordsCleared: (() -> Void)?

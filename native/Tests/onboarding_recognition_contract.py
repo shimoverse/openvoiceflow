@@ -34,7 +34,7 @@ view_members = "\n".join(
 )
 controller_members = "\n".join(
     h.member(s, optional=s == "private func handleRewriteFailure(")
-    for s in ("private func prepareTake(", "private func process(", "private func recoverProduced()", "private func handleRewriteFailure(")
+    for s in ("private func privateResult(", "private func prepareTake(", "private func process(", "private func recoverProduced()", "private func handleRewriteFailure(")
 )
 fixture = h.fixture.split("@main struct Probe {")[0]
 fixture = fixture.replace("import Foundation", "import Foundation\nimport SwiftUI\nimport Combine", 1)
@@ -86,6 +86,16 @@ fixture = fixture.replace(
             try await decode(samples)
         }
     }
+    var privateMode = false
+    var routerConsent: UUID?
+    struct Router {
+        func transcribe(_ samples:[Float], captured:UUID?) async -> String? { "Router final." }
+    }
+    let router = Router()
+    func speechLanguage(_ take:Take) -> String { take.settings.language }
+    func preparedForDelivery(_ text:String,source:String,cloud:Bool,snippet:Bool=false) -> String { text }
+    struct Metrics { func recognized() {} }
+    let tools = Metrics()
     let localProgress=FullDecode()
     let muse=LiveProbe()
     let transcriber=FixtureTranscriber()
@@ -212,6 +222,21 @@ enum DT { static var settle:Animation { .default } }
             require(view.step==4 && view.helloDone,"repeated same text must still produce a new recognition signal")
             withExtendedLifetime(subscription) {}
         }
+        let hidden=AppController()
+        hidden.privateMode=true; hidden.settings.backend = .openai; hidden.settings.copyToClipboard=true
+        hidden.muse.result="Never use cloud"; hidden.routerConsent=UUID()
+        Paster.result = .pasteDispatched; Paster.delivered=[]
+        let prior=NSPasteboard.general.text
+        await hidden.probeASR()
+        require(Paster.delivered==[hidden.transcriber.text] && hidden.historyStore.rows.isEmpty &&
+                hidden.lifecycle.pending.isEmpty && hidden.usageCounters.count==0 && hidden.analyticsClient.calls==0 &&
+                hidden.lastRecognizedText==nil && hidden.lastTranscript==nil && NSPasteboard.general.text==prior,
+                "Private dictation must use local speech without cleanup, retention, sync or replay")
+        let routed=AppController()
+        routed.routerConsent=UUID(); Paster.delivered=[]
+        routed.transcriber.onTranscribe={fatalError("Router success ran local ASR")}
+        await routed.probeASR()
+        require(Paster.delivered==["Router final."] && routed.historyStore.rows==["Router final."],"Router final delivered once")
         let live=AppController()
         live.muse.result="Live final."
         live.transcriber.onTranscribe={fatalError("Live final caused a second local transcription")}

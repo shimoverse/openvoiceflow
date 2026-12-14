@@ -103,7 +103,7 @@ struct FixtureSettings {
 final class History {
     var rows:[String]=[]
     var firstDictationDay: Date? { nil }
-    func record(app:String,text:String,words:Int) { rows.append(text) }
+    func record(app:String,text:String,words:Int,id:UUID) { rows.append(text) }
 }
 final class Counters {
     enum Event { case dictationCompleted }
@@ -125,6 +125,10 @@ final class HUD {
 @MainActor final class AppController {
     struct Take { let id:UUID; let settings:FixtureSettings }
     var settings=FixtureSettings()
+    enum FixtureShortcut { case off, commandShiftV }
+    var pasteShortcut=FixtureShortcut.off
+    var pasteLastID:UUID?
+    var streamPartials=false
     var lifecycle=DictationLifecycle()
     let historyStore=History(); let usageCounters=Counters(); let analyticsClient=Analytics(); let hud=HUD()
     var producedRaw:(id:UUID,text:String)?

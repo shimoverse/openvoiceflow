@@ -125,7 +125,7 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
         precondition(installs == 1 && relaunch.progress == nil)
         precondition(!relaunch.shouldPostpone { resumes += 1 })
         RunLoop.main.run(until: Date().addingTimeInterval(15.5))
-        precondition(relaunch.progress == .delayed && resumes == 2, "offer help without forcing quit or a second install")
+        precondition(relaunch.progress == .delayed && resumes == 2, "offer recovery without a second install")
         relaunch.reset()
         print("PASS: scheduled checks, automatic install, manual relaunch, cancellation and recovery")
     }

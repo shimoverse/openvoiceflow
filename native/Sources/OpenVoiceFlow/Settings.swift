@@ -6,6 +6,8 @@ import Security
 struct Settings: Codable, Equatable {
     /// A failed read is not a blank install. Keep its original file intact.
     private(set) var settingsLoadFailed = false
+    /// Runtime-only. Decoded and recovered settings always keep their saved model.
+    private(set) var isNewInstall = false
     var hotkey: Hotkey = .fn
     // Persist a backend value the shipped decoder understands. Its unknown-enum
     // failure resets the entire file, including privacy opt-outs. The extra opt-in
@@ -223,7 +225,8 @@ struct Settings: Codable, Equatable {
               var decoded = try? JSONDecoder().decode(Settings.self, from: data)
         else {
             var defaults = Settings()
-            if !isMissing || analyticsOptOutPresent {
+            defaults.isNewInstall = isMissing && !analyticsOptOutPresent
+            if !defaults.isNewInstall {
                 defaults.settingsLoadFailed = true
                 defaults.shareAnalytics = false
             }
@@ -274,7 +277,7 @@ struct Settings: Codable, Equatable {
     }
 
     @discardableResult
-    func save() -> Bool {
+    func save(requiringSettingsWrite: Bool = false) -> Bool {
         guard !settingsLoadFailed, let data = try? JSONEncoder().encode(self) else { return false }
         // Persist the revoke first, independently of the primary settings write.
         let optOutSaved = !shareAnalytics && (try? Data().write(to: Self.analyticsOptOutURL, options: .atomic)) != nil
@@ -283,7 +286,7 @@ struct Settings: Codable, Equatable {
             try? choice.write(to: Self.copyPreferenceURL, options: [.atomic, .completeFileProtection])
         }
         let settingsSaved = (try? data.write(to: Self.url, options: [.atomic, .completeFileProtection])) != nil
-        if !shareAnalytics { return optOutSaved || settingsSaved }
+        if !shareAnalytics { return settingsSaved || (!requiringSettingsWrite && optOutSaved) }
         guard settingsSaved else { return false }
         // A previous OFF always wins until the new ON is durable and the revoke is gone.
         guard Self.analyticsOptOutPresent else { return true }

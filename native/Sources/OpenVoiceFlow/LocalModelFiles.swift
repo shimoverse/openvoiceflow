@@ -1,9 +1,11 @@
 import Foundation
 
 enum LocalSpeechError: LocalizedError {
-    case unavailable, missing, integrity, language, failed, busy, timeout
+    case unavailable, missing, integrity, language, failed, busy, timeout, saveFailed, changedSetup
     var errorDescription: String? {
         switch self {
+        case .saveFailed: return "Couldn’t save the new model. Your previous selection is still in use."
+        case .changedSetup: return "Your settings changed. Review your language and dictation mode before switching."
         case .unavailable: return "This model needs the Apple silicon version of OpenVoiceFlow."
         case .missing: return "Open Settings and prepare this model before dictating."
         case .integrity: return "Couldn’t verify the local speech files. Please try preparing the model again."

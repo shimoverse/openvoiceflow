@@ -152,6 +152,8 @@ jobs:
       - name: Live dictation and local speech recovery (offline)
         run: |
           bash native/scripts/test-local-models.sh
+          bash native/scripts/test-discovery.sh
+          python3 native/Tests/parakeet_controller_concurrency.py
           bash native/scripts/test-muse.sh
           bash native/scripts/test-dictation-features.sh
       - name: Rewrite, destination and private recovery contracts

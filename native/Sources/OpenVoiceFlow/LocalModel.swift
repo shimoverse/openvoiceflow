@@ -9,6 +9,7 @@ enum LocalModel: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var usesMLX: Bool { self == .parakeet || self == .qwen || self == .tara }
+    var showsLivePreview: Bool { !usesMLX && self != .whistle }
     var needsPreparation: Bool { usesMLX || self == .large }
     var available: Bool {
         #if arch(arm64)
@@ -48,9 +49,9 @@ enum LocalModel: String, CaseIterable, Identifiable {
     }
     var guidance: String {
         switch self {
-        case .turbo: return "Recommended for everyday dictation on Apple silicon. Balances speed and accuracy, with live previews."
+        case .turbo: return "Choose Whisper for live previews or broader language support, including Hindi and Hinglish."
         case .large: return "Try the full model for difficult recordings or words Turbo misses. Allow more time and memory."
-        case .parakeet: return "Recommended for fast English dictation. Automatically detects 25 European languages. No Hindi or Hinglish."
+        case .parakeet: return "Recommended for fast dictation in English and 24 other languages. Text appears on release. No Hindi or Hinglish."
         case .qwen: return "Try Qwen for multilingual dictation, including English, Hindi, Cantonese and Arabic."
         case .tara: return "Recommended for Hindi or Hinglish. Turn on English + Hindi to mix both within a sentence."
         case .tiny: return "For quick tests or limited storage. Expect more mistakes."
@@ -88,5 +89,40 @@ enum LocalModel: String, CaseIterable, Identifiable {
         if code == "tl" { return "Filipino" }
         if code == "yue" { return "Cantonese" }
         return Locale(identifier: "en").localizedString(forLanguageCode: code) ?? code
+    }
+}
+
+/// First-install recommendation only. A saved choice, including an interrupted
+/// setup, is the authority on every subsequent launch.
+enum OnboardingModelPolicy {
+    // Leave space for a temporary copy while verifying the 2.5 GB model.
+    private static let parakeetMinimum: Int64 = 6_000_000_000
+
+    static var freeBytes: Int64 {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return (try? home.resourceValues(
+            forKeys: [.volumeAvailableCapacityForImportantUsageKey]
+        ))?.volumeAvailableCapacityForImportantUsage ?? 0
+    }
+
+    static var hasParakeetSpace: Bool { freeBytes >= parakeetMinimum }
+
+    static func recommended(language: String, mixed: Bool) -> LocalModel {
+        #if arch(arm64)
+        return recommended(appleSilicon: true, helperAvailable: LocalModel.parakeet.available,
+                           availableBytes: freeBytes, language: language, mixed: mixed)
+        #else
+        return .small
+        #endif
+    }
+
+    static func recommended(appleSilicon: Bool, helperAvailable: Bool,
+                            availableBytes: Int64, language: String, mixed: Bool) -> LocalModel {
+        guard appleSilicon else { return .small }
+        if helperAvailable, availableBytes >= parakeetMinimum, !mixed,
+           LocalModel.parakeet.supports(language) {
+            return .parakeet
+        }
+        return availableBytes >= 5_000_000_000 ? .turbo : .small
     }
 }

@@ -10,6 +10,7 @@ final class ModelPreparationStatus: ObservableObject {
     @Published private(set) var errorDetail: String?
     @Published private(set) var canRetry = false
     private var generation = 0
+    private var fromOffer = false
     @Published private(set) var target: String?
     @Published private(set) var preparing = false
     func cancel() {
@@ -29,7 +30,15 @@ final class ModelPreparationStatus: ObservableObject {
         cancel()
     }
 
-    func choose(_ model: String, controller: AppController) {
+    func retry(controller: AppController) {
+        guard canRetry, let target else { return }
+        choose(target, controller: controller, fromOffer: fromOffer)
+    }
+
+    func choose(_ model: String, controller: AppController, fromOffer: Bool = false) {
+        self.fromOffer = fromOffer
+        let previousModel = controller.settings.whisperModel
+        let eligible = !fromOffer || controller.parakeetOfferContext().canSwitch
         generation += 1
         let current = generation
         task?.cancel()
@@ -57,11 +66,22 @@ final class ModelPreparationStatus: ObservableObject {
                     // A failed download, cancelled selection or busy microphone must
                     // leave the user's working model and language untouched.
                     guard choice.available else { throw LocalSpeechError.unavailable }
+                    if fromOffer {
+                        guard choice == .parakeet, eligible else {
+                            throw LocalSpeechError.changedSetup
+                        }
+                    }
                     let candidate = Transcriber(model: model)
                     try await candidate.downloadSelectedModel(model, progress: progress)
                     guard await candidate.isReady(for: model), current == generation,
                           !Task.isCancelled else { throw CancellationError() }
+                    if fromOffer {
+                        let context = controller.parakeetOfferContext(preparingOffer: true)
+                        guard context.suitable, context.modelID == previousModel else { throw LocalSpeechError.changedSetup }
+                        guard context.idle else { throw LocalSpeechError.busy }
+                    }
                     try controller.activate(candidate, choice: choice)
+                    if fromOffer { controller.recordDiscovery(.offerActivated) }
                 } else {
                     let selection = try await controller.selectModel(model)
                     guard !Task.isCancelled, current == generation else { return }
@@ -88,6 +108,7 @@ final class ModelPreparationStatus: ObservableObject {
                 errorDetail = WhistleError.unsupportedLanguage.localizedDescription
             } catch {
                 guard current == generation else { return }
+                if fromOffer { controller.recordDiscovery(.offerFailed) }
                 message = "Couldn’t prepare the model"
                 errorDetail = error.localizedDescription
                 canRetry = true
@@ -525,7 +546,26 @@ final class AppController: ObservableObject {
 
     var isPaused: Bool { pausedUntil != nil }
 
+    let isExistingInstall: Bool
+
     init(settings: Settings = .load()) {
+        var settings = settings
+        // Decide before onboarding writes anything. A fresh install is still
+        // fresh on the next launch even if the user chose Whisper during setup.
+        let defaults = UserDefaults.standard
+        let key = "wasOnboardedBefore081"
+        if settings.settingsLoadFailed {
+            isExistingInstall = false
+        } else if settings.isNewInstall {
+            isExistingInstall = false
+            defaults.set(false, forKey: key)
+            settings.whisperModel = OnboardingModelPolicy.recommended(
+                language: settings.language, mixed: defaults.bool(forKey: "mixedEnglishHindi")
+            ).id
+        } else {
+            isExistingInstall = defaults.object(forKey: key) as? Bool ?? settings.didOnboard
+            defaults.set(isExistingInstall, forKey: key)
+        }
         self.settings = settings
         self.hotkey = HotkeyEngine(hotkey: settings.hotkey)
         self.transcriber = Transcriber(model: settings.whisperModel)
@@ -562,6 +602,27 @@ final class AppController: ObservableObject {
         }
     }
 
+    func recordDiscovery(_ action: UsageCounters.Event) {
+        guard settings.shareAnalytics, !privateMode, !settings.settingsLoadFailed,
+              !analyticsClient.isDeleting, !analyticsIdentity.storageFailed,
+              !usageCounters.storageFailed else { return }
+        usageCounters.record(action)
+    }
+
+    func parakeetOfferContext(preparingOffer: Bool = false) -> ParakeetOfferContext {
+        let idle = settings.didOnboard && !settings.settingsLoadFailed && !privateMode &&
+            !isRecording && !isWorking && !replaying && !meetingOperation &&
+            !meetingStore.isRecording && !meetingStore.isTranscribing && !meetingStore.isFinalizing &&
+            meetingStore.notesGenerationID == nil && !needsResultReviewBeforeUpdate &&
+            !analyticsClient.isDeleting && (preparingOffer || !modelPreparation.preparing)
+        return ParakeetOfferContext(
+            existingInstall: isExistingInstall, modelID: settings.whisperModel,
+            language: settings.language, mixed: tools.mixed,
+            cloudSpeech: muse.consent != nil || router.consent != nil,
+            available: LocalModel.parakeet.available,
+            enoughSpace: preparingOffer || OnboardingModelPolicy.hasParakeetSpace, idle: idle)
+    }
+
     // MARK: listening lifecycle
 
     /// Prepares the local speech engine for onboarding, forwarding WhisperKit's
@@ -574,15 +635,36 @@ final class AppController: ObservableObject {
         try validateSelection(model, generation: generation)
     }
 
+    /// Prepare an isolated engine so retrying or cancelling setup never
+    /// replaces a working selection with a partial download.
+    func prepareOnboardingChoice(_ choice: LocalModel,
+        progress: @escaping Transcriber.DownloadProgressObserver
+    ) async throws -> Int {
+        guard choice.available else { throw LocalSpeechError.unavailable }
+        guard choice.supports(settings.language), choice != .parakeet || !tools.mixed else {
+            throw LocalSpeechError.language
+        }
+        let generation = modelSelectionGeneration
+        let candidate = Transcriber(model: choice.id)
+        try await candidate.downloadSelectedModel(choice.id, progress: progress)
+        guard await candidate.isReady(for: choice.id), generation == modelSelectionGeneration,
+              !Task.isCancelled else { throw CancellationError() }
+        guard choice != .parakeet || !tools.mixed else { throw LocalSpeechError.language }
+        try activate(candidate, choice: choice)
+        return modelSelectionGeneration
+    }
+
     fileprivate func activate(_ candidate: Transcriber, choice: LocalModel) throws {
         guard !meetingOperation, !meetingStore.isRecording, !meetingStore.isTranscribing,
-              !meetingStore.isFinalizing, !isRecording, !isWorking else { throw LocalSpeechError.busy }
+              !meetingStore.isFinalizing, !isRecording, !isWorking, !replaying else { throw LocalSpeechError.busy }
         guard choice.supports(settings.language) else { throw LocalSpeechError.language }
+        var proposed = settings
+        proposed.whisperModel = choice.id
+        guard proposed.save(requiringSettingsWrite: true) else { throw LocalSpeechError.saveFailed }
         modelSelectionGeneration += 1
         invalidateDictation()
         transcriber = candidate
-        settings.whisperModel = choice.id
-        settings.save()
+        settings = proposed
         lastError = nil
     }
 

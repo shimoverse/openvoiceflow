@@ -72,14 +72,25 @@ final class AudioCapture {
         return lock.withLock { samples }
     }
 
+    /// Read only a new slice, independent of preview and final transcription.
+    /// Returning nil abandons a stalled stream without truncating local audio.
+    func streamFrames(from offset: Int, limit: Int) -> [Float]? {
+        lock.withLock {
+            guard offset >= 0, offset <= samples.count, samples.count - offset <= 5 * 16_000,
+                  limit > 0, limit <= 1_280 else { return nil }
+            let end = min(samples.count, offset + limit)
+            return Array(samples[offset..<end])
+        }
+    }
+
     /// Only the newest words fit in the live preview. Copy a bounded suffix
     /// so appending on the audio thread never has to copy the whole recording.
     /// The full buffer stays intact for stop() and Retry.
-    func preview(after frame: inout Int) -> [Float]? {
+    func preview(after frame: inout Int, from start: Int = 0) -> [Float]? {
         lock.withLock {
-            guard samples.count > 8_000, samples.count > frame else { return nil }
+            guard samples.count - start > 8_000, samples.count > frame else { return nil }
             frame = samples.count
-            return Array(samples.suffix(8 * 16_000))
+            return Array(samples.suffix(min(samples.count - start, 8 * 16_000)))
         }
     }
 

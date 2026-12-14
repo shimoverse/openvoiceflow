@@ -79,6 +79,11 @@ final class Capture {
         precondition(capture.preview(after: &cursor) == nil, "unchanged samples must not be decoded again")
         capture.samples.append(-1)
         precondition(capture.preview(after: &cursor)?.last == -1)
+        precondition(capture.streamFrames(from: 0, limit: 1280) == nil, "never skip ahead on a stalled stream")
+        let count = capture.samples.count
+        precondition(capture.streamFrames(from: count-1, limit: 1280) == [-1])
+        var segment = 0
+        precondition(capture.preview(after: &segment, from: count-9000)?.count == 9000)
         let full = capture.stop()
         precondition(full.count == 300 * 16_000 + 1 && full.first == 0 && full.last == -1)
         print("PASS: 5 minute take, 128000 preview frames, all 4800001 frames kept for final transcription")
@@ -88,7 +93,7 @@ final class Capture {
 }
 '''.replace("__START__", member("func start() throws")).replace("__STOP__", member("func stop() -> [Float]"))
 
-fixture = fixture.replace("__PREVIEW__", member("func preview("))
+fixture = fixture.replace("__PREVIEW__", member("func preview(") + "\n" + member("func streamFrames("))
 
 with TemporaryDirectory() as folder:
     probe = Path(folder) / "CaptureProbe.swift"

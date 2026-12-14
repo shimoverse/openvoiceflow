@@ -126,6 +126,8 @@ enum FakeHUDError { case microphone }
     var streamPartials = false
     var maxRecordTask: Task<Void, Never>?
     init(meetingStore: StoreFacade) { self.meetingStore = meetingStore }
+    func cancelLiveDictation() {}
+    func startLiveDictation(_ configuration: DictationCapture?) -> Bool { false }
     func startPartialStream() {}
     func stopAndProcess() {}
     func prepareTake(destination: DictationDestination, configuration: DictationCapture?) {}

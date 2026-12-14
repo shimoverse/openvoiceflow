@@ -41,3 +41,10 @@ a release verified — they cover everything a compile can't.
 9. **Menu-bar squeeze** — on a crowded bar (or a notched laptop), confirm the
    dashboard Home banner appears when the icon is hidden and disappears when
    it's visible again.
+
+## 0.6.17 live dictation
+
+- Fresh install and upgrade start with Meta off. With no key entered, local recording, setup and meetings must make no speech API request.
+- Test with generated phrases and an isolated receiver first. Confirm partial corrections replace earlier drafts, no partial is pasted, release sends the final short packet and only one result reaches History. Disconnect and confirm full local recovery. Retry stays on the Mac.
+- For a live test use an authorized Meta Model API key and a test audio budget. Verify key checking sends no audio, automatic language detection, optional English/Hindi hints, ending a take online and offline, and switching to local mode during a take. Measure release to paste separately from optional text cleanup.
+- Never dictate real secrets. A password field does not prevent streaming an enabled take to Meta.

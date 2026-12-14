@@ -116,7 +116,7 @@ final class UpdaterController: ObservableObject {
     /// the view happened to reload.
     @Published private(set) var canCheckForUpdates = false
 
-    private static let lastSuccessfulCheckKey = "OVFLastSuccessfulUpdateCheck"
+    private static let lastSuccessfulCheckKey = DashboardLaunch.successfulCheckKey
     @Published private(set) var status = UpdateCheckStatus(
         lastSuccessfulCheckAt: UserDefaults.standard.object(forKey: lastSuccessfulCheckKey) as? Date
     )
@@ -149,7 +149,7 @@ final class UpdaterController: ObservableObject {
     /// Fires at the next 3 PM Pacific deadline (UpdateSchedule).
     private var scheduledCheck: Timer?
     private var wakeObserver: NSObjectProtocol?
-    private static let lastScheduledCheckKey = "OVFLastScheduledUpdateCheck"
+    private static let lastScheduledCheckKey = DashboardLaunch.scheduledCheckKey
 
     private init() {
         let probe = UpdaterProbe()

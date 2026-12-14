@@ -66,6 +66,17 @@ final class Delegate: NSObject, NSApplicationDelegate {
         DashboardLaunch.markBackgroundInstall(build:"54", defaults:defaults, now:now)
         check(launch(elapsed:600), "expired marker")
         defaults.removePersistentDomain(forName:key)
+        func legacy(_ started: Double, _ verified: Double?) -> Bool {
+            defaults.removePersistentDomain(forName: key)
+            defaults.set(now.addingTimeInterval(started), forKey: "OVFLastScheduledUpdateCheck")
+            defaults.set(verified.map { now.addingTimeInterval($0) }, forKey: "OVFLastSuccessfulUpdateCheck")
+            return launch()
+        }
+        check(!legacy(-15, -14) && launch(), "0.7.0 scheduled update quiet on migration only")
+        check(legacy(-120, -10), "manual update after an earlier automatic check")
+        check(legacy(-15, nil) && legacy(-10, -40), "scheduled check was not successful")
+        check(legacy(-500, -499) && legacy(20, 21), "old or future schedule")
+        defaults.removePersistentDomain(forName: key)
         let early = DashboardPresenter()
         var opened = 0
         early.show()

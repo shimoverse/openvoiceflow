@@ -5,6 +5,9 @@ import SwiftUI
 /// manual install, Finder launch, Dock click or menu request should open UI.
 enum DashboardLaunch {
     private static let quietInstall = "OVFBackgroundInstall"
+    private static let hasLaunchPolicy = "OVFHasDashboardLaunchPolicy"
+    static let scheduledCheckKey = "OVFLastScheduledUpdateCheck"
+    static let successfulCheckKey = "OVFLastSuccessfulUpdateCheck"
 
     static func isLogin(_ event: NSAppleEventDescriptor?) -> Bool {
         guard let event, event.eventID == kAEOpenApplication else { return false }
@@ -19,11 +22,23 @@ enum DashboardLaunch {
     }
 
     static func shouldOpen(login: Bool, build: String, defaults: UserDefaults = .standard, now: Date = Date()) -> Bool {
+        let firstLaunch = !defaults.bool(forKey: hasLaunchPolicy)
+        if firstLaunch { defaults.set(true, forKey: hasLaunchPolicy) }
         let marker = defaults.dictionary(forKey: quietInstall)
         if marker != nil { defaults.removeObject(forKey: quietInstall) }
         guard !login else { return false }
-        guard let date = marker?["date"] as? Date, marker?["build"] as? String == build else { return true }
-        return !(0..<300).contains(now.timeIntervalSince(date))
+        if let marker {
+            guard let date = marker["date"] as? Date, marker["build"] as? String == build else { return true }
+            return !(0..<300).contains(now.timeIntervalSince(date))
+        }
+        // Older releases cannot mark an unattended install. Only on migration,
+        // infer one from a successful check immediately after the scheduled
+        // check began. Never suppress a later launch based on those timestamps.
+        guard firstLaunch, let started = defaults.object(forKey: scheduledCheckKey) as? Date,
+              let verified = defaults.object(forKey: successfulCheckKey) as? Date,
+              (0...30).contains(verified.timeIntervalSince(started)),
+              (0..<300).contains(now.timeIntervalSince(verified)) else { return true }
+        return false
     }
 }
 

@@ -62,6 +62,10 @@ struct FirstWordsPayoff {
     }
 }
 
+private enum SetupPhase {
+    case checking, choose, preparing, failed, ready
+}
+
 /// First-run onboarding — phase-06 redesign.
 ///
 /// Five steps, one idea each: welcome ("I live up there") → three permissions
@@ -73,7 +77,7 @@ struct OnboardingView: View {
     let showDashboard: () -> Void
     @State private var step = 0
     @State private var granted: [Permission: Bool] = [:]
-    @State private var downloadDone = false
+    @State private var setupPhase = SetupPhase.checking
     @State private var helloDone = false
     @State private var skippedFirstTake = false
     /// Polls TCC while the permissions step is on screen (see T4).
@@ -87,11 +91,7 @@ struct OnboardingView: View {
     /// How many words of the ink fill have been inked in (T9).
     @State private var revealedWords = 0
     @State private var fillTask: Task<Void, Never>?
-    /// Download progress, mirrored up from the step so the footer can show it.
-    /// Starts as a nudge because nothing downloads until an engine is chosen.
-    @State private var downloadPercent = "waiting on your pick"
-    /// Mirrors `DownloadMeter.displayFraction` so the footer's "Try it" pill
-    /// can fill up in step with the transfer instead of sitting there mute.
+    /// Mirrors the progress card in the fixed footer, even when scrolled.
     @State private var downloadFraction: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
@@ -145,14 +145,17 @@ struct OnboardingView: View {
                 quiet("\(grantedCount) of 3")
             }
         case 2:
-            if downloadDone {
+            switch setupPhase {
+            case .checking:
+                quiet("Checking model…")
+            case .choose:
+                pill("Download & use") { setupPhase = .preparing }
+            case .preparing:
+                fillingPill("Preparing…", fraction: downloadFraction)
+            case .failed:
+                pill("Try again") { setupPhase = .preparing }
+            case .ready:
                 pill("Try it") { step = 3 }
-            } else {
-                // A greyed-out pill that fills in step with the transfer —
-                // the destination is on screen the whole time, not just the
-                // instant it's reachable, so the wait reads as progress
-                // toward something rather than a stall with no exit.
-                fillingPill("Try it", fraction: downloadFraction)
             }
         case 3:
             // No pill here at all: the only way forward is to speak (or Skip).
@@ -194,10 +197,7 @@ struct OnboardingView: View {
             .padding(.horizontal, 22).padding(.vertical, 10)
     }
 
-    /// The disabled "Try it" pill during the speech-engine download: same
-    /// shape and label as the live pill, but its fill climbs from empty to
-    /// full with the transfer instead of appearing only once tappable. No
-    /// number on it — the fill itself is the progress readout.
+    /// Fill the disabled footer action while preparing the speech model.
     private func fillingPill(_ title: String, fraction: Double) -> some View {
         Text(title)
             .font(.system(size: 13.5, weight: .semibold))
@@ -225,8 +225,8 @@ struct OnboardingView: View {
         case 1: permissions
         case 2:
             ScrollView {
-                KnowMeDownloadStep(controller: controller, done: $downloadDone,
-                                   percent: $downloadPercent, fraction: $downloadFraction, palette: p)
+                KnowMeDownloadStep(controller: controller, phase: $setupPhase,
+                                   fraction: $downloadFraction, palette: p)
             }
         case 3: tryItStep
         default: payoffStep
@@ -436,18 +436,18 @@ struct OnboardingView: View {
 
     /// Step 3 — the moment the app stops being a promise.
     ///
-    /// A suggested sentence sits in the field in grey; the user's own words ink
-    /// in over it as they speak, and the caret walks the boundary between spoken
-    /// and unspoken. The grey line is a suggestion, not a script: say something
-    /// else and it is discarded the instant the first real word lands.
+    /// Whisper can show partial results. Other engines show the final words
+    /// when the user releases the shortcut.
     private var tryItStep: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let preview = LocalModel(rawValue: controller.settings.whisperModel)?.showsLivePreview ?? true
+        return VStack(alignment: .leading, spacing: 0) {
             Text("Say anything.")
                 .font(.system(size: 25, weight: .bold)).kerning(-0.625)
                 .foregroundStyle(p.ink)
             (Text("Hold ")
                 + Text(controller.settings.hotkey.displayName).bold()
-                + Text(" and talk. Not sure what to say? Read the grey line."))
+                + Text(preview ? " and talk. Not sure what to say? Read the grey line."
+                               : " and talk. Release the key to see your words."))
                 .font(.system(size: 13)).foregroundStyle(p.ink2)
                 .padding(.top, 6)
 
@@ -474,11 +474,18 @@ struct OnboardingView: View {
                 revealedWords: revealedWords,
                 idleHint: controller.isRecording
                     ? nil
+                    : controller.isWorking ? "Transcribing on your Mac…"
                     : "Hold \(controller.settings.hotkey.glyph) and read the grey line out loud.",
                 isRecording: controller.isRecording,
                 palette: p)
                 .padding(.top, 18)
 
+            if !controller.isListening {
+                Button("Can’t start dictation. Review permissions") { step = 1 }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(p.accent)
+                    .padding(.top, 10)
+            }
             if !helloDone {
                 Button("Skip") {
                     fillTask?.cancel()
@@ -752,98 +759,84 @@ final class DownloadMeter: ObservableObject {
 /// name and the words it will get wrong.
 private struct KnowMeDownloadStep: View {
     @ObservedObject var controller: AppController
-    @Binding var done: Bool
-    @Binding var percent: String
-    /// Mirrors `meter.displayFraction` up to the footer's filling pill.
+    @Binding var phase: SetupPhase
     @Binding var fraction: Double
     let palette: OBPalette
     @StateObject private var meter = DownloadMeter()
-    @State private var failed = false
     @State private var failureDetail: String?
     @State private var showDetail = false
-    /// True when the model was already on disk, so there is nothing to show.
-    @State private var skipProgress = false
     @State private var name = ""
-    /// Whether the profile draft has been loaded — see appear().
     @State private var hydrated = false
-    /// The engine driving the current (or about-to-start) download. Defaults
-    /// to the recommended pick on appear rather than waiting for a tap — the
-    /// choice is still entirely the user's, they just start from the best
-    /// answer for this Mac instead of a blank row of radio buttons.
     @State private var selected: String?
-    /// Invalidates a superseded download's callbacks when the user switches
-    /// engines mid-transfer, so the old transfer can't drive the new bar.
+    @State private var recommended: LocalModel = .small
     @State private var generation = 0
-    /// The pending/running download task, cancelled whenever a newer choice
-    /// supersedes it — cancellation reaches all the way into the transfer.
     @State private var pending: Task<Void, Never>?
-    /// True during the grace window between tapping an engine and the
-    /// download actually starting — browsing must not start four downloads.
-    @State private var debouncing = false
 
     private var p: OBPalette { palette }
 
-    /// The engines on offer — size and benefit up front, decision theirs.
-    /// First-run Whisper choices; beta models are offered in Dashboard Settings.
-    private static let engines: [(id: String, name: String, size: String, benefit: String)] = [
-        ("tiny", "Tiny", "39 MB", "Fastest. Fine for quick notes."),
-        ("small", "Small", "466 MB", "Everyday dictation on any Mac."),
-        ("medium", "Medium", "1.5 GB", "Hears more, asks more of your Mac."),
-        // The id is the WhisperKit repo folder suffix (openai_whisper-…);
-        // "large-v3-turbo" shipped in 0.5.2 and matched NOTHING — every user
-        // who picked it hit a guaranteed "no models found" failure.
-        ("large-v3-v20240930", "Large turbo", "1.6 GB", "Balanced choice for Apple silicon."),
-    ]
-
-    /// Which engine the RECOMMENDED chip sits on, decided from this Mac —
-    /// no permissions involved: chip type and free disk are plain reads.
-    /// Apple Silicon absorbs Large turbo easily and its accuracy is what
-    /// people keep once they've heard it; Intel gets Small, and so does any
-    /// Mac without real headroom past the 1.6 GB download.
-    private static let recommendedEngineID: String = {
-        var sysinfo = utsname()
-        uname(&sysinfo)
-        let machine = withUnsafeBytes(of: &sysinfo.machine) { buf in
-            String(decoding: buf.prefix(while: { $0 != 0 }), as: UTF8.self)
+    private typealias Engine = (id: String, name: String, size: String, benefit: String)
+    private var engines: [Engine] {
+        var options: [Engine] = [
+            ("large-v3-v20240930", "Whisper Turbo", LocalModel.turbo.size, "Live previews and 99 languages."),
+            ("medium", "Whisper Medium", LocalModel.medium.size, "More accurate than Small on some recordings."),
+            ("small", "Whisper Small", LocalModel.small.size, "Everyday dictation on any Mac."),
+            ("tiny", "Whisper Tiny", LocalModel.tiny.size, "Quick tests or limited storage.")
+        ]
+        if recommended == .parakeet {
+            let model = LocalModel.parakeet
+            options.insert((model.id, model.name, model.size, "Fast. Text appears on release."), at: 0)
         }
-        let appleSilicon = machine.hasPrefix("arm64")
+        // Resumed setup can have a model outside the first-run shortlist.
+        // Keep that choice visible and never silently replace it.
+        let current = controller.settings.whisperModel
+        if !options.contains(where: { $0.id == current }) {
+            let model = LocalModel(rawValue: current)
+            options.insert((current, model?.name ?? current, model?.size ?? "", "Your current model"), at: 0)
+        }
+        return options
+    }
 
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let free = (try? home.resourceValues(
-            forKeys: [.volumeAvailableCapacityForImportantUsageKey]
-        ))?.volumeAvailableCapacityForImportantUsage ?? 0
-        let roomy = free > 5_000_000_000  // model + working headroom
+    private var guidance: String {
+        if recommended == .parakeet || controller.settings.whisperModel == LocalModel.parakeet.id {
+            return "Parakeet detects 25 languages. For Hindi, Hinglish or live previews, choose Whisper."
+        }
+        return "Whisper supports 99 languages, including Hindi. Compare more models in Settings."
+    }
 
-        return (appleSilicon && roomy) ? "large-v3-v20240930" : "small"
-    }()
+    // Progress updates redraw the picker frequently. Resolve language names once.
+    private static let modelHelp = Dictionary(uniqueKeysWithValues: LocalModel.allCases.map { model in
+        let languages = model.codes?.map(LocalModel.displayName).joined(separator: ", ") ?? model.languages
+        return (model.id, "\(model.guidance)\n\(languages)")
+    })
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(skipProgress ? "Who am I typing for?" : "Pick your speech engine.")
+            Text("Choose your speech model.")
                 .font(.system(size: 25, weight: .bold)).kerning(-0.625)
                 .foregroundStyle(p.ink)
-            Text(skipProgress
-                 ? "One answer, and your name comes out spelled right the first time."
-                 : "99 languages offline. Compare more models later in Settings.")
+            Text(guidance)
                 .font(.system(size: 13)).foregroundStyle(p.ink2)
                 .padding(.top, 6)
-
-            if !skipProgress {
-                engineCard.padding(.top, 16)
+            engineCard.padding(.top, 10)
+            if phase == .preparing || phase == .failed {
+                progressCard.padding(.top, 8)
             }
-            interviewCard.padding(.top, 14)
-            if selected != nil && !skipProgress {
-                progressCard.padding(.top, 14)
-            }
-            Spacer()
+            interviewCard.padding(.top, 8)
         }
         .onAppear(perform: appear)
-        .onDisappear(perform: persist)
-        // Keeps the footer's filling pill honest through the whole ride,
-        // including the optimizing creep after the transfer itself ends —
-        // that phase has no discrete callback of its own to hang an update
-        // off of, so this is the one thing that has to poll.
-        .task {
+        .onDisappear {
+            cancelPreparation()
+            persist()
+        }
+        .onChange(of: controller.settings.whisperModel) { model in
+            if model != selected { choose(model) }
+        }
+        .onChange(of: phase) { next in
+            guard next == .preparing, let selected else { return }
+            startDownload(selected)
+        }
+        .task(id: phase) {
+            guard phase == .preparing else { return }
             while !Task.isCancelled {
                 fraction = meter.displayFraction
                 try? await Task.sleep(for: .milliseconds(120))
@@ -853,9 +846,10 @@ private struct KnowMeDownloadStep: View {
 
     private var engineCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(Self.engines.enumerated()), id: \.element.id) { index, engine in
+            ForEach(Array(engines.enumerated()), id: \.element.id) { index, engine in
+                let hint = Self.modelHelp[engine.id] ?? engine.benefit
                 if index > 0 { Divider().overlay(p.hairline) }
-                Button { choose(engine.id) } label: {
+                Button { if selected != engine.id { choose(engine.id) } } label: {
                     HStack(spacing: 12) {
                         Circle()
                             .strokeBorder(selected == engine.id ? p.accent : p.ink3, lineWidth: 1.5)
@@ -863,7 +857,7 @@ private struct KnowMeDownloadStep: View {
                             .frame(width: 15, height: 15)
                         Text(engine.name)
                             .font(.system(size: 13, weight: .semibold)).foregroundStyle(p.ink)
-                        if engine.id == Self.recommendedEngineID {
+                        if engine.id == recommended.id {
                             Text("RECOMMENDED")
                                 .font(.system(size: 9, weight: .bold)).kerning(0.5)
                                 .foregroundStyle(p.accent)
@@ -877,11 +871,13 @@ private struct KnowMeDownloadStep: View {
                         Text(engine.size)
                             .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(p.ink3)
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .padding(.horizontal, 16).padding(.vertical, 7)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(hint)
                 .accessibilityLabel("\(engine.name), \(engine.size). \(engine.benefit)")
+                .accessibilityHint(hint)
                 .accessibilityAddTraits(selected == engine.id ? .isSelected : [])
             }
         }
@@ -899,7 +895,7 @@ private struct KnowMeDownloadStep: View {
                 fill: p.ink.opacity(0.06),
                 accent: p.accent)
         }
-        .padding(18)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: DT.rCard).fill(p.card))
         .overlay(RoundedRectangle(cornerRadius: DT.rCard).strokeBorder(p.hairline))
     }
@@ -915,7 +911,7 @@ private struct KnowMeDownloadStep: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(scheme_chipInk)
                 Spacer()
-                if failed {
+                if phase == .failed {
                     Text("stopped").font(.system(size: 11.5)).foregroundStyle(DT.errorAccent)
                 } else {
                     metric(meter.sizeText, color: p.ink2)
@@ -934,7 +930,7 @@ private struct KnowMeDownloadStep: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(p.ink.opacity(0.09))
-                    Capsule().fill(failed ? DT.errorAccent : p.accent)
+                    Capsule().fill(phase == .failed ? DT.errorAccent : p.accent)
                         .frame(width: geo.size.width * meter.displayFraction)
                 }
             }
@@ -942,26 +938,15 @@ private struct KnowMeDownloadStep: View {
             .animation(DT.spineCurve, value: meter.displayFraction)
             .padding(.top, 11)
 
-            if failed {
-                // Not "check your connection" — the 0.5.2 model-id bug proved
-                // that guessing a cause gaslights the user when it's wrong.
-                Text("That stopped — Details has the reason.")
-                    .font(.system(size: 12.5)).foregroundStyle(Color(hex: 0xC9C3B4))
-                    .padding(.top, 9)
-                HStack(spacing: 14) {
-                    Button("Try again") { if let selected { restart(engine: selected, delayMilliseconds: 0) } }
+            if phase == .failed {
+                HStack {
+                    Text("Couldn’t prepare this model. Try again or choose another.")
+                        .font(.system(size: 12.5)).foregroundStyle(p.ink2)
+                    Button(showDetail ? "Hide details" : "Details") { showDetail.toggle() }
                         .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(p.onAccent)
-                        .padding(.horizontal, 14).padding(.vertical, 6)
-                        .background(Capsule().fill(p.accent))
-                    if failureDetail != nil {
-                        Button(showDetail ? "Hide details" : "Details") { showDetail.toggle() }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11.5)).foregroundStyle(p.ink3)
-                    }
+                        .font(.system(size: 11.5)).foregroundStyle(p.ink3)
                 }
-                .padding(.top, 9)
+                .padding(.top, 7)
                 if showDetail, let failureDetail {
                     Text(failureDetail)
                         .font(.system(size: 10.5, design: .monospaced))
@@ -971,19 +956,14 @@ private struct KnowMeDownloadStep: View {
                         .padding(.top, 6)
                 }
             } else {
-                // Every wait names itself. A bar with no explanation reads as
-                // broken — at zero during the grace window, and (the cold-run
-                // finding) at "100%" while the model is still being compiled.
-                Text(debouncing
-                     ? "Starting in a moment — switch engines freely."
-                     : meter.optimizing
-                       ? "Downloaded — now optimizing for your Mac. First run only."
-                       : "Downloaded once. After this, everything runs offline on this Mac.")
+                Text(meter.optimizing
+                     ? "Preparing the model for your Mac…"
+                     : "Files are downloaded once. Dictation runs on your Mac.")
                     .font(.system(size: 11)).foregroundStyle(p.ink3)
-                    .padding(.top, 9)
+                    .padding(.top, 6)
             }
         }
-        .padding(.horizontal, 17).padding(.vertical, 14)
+        .padding(.horizontal, 17).padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: DT.rCard).fill(p.ink.opacity(0.03)))
         .overlay(RoundedRectangle(cornerRadius: DT.rCard).strokeBorder(p.hairline))
     }
@@ -1004,91 +984,75 @@ private struct KnowMeDownloadStep: View {
             hydrated = true
             name = controller.profileStore.profile.name
         }
-        guard !done, selected == nil else { return }
-        // A reinstall already has an engine on disk: no choice to re-litigate,
-        // no bar for something instant — straight to the name. Otherwise
-        // start from the engine recommended for this Mac rather than an
-        // empty picker — a tap on any other row still overrides it freely.
-        Task {
-            let model = controller.settings.whisperModel
-            let selection = controller.modelSelectionGeneration
-            if await controller.isModelReady(model, generation: selection) {
-                guard selected == nil, controller.modelSelectionGeneration == selection else { return }
-                skipProgress = true
-                done = true
-            } else if selected == nil, controller.modelSelectionGeneration == selection {
-                choose(Self.recommendedEngineID)
-            }
-        }
+        recommended = OnboardingModelPolicy.recommended(
+            language: controller.settings.language, mixed: controller.tools.mixed)
+        choose(controller.settings.whisperModel)
     }
 
-    private func choose(_ id: String) {
-        guard id != selected else { return }
-        selected = id
-        restart(engine: id, delayMilliseconds: 1500)
-    }
-
-    /// Supersede whatever the previous tap started — pending or mid-transfer —
-    /// and begin `engine` after the grace window (zero for Try again). The
-    /// window is what makes browsing safe: compare all four options and only
-    /// the one your choice rests on downloads.
-    private func restart(engine: String, delayMilliseconds: Int) {
+    private func cancelPreparation() {
         generation += 1
-        let gen = generation
         pending?.cancel()
-        done = false
-        failed = false
+        pending = nil
+        meter.reset()
+        fraction = 0
         failureDetail = nil
         showDetail = false
-        meter.reset()
-        percent = "starting…"
-        debouncing = delayMilliseconds > 0
+    }
 
+    /// Browsing the models never starts a network transfer or changes Settings.
+    private func choose(_ id: String) {
+        cancelPreparation()
+        selected = id
+        guard id == controller.settings.whisperModel else {
+            phase = .choose
+            return
+        }
+        phase = .checking
+        let gen = generation
+        let selection = controller.modelSelectionGeneration
         pending = Task {
-            if delayMilliseconds > 0 {
-                try? await Task.sleep(for: .milliseconds(delayMilliseconds))
-                guard !Task.isCancelled, gen == generation else { return }
-                debouncing = false
-            }
-            await download(engine: engine, gen: gen)
+            let ready = await controller.isModelReady(id, generation: selection)
+            guard gen == generation, !Task.isCancelled else { return }
+            phase = ready ? .ready : .choose
         }
     }
 
-    private func download(engine: String, gen: Int) async {
-        do {
-            let selection = try await controller.selectModel(engine)
-            guard gen == generation, !Task.isCancelled else { return }
-            // Readiness belongs to this exact selection, not just its model name.
-            if await controller.isModelReady(engine, generation: selection) {
+    private func startDownload(_ engine: String) {
+        cancelPreparation()
+        let gen = generation
+        pending = Task {
+            do {
+                let progress: Transcriber.DownloadProgressObserver = { [self] received, expected in
+                    Task { @MainActor in
+                        guard gen == generation, phase == .preparing else { return }
+                        meter.update(received: received, expected: expected)
+                        if expected > 0 && received >= expected { meter.beginOptimizing() }
+                    }
+                }
+                let selection: Int
+                if let choice = LocalModel(rawValue: engine), choice.needsPreparation {
+                    selection = try await controller.prepareOnboardingChoice(choice, progress: progress)
+                } else {
+                    selection = try await controller.selectModel(engine)
+                    try Task.checkCancellation()
+                    if !(await controller.isModelReady(engine, generation: selection)) {
+                        try await controller.prepareModelForOnboarding(engine, generation: selection, progress: progress)
+                    }
+                }
+                guard await controller.isModelReady(engine, generation: selection) else {
+                    throw LocalSpeechError.failed
+                }
                 guard gen == generation, !Task.isCancelled else { return }
                 meter.complete()
-                done = true
-                return
+                phase = .ready
+            } catch {
+                // Ignore only our own cancellation. A transfer that stops on its
+                // own must offer retry rather than leaving setup stuck at 99%.
+                guard gen == generation, !Task.isCancelled else { return }
+                failureDetail = error.localizedDescription
+                meter.reset()
+                phase = .failed
             }
-            try await controller.prepareModelForOnboarding(engine, generation: selection) { received, expected in
-                Task { @MainActor in
-                    guard gen == generation, !done else { return }
-                    meter.update(received: received, expected: expected)
-                    // The last progress callback is the transfer ending, not
-                    // the model being ready — the compile that follows has no
-                    // progress of its own, so hand the bar over here.
-                    if expected > 0 && received >= expected {
-                        // Reserve 100% for confirmed model readiness.
-                        meter.beginOptimizing()
-                    }
-                    percent = meter.percentText
-                }
-            }
-            guard gen == generation, !Task.isCancelled,
-                  await controller.isModelReady(engine, generation: selection) else { return }
-            meter.complete()
-            done = true
-        } catch is CancellationError {
-            // Superseded by a newer choice — the new download owns the UI.
-        } catch {
-            guard gen == generation else { return }
-            failed = true
-            failureDetail = error.localizedDescription
         }
     }
 

@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-12-13
+
+### Added
+- **Try NVIDIA Parakeet V3** with one click when you update from a compatible Whisper setup. It detects 25 languages including English and shows text after you release the shortcut. Keep Whisper for live previews, Hindi, Hinglish or its broader 99-language coverage. You can switch back in Settings.
+- **What’s new** in the dashboard bell keeps release notes and tips together. Open a tip to jump to Paste last dictation, Dictionary or Performance. Read items fade and your unread count stays on this Mac.
+- The existing usage sharing control covers aggregate counts for the offer, successful switches and discovery buttons. These counts skip private mode and periods when sharing is off.
+
+### Changed
+- **New installs** preselect Parakeet on Apple silicon with a supported language and at least 6 GB free. Review the 2.5 GB download before starting. Intel Macs start with Whisper Small. Updates keep your current model.
+- Your current model stays active while Parakeet prepares. If preparation fails or you cancel, you can keep dictating with your existing model.
+
 ## [0.8.0] — 2026-12-13
 
 ### Added

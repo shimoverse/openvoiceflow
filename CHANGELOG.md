@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-13
+
+### Fixed
+- **Install and Relaunch** now opens the dashboard in front after a manual update. Opening OpenVoiceFlow from Finder, the Dock or the menu bar brings back a hidden, minimized or closed dashboard. A second window is unnecessary.
+- **Login and unattended updates** keep working in the background. First launch still opens setup.
+
 ## [0.7.0] — 2026-12-13
 
 ### Added

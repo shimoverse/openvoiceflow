@@ -1,5 +1,13 @@
 # On-device verification checklist
 
+## Dashboard launch and reopen
+
+Run `bash native/scripts/test-dashboard-window.sh` on a Mac with an active desktop. The isolated test app verifies that one dashboard becomes visible and receives keyboard focus, with and without a Dock icon.
+
+- Choose Install and Relaunch manually. Check that the new version runs and its dashboard comes to the front without another click.
+- Switch to Settings, hide or minimize the app and reopen it from Finder or the Dock. Check that Settings is still selected and that typing goes to the reopened window. Close it and reopen it again.
+- Check that first run shows setup, completing setup shows Home and login starts the listener quietly. An unattended update while another app is active should also stay in the background.
+
 ## Context-aware rewrite — v0.6.7 release qualification
 
 Automated development evidence is in `native/CONTEXT_REWRITE_VALIDATION.md` and `native/REWRITE_BLOCKER_VALIDATION.md` (including the final-review follow-up). Do not equate an unsigned build or synthetic contracts with installed, signed-app QA. Record signed artifact and device outcomes separately before publishing the appcast.

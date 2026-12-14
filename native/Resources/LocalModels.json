@@ -1,0 +1,145 @@
+{
+  "parakeet-v3": {
+    "repo": "mlx-community/parakeet-tdt-0.6b-v3",
+    "revision": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
+    "files": [
+      {
+        "name": "vocab.txt",
+        "size": 46772,
+        "sha256": "3cde1409fd78783a79b29ed4d32da57c746993856f7c8263bcb905d2e5839db7"
+      },
+      {
+        "name": "tokenizer.vocab",
+        "size": 101024,
+        "sha256": "41130ff456706304a1adec782ccc9e003c4d417e8e324353d281be958cac4e17"
+      },
+      {
+        "name": "config.json",
+        "size": 244093,
+        "sha256": "f320f1292511f34ec47f513755fe20fd01dbfc09a925d42730e66059a6e1ef4c"
+      },
+      {
+        "name": "tokenizer.model",
+        "size": 360916,
+        "sha256": "eacec2b0a77f336d4a2ca4a25a7047575d3c2b74de47e997f4c205126ed3135e"
+      },
+      {
+        "name": "model.safetensors",
+        "size": 2508288736,
+        "sha256": "05e01c7f396c298cf7d23f61da7b504adeab698f0aaeafd9c82d198625464592"
+      }
+    ]
+  },
+  "qwen3-asr-1.7b": {
+    "repo": "mlx-community/Qwen3-ASR-1.7B-4bit",
+    "revision": "78a389c776a5483b2d0d4ea5494e11012e0d6159",
+    "files": [
+      {
+        "name": "generation_config.json",
+        "size": 142,
+        "sha256": "1da527824d81e07118facff437e03f2e24a23311e3bdeb2368973fe77e5f275c"
+      },
+      {
+        "name": "preprocessor_config.json",
+        "size": 330,
+        "sha256": "45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d"
+      },
+      {
+        "name": "chat_template.json",
+        "size": 1161,
+        "sha256": "75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff"
+      },
+      {
+        "name": "config.json",
+        "size": 7188,
+        "sha256": "539c6c9d482349066e2e740241e39896f3bf4de0866c245f6539c85dbb19d93c"
+      },
+      {
+        "name": "tokenizer_config.json",
+        "size": 12487,
+        "sha256": "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c"
+      },
+      {
+        "name": "model.safetensors.index.json",
+        "size": 78968,
+        "sha256": "2612ab715223843b3dec0742737bc85f50914ca1484ade45955f99b4e012f2bb"
+      },
+      {
+        "name": "merges.txt",
+        "size": 1671853,
+        "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+      },
+      {
+        "name": "vocab.json",
+        "size": 2776833,
+        "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      },
+      {
+        "name": "model.safetensors",
+        "size": 1603081617,
+        "sha256": "9848eaf7a5c1589c671b35035ac27b72e248dd0c604eacae547e7e403d29db45"
+      }
+    ]
+  },
+  "tara": {
+    "repo": "mayank-dubey-ai/tara-mlx",
+    "revision": "00567520ab7efa1cb065ba306293910767d51bac",
+    "files": [
+      {
+        "name": "preprocessor_config.json",
+        "size": 340,
+        "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711"
+      },
+      {
+        "name": "config.json",
+        "size": 342,
+        "sha256": "50cc55f24cbe59f969ce89a9009aa9871b77813a59c455dba7b947277b0e8906"
+      },
+      {
+        "name": "special_tokens_map.json",
+        "size": 2207,
+        "sha256": "9e80f311d626e349ac1021772413ed9c1145f631cbce61b625eca74bb519a2c0"
+      },
+      {
+        "name": "generation_config.json",
+        "size": 3801,
+        "sha256": "71c4692f1148a9fa0e923ee91100223930a6b4bb54a2ee221c10228de0e9dab0"
+      },
+      {
+        "name": "added_tokens.json",
+        "size": 34674,
+        "sha256": "0c4c90cd86a246f0646c82f63e5a53761d29673ead2486b3f4e4bd81e632c526"
+      },
+      {
+        "name": "normalizer.json",
+        "size": 52666,
+        "sha256": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd"
+      },
+      {
+        "name": "tokenizer_config.json",
+        "size": 283073,
+        "sha256": "131cbad92c84998cbacceedf58901e872931bca5af7466df5e0904af28b5a383"
+      },
+      {
+        "name": "merges.txt",
+        "size": 493869,
+        "sha256": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6"
+      },
+      {
+        "name": "vocab.json",
+        "size": 1036558,
+        "sha256": "e2aa043ef015641d363d8288e7c241c85e36a5c761fb303598e0710233344387"
+      },
+      {
+        "name": "tokenizer.json",
+        "size": 3930834,
+        "sha256": "a7f550dd078671273f0bebe8bdc9b3e57467792d6f721a78a8bc7fe7c4cf12c3"
+      },
+      {
+        "name": "weights.safetensors",
+        "size": 1644946985,
+        "sha256": "0eacce75b7bb2fd75ba8a0464043beab09937e536725a1f1704ed8a5b35f8c2c"
+      }
+    ]
+  }
+}

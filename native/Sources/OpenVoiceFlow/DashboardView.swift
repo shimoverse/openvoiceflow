@@ -24,6 +24,7 @@ struct DashboardView: View {
     @ObservedObject private var updater = UpdaterController.shared
     @State private var pane: Pane = .home
     @State private var personalizeTab: PersonalizeTab = .dictionary
+    @State private var guide: LocalModel?
     @State private var showInterview = false
     @State private var showFeedback = false
     @State private var showShare = false
@@ -159,6 +160,12 @@ struct DashboardView: View {
             guard !reduceMotion else { return }
             confettiStartedAt = Date()
             DispatchQueue.main.asyncAfter(deadline: .now() + ConfettiBurst.duration) { confettiStartedAt = nil }
+        }
+        .onChange(of: controller.showModelGuide, initial: true) { _, requested in
+            guard requested else { return }
+            controller.showModelGuide = false
+            pane = .settings
+            guide = LocalModel(rawValue: controller.settings.whisperModel) ?? .turbo
         }
         // Re-probe the appcast whenever the window comes back, so the footer
         // reflects a release published since the app launched.
@@ -1321,13 +1328,10 @@ struct DashboardView: View {
 
     // MARK: Settings
 
-    static let whisperModels: [(String, String)] = [
-        ("tiny", "Tiny — 39 MB"),
-        ("small", "Small — 466 MB"),
-        ("medium", "Medium — 1.5 GB"),
-        ("large-v3-v20240930", "Large v3 turbo — 1.6 GB"),
-        ("whistle", "Whistle (Beta)"),
-    ]
+    static let whisperModels: [(String, String)] = LocalModel.allCases.map { option in
+        if option == .whistle { return ("whistle", "Whistle (Beta)") }
+        return (option.id, option.name + " · " + option.size)
+    }
     // Whisper's standard 99-language multilingual set — shared by tiny, small,
     // medium, and large-v3-turbo, since all four ship the same tokenizer's
     // language tokens. (large-v3 also added Cantonese as an unofficial 100th,
@@ -1433,22 +1437,54 @@ struct DashboardView: View {
             }
 
             settingsCard("TRANSCRIPTION — ON THIS MAC") {
-                settingsRow("Speech engine") {
-                    Picker("", selection: whisperModelBinding) {
-                        ForEach(whisperModelOptions, id: \.0) { Text($0.1).tag($0.0) }
-                    }
-                    .labelsHidden().pickerStyle(.menu).frame(width: 290)
+                if controller.muse.consent != nil || controller.router.consent != nil {
+                    Text("Cloud speech is enabled. For local dictation, select On this Mac under Speech provider.")
+                        .font(.callout).foregroundStyle(ink2).padding(.horizontal, 16).padding(.top, 8)
                 }
-                if controller.settings.whisperModel == "whistle" {
-                    settingsRow("Beta · Apple Silicon only · separate download; English, French, German, Spanish, Italian, Dutch, Polish") { EmptyView() }
+                settingsRow("Speech engine") {
+                    Button("Compare models") { guide = LocalModel(rawValue: controller.settings.whisperModel) ?? .turbo }
+                        .buttonStyle(.plain).foregroundStyle(DT.emberLight)
+                        .help("See recommendations, download sizes and every supported language.")
+                    Picker("Local model", selection: whisperModelBinding) {
+                        ForEach(whisperModelOptions, id: \.0) { item in
+                            Text(item.1).tag(item.0)
+                                .disabled(LocalModel(rawValue: item.0)?.available == false)
+                        }
+                    }
+                    .labelsHidden().pickerStyle(.menu).frame(width: 265)
+                }
+                .sheet(item: $guide) { model in
+                    ModelGuide(active: controller.settings.whisperModel, language: controller.settings.language,
+                               whisperLanguages: Self.languages, selected: model) {
+                        modelPreparation.choose($0.id, controller: controller)
+                    }
+                }
+                if let option = LocalModel(rawValue: controller.settings.whisperModel) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(option.guidance)
+                        Text(option.languages + (option.usesMLX ? " · Apple Silicon · Text after release" : ""))
+                            .help((option.codes?.map(LocalModel.displayName) ?? Self.languages.map(\.1)).sorted().joined(separator: ", "))
+                    }
+                    .font(.callout).foregroundStyle(ink2).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 8)
                 }
                 if let message = modelPreparation.message {
                     settingsRow("Model status") {
                         Text(message)
                             .foregroundStyle(modelPreparation.errorDetail == nil ? ink2 : DT.destructive)
+                        if let target = modelPreparation.target, target != controller.settings.whisperModel {
+                            Text(LocalModel(rawValue: target)?.name ?? target).foregroundStyle(ink2)
+                            if modelPreparation.preparing {
+                                Button("Cancel") { modelPreparation.cancel() }
+                            }
+                        }
                         if modelPreparation.canRetry {
                             Button("Try again") {
-                                modelPreparation.choose(controller.settings.whisperModel, controller: controller)
+                                if let target = modelPreparation.target, target != controller.settings.whisperModel {
+                                    modelPreparation.choose(target, controller: controller)
+                                } else {
+                                    modelPreparation.choose(controller.settings.whisperModel, controller: controller)
+                                }
                             }
                             .buttonStyle(.plain).foregroundStyle(DT.emberLight)
                         }
@@ -1460,10 +1496,14 @@ struct DashboardView: View {
                     }
                 }
                 settingsRow("Language") {
-                    Picker("", selection: bind(\.language)) {
-                        ForEach(languageOptions, id: \.0) { Text($0.1).tag($0.0) }
+                    if controller.settings.whisperModel == LocalModel.parakeet.id {
+                        Text("Automatic · 25 languages").foregroundStyle(ink2)
+                    } else {
+                        Picker("Language", selection: bind(\.language)) {
+                            ForEach(languageOptions, id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        .labelsHidden().pickerStyle(.menu).frame(width: 170)
                     }
-                    .labelsHidden().pickerStyle(.menu).frame(width: 170)
                 }
             }
 
@@ -1755,6 +1795,10 @@ struct DashboardView: View {
         var opts = controller.settings.whisperModel == WhistleEngine.modelID
             ? Self.languages.filter { WhistleEngine.supports(language: $0.0) }
             : Self.languages
+        if let choice = LocalModel(rawValue: controller.settings.whisperModel), choice.usesMLX,
+           let codes = choice.codes {
+            opts = codes.map { ($0, LocalModel.displayName($0)) }.sorted { $0.1 < $1.1 }
+        }
         let current = controller.settings.language
         if !opts.contains(where: { $0.0 == current }) {
             let label = Self.languages.first(where: { $0.0 == current })?.1 ?? current
@@ -1821,7 +1865,11 @@ struct DashboardView: View {
     /// Await the swap and preparation so failures and progress reach the UI.
     private var whisperModelBinding: Binding<String> {
         Binding(get: { controller.settings.whisperModel },
-                set: { modelPreparation.choose($0, controller: controller) })
+                set: { newValue in
+                    if let option = LocalModel(rawValue: newValue), option.needsPreparation {
+                        guide = option
+                    } else { modelPreparation.choose(newValue, controller: controller) }
+                })
     }
 
     private var cloudModelBinding: Binding<String> {

@@ -194,7 +194,7 @@ actor WhistleEngine {
         return info
     }
 
-    private static func secureDirectory(_ url: URL, permissions: mode_t) -> Bool {
+    static func secureDirectory(_ url: URL, permissions: mode_t) -> Bool {
         guard let info = attributes(url.path) else { return false }
         return (info.st_mode & S_IFMT) == S_IFDIR && info.st_uid == getuid()
             && (info.st_mode & 0o7777) == permissions && secureParents(url)
@@ -226,7 +226,7 @@ actor WhistleEngine {
         path.hasPrefix("/var/") ? "/private" + path : path
     }
 
-    private static func verifiedFile(_ url: URL, digest: String, permissions: mode_t, maximum: Int64) -> Bool {
+    static func verifiedFile(_ url: URL, digest: String, permissions: mode_t, maximum: Int64) -> Bool {
         guard let before = attributes(url.path), (before.st_mode & S_IFMT) == S_IFREG,
               before.st_uid == getuid(), before.st_nlink == 1,
               (before.st_mode & 0o7777) == permissions,
@@ -343,7 +343,7 @@ actor WhistleEngine {
         return false
     }
 
-    private static func fetch(_ url: URL, _ destination: URL, _ digest: String, _ permissions: Int, _ maximum: Int64,
+    static func fetch(_ url: URL, _ destination: URL, _ digest: String, _ permissions: Int, _ maximum: Int64,
                               _ progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
         if try cacheIsVerifiedOrClear(destination, digest, permissions, maximum) { return }
         let configuration = URLSessionConfiguration.ephemeral

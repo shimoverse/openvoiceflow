@@ -64,11 +64,13 @@ struct SpeechSettings: View {
                 }
             }
             Divider()
-            Toggle("English + Hindi on this Mac",isOn:$tools.mixed)
-                .disabled(localModel.hasSuffix(".en") || localModel == "whistle")
-            Text(localModel.hasSuffix(".en") || localModel == "whistle" ?
-                 "Choose a multilingual Whisper model below to use both languages." :
-                 "Helps multilingual Whisper recognize mixed speech. Overrides the local language choice for dictation only.")
+            Toggle("English + Hindi on this Mac",isOn: Binding(
+                get: { LocalModel.allowsMixed(localModel) && tools.mixed },
+                set: { tools.mixed = $0 }))
+                .disabled(!LocalModel.allowsMixed(localModel))
+            Text(!LocalModel.allowsMixed(localModel) ?
+                 "Choose Whisper Turbo, Qwen3-ASR or Tara to use both languages." :
+                 "Overrides the local language for dictation only. Try Tara to keep English words in Latin script.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Smart formatting",isOn:$tools.formatting)
             Text("Format ordered lists, long paragraphs, spoken email addresses, dates and digit sequences locally. Off by default.")

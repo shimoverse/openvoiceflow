@@ -485,15 +485,19 @@ struct DashboardView: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 8) {
-                Button("Check for updates") {
-                    usageCounters.record(.updateChecked)
-                    updater.checkForUpdates()
-                }
-                .disabled(!updater.canCheckForUpdates || updater.status.isChecking)
-                if updater.updateAvailable {
-                    Button("Update") { updater.installAvailableUpdate() }
-                        .disabled(!updater.canCheckForUpdates || updater.isBusy())
-                        .help(updater.availableVersion.map { "Update to v\($0)" } ?? "Update")
+                if updater.progress != nil {
+                    Button("Show update details") { updater.showUpdateProgress() }
+                } else {
+                    Button("Check for updates") {
+                        usageCounters.record(.updateChecked)
+                        updater.checkForUpdates()
+                    }
+                    .disabled(!updater.canCheckForUpdates || updater.status.isChecking)
+                    if updater.updateAvailable {
+                        Button("Update") { updater.installAvailableUpdate() }
+                            .disabled(!updater.canCheckForUpdates)
+                            .help(updater.availableVersion.map { "Update to v\($0)" } ?? "Update")
+                    }
                 }
             }
             .buttonStyle(.plain)
@@ -509,6 +513,7 @@ struct DashboardView: View {
     }
 
     private var updateStatusLabel: String {
+        if let progress = updater.progress { return progress.label }
         if updater.status.isChecking { return "Checking…" }
         switch updater.status.result {
         case .available: return "Update available"
@@ -1690,12 +1695,12 @@ struct DashboardView: View {
                             NSWorkspace.shared.open(ReleaseNotes.url(forVersion: updater.appVersion))
                         }
                         .buttonStyle(.plain).foregroundStyle(ink2)
-                        Button("Check for updates now") {
-                            usageCounters.record(.updateChecked)
+                        Button(updater.progress == nil ? "Check for updates now" : "Show update details") {
+                            if updater.progress == nil { usageCounters.record(.updateChecked) }
                             updater.checkForUpdates()
                         }
-                            .buttonStyle(.plain).foregroundStyle(DT.emberLight)
-                            .disabled(!updater.canCheckForUpdates)
+                        .buttonStyle(.plain).foregroundStyle(DT.emberLight)
+                        .disabled(updater.progress == nil && !updater.canCheckForUpdates)
                     }
                     .font(.system(size: 12))
                 }

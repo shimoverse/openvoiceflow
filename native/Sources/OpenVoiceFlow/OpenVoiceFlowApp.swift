@@ -77,13 +77,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // opening the dashboard are separate decisions.
         if controller.settings.showInDock { NSApp.setActivationPolicy(.regular) }
         // Start Sparkle at launch so background appcast checks run on schedule.
-        // An automatic install relaunches the app; never do that mid-take.
-        UpdaterController.shared.isBusy = { [weak controller] in
-            guard let controller else { return false }
-            return controller.isRecording || controller.isWorking || controller.replaying ||
-                controller.meetingOperation || controller.meetingStore.isRecording || controller.meetingStore.isTranscribing ||
-                controller.meetingStore.isFinalizing || controller.meetingStore.notesGenerationID != nil ||
-                controller.modelPreparation.preparing || controller.analyticsClient.isDeleting
+        UpdaterController.shared.relaunch.activeWork = { [weak controller] in
+            guard let controller else { return nil }
+            if controller.isRecording { return .dictation }
+            if controller.isWorking { return .processing }
+            if controller.replaying { return .paste }
+            if controller.meetingStore.isRecording { return .meeting }
+            if controller.meetingOperation || controller.meetingStore.isFinalizing { return .savingMeeting }
+            if controller.meetingStore.isTranscribing { return .transcript }
+            if controller.meetingStore.notesGenerationID != nil { return .notes }
+            if controller.modelPreparation.preparing { return .model }
+            if controller.analyticsClient.isDeleting { return .deletion }
+            return nil
         }
         #if DEBUG
         let forceOnboarding = ProcessInfo.processInfo.arguments.contains("-ovf-force-onboarding")
@@ -222,6 +227,7 @@ private struct MenuBarLabel: View {
 /// rendering (menu-style MenuBarExtra) keeps it HIG-native; the design's
 /// custom blur panel is a later window-style upgrade if ever wanted.
 private struct MenuContent: View {
+    @ObservedObject private var updater = UpdaterController.shared
     @ObservedObject var controller: AppController
     let showOnboarding: () -> Void
     let showDashboard: () -> Void
@@ -322,8 +328,12 @@ private struct MenuContent: View {
         Button("Open Dashboard…") { showDashboard() }
             .keyboardShortcut("d")
         Button("Setup & Permissions…") { showOnboarding() }
-        Button("Check for Updates…") { UpdaterController.shared.checkForUpdates() }
-            .disabled(!UpdaterController.shared.canCheckForUpdates)
+        if let progress = updater.progress {
+            Button(progress.label + " — Show Details…") { updater.showUpdateProgress() }
+        } else {
+            Button("Check for Updates…") { updater.checkForUpdates() }
+                .disabled(!updater.canCheckForUpdates)
+        }
         Divider()
 
         // 13. Quit, always last, behind a separator.

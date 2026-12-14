@@ -8,14 +8,18 @@ dashboard = (ROOT / "DashboardView.swift").read_text()
 
 
 def test_only_active_work_can_delay_an_update():
-    busy = app.split("UpdaterController.shared.isBusy =", 1)[1].split("#if DEBUG", 1)[0]
+    busy = app.split("UpdaterController.shared.relaunch.activeWork =", 1)[1].split("#if DEBUG", 1)[0]
     for activity in ("isRecording", "isWorking", "replaying", "meetingOperation",
                      "meetingStore.isRecording", "meetingStore.isTranscribing", "meetingStore.isFinalizing",
                      "meetingStore.notesGenerationID", "modelPreparation.preparing", "analyticsClient.isDeleting"):
         assert "controller." + activity in busy
     for stale in ("lifecycle", "history", "ResultReview", "pending"):
         assert stale not in busy
-    assert "updater.isBusy()" in dashboard
+    assert "relaunch.shouldPostpone(continueInstall)" in updater
+    assert "controller.userDriver.dismissUpdateInstallation()" in updater
+    assert "progressPanel.show(progress)" in updater
+    assert "updater.showUpdateProgress()" in app and "updater.showUpdateProgress()" in dashboard
+    assert updater.count("self?.relaunch.reset()") == 2
     assert "ResultReview" not in app + updater + controller + dashboard
 
 

@@ -69,7 +69,11 @@ def test_footer_offers_update_only_when_one_is_available() -> None:
     assert "private var versionFooter: some View" in dashboard
     assert "if updater.updateAvailable {" in dashboard
     assert 'Button("Update") { updater.installAvailableUpdate() }' in dashboard
-    assert '.disabled(!updater.canCheckForUpdates || updater.isBusy())' in dashboard
+    assert '.disabled(!updater.canCheckForUpdates)' in dashboard
+    assert 'Button("Show update details")' in dashboard
+    assert "updater.isBusy()" not in dashboard.split("private var versionFooter", 1)[1].split(
+        "private var updateStatusLabel", 1
+    )[0]
 
 
 def test_footer_keeps_check_action_in_every_state_and_reserves_current_label() -> None:

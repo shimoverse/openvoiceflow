@@ -84,7 +84,7 @@ struct Runner {
 def test_scheduled_check_uses_the_downloading_driver_and_survives_sleep() -> None:
     """The deadline check must stage the update, not just look, and re-arm on wake."""
     source = _updater_source()
-    body = source.split("func runScheduledCheckIfDue(", 1)[1].split("// MARK: Automatic install", 1)[0]
+    body = source.split("func runScheduledCheckIfDue(", 1)[1].split("// MARK: Manual updates", 1)[0]
 
     assert "UpdateSchedule.isCheckDue(" in body
     # checkForUpdateInformation only probes; the background check is the one
@@ -105,12 +105,15 @@ def test_staged_update_installs_without_waiting_for_quit() -> None:
     hook = source.split("willInstallUpdateOnQuit", 1)[1].split("\n    }\n", 1)[0]
     assert "return true" in hook, "returning false leaves the install waiting on a quit that never comes"
 
-    install = source.split("private func installPendingUpdateWhenIdle()", 1)[1].split("\n    }\n", 1)[0]
-    assert "isBusy()" in install, "a relaunch mid-dictation would lose the take"
-    assert "pendingInstall = nil" in install.split("install()", 1)[0], "the handler must fire once"
+    assert "relaunch.stageAutomatic" in source
+    policy = (NATIVE_SOURCES / "UpdateRelaunch.swift").read_text(encoding="utf-8")
+    install = policy.split("func resumeWhenIdle()", 1)[1].split("\n    }\n", 1)[0]
+    assert "activeWork()" in install, "a relaunch mid-dictation would lose the take"
+    assert "pending = nil" in install.split("resume()", 1)[0], "the handler must fire once"
+    assert "RunLoop.main.add(next, forMode: .common)" in policy
 
     app = (NATIVE_SOURCES / "OpenVoiceFlowApp.swift").read_text(encoding="utf-8")
-    busy = app.split("UpdaterController.shared.isBusy = {", 1)[1].split("\n        }\n", 1)[0]
+    busy = app.split("UpdaterController.shared.relaunch.activeWork = {", 1)[1].split("\n        }\n", 1)[0]
     assert "isRecording" in busy and "isWorking" in busy
 
 

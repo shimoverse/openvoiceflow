@@ -5,7 +5,7 @@ import AppKit
         precondition(HUDPresentationPolicy.dwell(for: .routineReceipt) <= 1.0,
                      "routine feedback must not block the next action")
         precondition(HUDPresentationPolicy.dwell(for: .copyRequired) <= 2.5,
-                     "copy fallback must clear promptly; Review results retains the text")
+                     "copy fallback must clear promptly; History retains the text")
         precondition(HUDPresentationPolicy.dwell(for: .shortNudge) <= 1.5)
         precondition(HUDPresentationPolicy.dwell(for: .actionableError) >= 4.0,
                      "an actionable error needs time to read and click")

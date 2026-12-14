@@ -2,7 +2,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD = (ROOT / "native/Sources/OpenVoiceFlow/DashboardView.swift").read_text()
-RESULTS = (ROOT / "native/Sources/OpenVoiceFlow/PendingResultsView.swift").read_text()
 
 
 def test_settings_exposes_independent_opt_in_clipboard_toggle():
@@ -10,7 +9,7 @@ def test_settings_exposes_independent_opt_in_clipboard_toggle():
     assert 'settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)' in DASHBOARD
     assert "controller.settings.selectClipboardCopy(enabled)" in DASHBOARD
     assert "Off by default for successful paste" in DASHBOARD
-    assert "In verified mode, an unknown editor triggers Copy for manual paste" in DASHBOARD
+    assert "Leave Copy off to keep your clipboard even if paste fails" in DASHBOARD
     assert '@AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = false' in DASHBOARD
     assert 'settingsToggle("Paste at cursor", isOn: $pasteAtCursor)' in DASHBOARD
     assert "including password fields" in DASHBOARD
@@ -19,6 +18,9 @@ def test_settings_exposes_independent_opt_in_clipboard_toggle():
     assert "Clipboard managers can retain copied dictation" in DASHBOARD
 
 
-def test_review_results_does_not_claim_copy_requires_a_click():
-    assert "Copy is explicit" not in RESULTS
-    assert "may be copied automatically when the setting is on or the editor cannot be verified" in RESULTS
+def test_history_copy_preserves_the_clipboard_if_the_write_fails():
+    history = DASHBOARD.split("private var historyPane: some View", 1)[1].split("// MARK:", 1)[0]
+    assert "if Paster.copy(entry.text)" in history
+    assert "NSPasteboard.general.clearContents()" not in history
+    assert history.index("if Paster.copy(entry.text)") < history.index("controller.historyCopied(entry.id)")
+    assert "copyFeedback.markCopied(entry.id)" in history

@@ -38,7 +38,7 @@ final class HUDController {
             switch self {
             case .microphone: return "No microphone."
             case .timeout: return "Took too long — audio kept."
-            case .pasteBlocked: return "Ready to copy in OpenVoiceFlow"
+            case .pasteBlocked: return "Copy from History"
             }
         }
 
@@ -798,7 +798,7 @@ private struct HUDView: View {
             switch err {
             case .microphone: return "Microphone unavailable — dictation stopped."
             case .timeout: return "Transcription took too long."
-            case .pasteBlocked: return "Couldn't paste — ready to copy in OpenVoiceFlow."
+            case .pasteBlocked: return "Couldn't paste — copy from History."
             }
         case .hidden: return ""
         }

@@ -89,4 +89,5 @@ def test_guides_pin_released_source_and_state_network_privacy_boundary():
     assert "On-device (Apple" in choices and "AI Prompt" in choices and "Raw transcript" in choices
     assert "Clean up my dictation" not in choices
     troubleshoot = (DOCS / "troubleshoot-dictation.md").read_text(encoding="utf-8")
-    assert "Review results / Copy" in troubleshoot
+    assert "**History**" in troubleshoot and "**Copy**" in troubleshoot
+    assert "Review results" not in troubleshoot

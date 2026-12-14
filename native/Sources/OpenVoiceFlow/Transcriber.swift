@@ -243,9 +243,14 @@ actor Transcriber {
     ///
     /// Returns nil rather than waiting when the model isn't resident or the
     /// buffer is too short to say anything: a partial is a nicety, and it must
-    /// never delay or fail the real transcription that follows.
+    /// never start another model load or cancel the final decode.
     func partial(_ samples: [Float], language: String = "en") async -> String? {
         if modelName == WhistleEngine.modelID { return nil }
+        if modelName == LocalModel.parakeet.id, let worker {
+            let text = await worker.preview(samples, language: language)
+            guard self.worker === worker, !Task.isCancelled else { return nil }
+            return text
+        }
         guard kit != nil, samples.count > 16_000 / 2 else { return nil }
         return try? await transcribe(samples, language: language)
     }

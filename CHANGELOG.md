@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2] — 2026-12-13
+
+### Fixed
+- **Updates no longer ask you to copy or dismiss dictations.** The app still waits for active recordings and other work to finish.
+- **More reliable pasting in ChatGPT on Mac.** OpenVoiceFlow gives the app longer to read your dictation before it restores the clipboard. Starting another dictation during restoration no longer blocks the next paste.
+
+### Added
+- **Live previews for Parakeet V3.** See words as you speak. Release the shortcut to paste the finished text once.
+
+### Changed
+- **Keep your clipboard.** With automatic copying off, an unrecognized editor no longer replaces your clipboard. Use History or your optional Paste last dictation shortcut.
+- **Recover missed pastes in History.** Finished dictations are saved locally even when paste and copy fail. Open History and click Copy. Private dictation stays out of History.
+
 ## [0.8.1] — 2026-12-13
 
 ### Added

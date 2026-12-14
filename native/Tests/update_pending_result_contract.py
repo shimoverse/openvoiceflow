@@ -7,26 +7,25 @@ updater = (ROOT / "Updater.swift").read_text()
 dashboard = (ROOT / "DashboardView.swift").read_text()
 
 
-def test_update_relaunch_waits_for_unacknowledged_results():
-    assert "controller.needsResultReviewBeforeUpdate || controller.isRecording" in app
-    assert (
-        "historyStore.historyLoadFailed || historyStore.historyWriteFailed || "
-        "historyStore.storageFailed"
-    ) in controller
-    assert "controller.meetingStore.notesGenerationID != nil" in app
-    assert "controller.analyticsClient.isDeleting" in app
-    assert "controller.replaying" in app
-    assert "waitingForResultReview = needsResultReview()" in updater
-    assert 'Text("Update waiting for a result")' in app
-    assert 'Button("Review results to finish update")' in dashboard
+def test_only_active_work_can_delay_an_update():
+    busy = app.split("UpdaterController.shared.isBusy =", 1)[1].split("#if DEBUG", 1)[0]
+    for activity in ("isRecording", "isWorking", "replaying", "meetingOperation",
+                     "meetingStore.isRecording", "meetingStore.isTranscribing", "meetingStore.isFinalizing",
+                     "meetingStore.notesGenerationID", "modelPreparation.preparing", "analyticsClient.isDeleting"):
+        assert "controller." + activity in busy
+    for stale in ("lifecycle", "history", "ResultReview", "pending"):
+        assert stale not in busy
+    assert "updater.isBusy()" in dashboard
+    assert "ResultReview" not in app + updater + controller + dashboard
 
 
-def test_home_only_shows_results_that_still_need_review():
+def test_history_replaces_review_prompts():
     home = dashboard.split("private var home: some View", 1)[1].split("private var localStorageWarning", 1)[0]
-    assert "resultsNeedingReview(historyIsUncertain:" in home
-    assert "ForEach(reviewResults)" in home
-    assert "ForEach(controller.lifecycle.pending)" not in home
-    assert "Completed results remain available in Review results" in home
+    for stale in ("dictation-results", "Review results", "Copy or dismiss", "Results needing review"):
+        assert stale not in app + dashboard + controller
+    assert "lifecycle.pending" not in home and "InterruptedDictations" not in home
+    assert "Copy from History" in controller
+    assert "Paster.copy(entry.text)" in dashboard
 
 
 def test_failed_local_store_has_visible_recovery_warning():
@@ -38,7 +37,7 @@ def test_failed_local_store_has_visible_recovery_warning():
 
 
 if __name__ == "__main__":
-    test_update_relaunch_waits_for_unacknowledged_results()
-    test_home_only_shows_results_that_still_need_review()
+    test_only_active_work_can_delay_an_update()
+    test_history_replaces_review_prompts()
     test_failed_local_store_has_visible_recovery_warning()
     print("Update/result wiring and local recovery warnings passed")

@@ -58,6 +58,16 @@ struct Settings {
         precondition(freshEntries.count == 1)
         print("Missing history starts empty and records normally")
 
+        let missed = UUID()
+        empty.record(app: "Synthetic Editor", text: "Missed paste", words: 2, id: missed, delivered: false)
+        let afterUpdate = HistoryStore(directory: fresh)
+        precondition(afterUpdate.acknowledgeDelivery(freshEntries[0].id) == nil)
+        precondition(afterUpdate.acknowledgeDelivery(missed) == "Missed paste")
+        precondition(afterUpdate.acknowledgeDelivery(missed) == nil)
+        let afterCopy = HistoryStore(directory: fresh)
+        precondition(afterCopy.entries.count == 2 && afterCopy.acknowledgeDelivery(missed) == nil)
+        print("A missed paste can be recovered after restart and counts only once")
+
         let valid = directory.appending(path: "valid")
         try FileManager.default.createDirectory(at: valid, withIntermediateDirectories: true)
         let existing = HistoryEntry(timestamp: Date(timeIntervalSince1970: 1_700_000_000),

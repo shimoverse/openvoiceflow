@@ -11,7 +11,7 @@ struct ParakeetOfferView: View {
             Label("Try NVIDIA Parakeet V3 for faster dictation", systemImage: "waveform")
                 .font(.title2.bold())
             Text("Parakeet was over 4× faster than Whisper Large v3 Turbo in our English test. Speed varies by Mac.")
-            Text("Parakeet automatically detects 25 languages including English. Text appears when you release the shortcut. Keep Whisper for 99 languages, Hindi or Hinglish, and live previews.")
+            Text("Parakeet automatically detects 25 languages including English. Both models show live previews. Keep Whisper for 99 languages, Hindi or Hinglish.")
             DisclosureGroup("See all 25 languages and test details", isExpanded: $showDetails) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text((LocalModel.parakeet.codes ?? []).map(LocalModel.displayName).sorted().joined(separator: ", "))
@@ -46,6 +46,7 @@ struct ParakeetOfferView: View {
 private extension DiscoveryItem {
     var title: String {
         switch self {
+        case .history: return "Missed a paste? Find it in History"
         case .parakeet: return "Faster local dictation with Parakeet"
         case .compare: return "Compare local speech models"
         case .relaunch: return "Your dashboard reopens after an update"
@@ -57,8 +58,10 @@ private extension DiscoveryItem {
 
     var detail: String {
         switch self {
+        case .history:
+            return "Parakeet now shows words as you speak. Missed a paste? Copy the finished text from History, even after an update. Private dictations stay out of History."
         case .parakeet:
-            return "New installs on compatible Apple silicon Macs start with NVIDIA Parakeet V3. It detects 25 languages and shows text after release. For live previews, Hindi or Hinglish, choose Whisper. Updates keep your model."
+            return "New installs on compatible Apple silicon Macs start with NVIDIA Parakeet V3. It detects 25 languages and now shows live previews. For Hindi or Hinglish, choose Whisper. Updates keep your model."
         case .compare:
             return "Check download sizes and language support before switching. Try Tara for Hindi or Hinglish, or Qwen for multilingual speech on Apple silicon."
         case .relaunch:
@@ -74,6 +77,7 @@ private extension DiscoveryItem {
 
     var actionTitle: String? {
         switch self {
+        case .history: return "Open History"
         case .parakeet, .compare: return "Compare models"
         case .relaunch: return nil
         case .paste: return "Choose a shortcut"

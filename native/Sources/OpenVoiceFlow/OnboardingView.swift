@@ -436,7 +436,7 @@ struct OnboardingView: View {
 
     /// Step 3 — the moment the app stops being a promise.
     ///
-    /// Whisper can show partial results. Other engines show the final words
+    /// Whisper and Parakeet can show partial results. Other engines show the final words
     /// when the user releases the shortcut.
     private var tryItStep: some View {
         let preview = LocalModel(rawValue: controller.settings.whisperModel)?.showsLivePreview ?? true
@@ -784,7 +784,7 @@ private struct KnowMeDownloadStep: View {
         ]
         if recommended == .parakeet {
             let model = LocalModel.parakeet
-            options.insert((model.id, model.name, model.size, "Fast. Text appears on release."), at: 0)
+            options.insert((model.id, model.name, model.size, "Fast, with live previews."), at: 0)
         }
         // Resumed setup can have a model outside the first-run shortlist.
         // Keep that choice visible and never silently replace it.
@@ -798,7 +798,7 @@ private struct KnowMeDownloadStep: View {
 
     private var guidance: String {
         if recommended == .parakeet || controller.settings.whisperModel == LocalModel.parakeet.id {
-            return "Parakeet detects 25 languages. For Hindi, Hinglish or live previews, choose Whisper."
+            return "Parakeet detects 25 languages. For Hindi or Hinglish, choose Whisper."
         }
         return "Whisper supports 99 languages, including Hindi. Compare more models in Settings."
     }

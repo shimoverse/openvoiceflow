@@ -52,11 +52,11 @@ def test_copy_puts_the_whole_take_on_the_pasteboard() -> None:
     source = dashboard_source()
     pane = history_pane_source(source)
 
-    assert "setString(entry.text, forType: .string)" in pane
+    assert "if Paster.copy(entry.text)" in pane
     row_start = source.index("struct HistoryRow: View")
     row = source[row_start:]
     assert "entry.text.prefix(" in row, "Long transcripts must be bounded for layout"
-    assert "setString" not in row, "Copy stays in the pane, working from the whole entry"
+    assert "setString" not in row and "Paster.copy" not in row, "Copy stays in the pane, working from the whole entry"
 
 
 def test_home_recent_card_still_shows_three_takes() -> None:

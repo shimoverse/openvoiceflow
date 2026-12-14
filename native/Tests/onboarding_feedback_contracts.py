@@ -55,7 +55,7 @@ for language in ["", "hi", "en+hi", "ur", "zh", "auto"] {
     precondition(pick(enough, language: language) == .turbo)
 }
 for model in LocalModel.allCases {
-    precondition(model.showsLivePreview == [.turbo, .large, .small, .medium, .tiny].contains(model))
+    precondition(model.showsLivePreview == [.parakeet, .turbo, .large, .small, .medium, .tiny].contains(model))
 }
 """)
 

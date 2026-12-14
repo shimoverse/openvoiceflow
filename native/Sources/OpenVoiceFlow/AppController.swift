@@ -195,20 +195,12 @@ final class AppController: ObservableObject {
             return
         }
         completePending(stored.id, updateTranscript: true)
-        lifecycle.markCopied(stored.id)
         hud.show(.result(tail: "Copied — paste manually"),
                  autoHideAfter: HUDPresentationPolicy.dwell(for: .routineReceipt))
     }
     func dismissPending(_ id: UUID) {
         if pasteLastID == id { pasteLastID = nil }
         lifecycle.removePending(id)
-    }
-
-    /// An update may relaunch only after session-only speech is acknowledged.
-    /// A completed take also needs review when its local store is uncertain.
-    var needsResultReviewBeforeUpdate: Bool {
-        !lifecycle.resultsNeedingReview(historyIsUncertain:
-            historyStore.historyLoadFailed || historyStore.historyWriteFailed || historyStore.storageFailed).isEmpty
     }
 
     func chooseBackend(_ backend: Backend, modelOverride: String? = nil) {
@@ -380,7 +372,7 @@ final class AppController: ObservableObject {
     }
     private func recoverProduced() {
         if let producedRaw {
-            lifecycle.recover(producedRaw.text, operation: producedRaw.id, notice: "Cancelled — raw transcript ready to copy", appName: producedRaw.appName)
+            lifecycle.recover(producedRaw.text, operation: producedRaw.id, notice: "Cancelled — raw transcript ready to copy in History", appName: producedRaw.appName)
             self.producedRaw = nil
         }
     }
@@ -572,6 +564,7 @@ final class AppController: ObservableObject {
         pasteRegistration.onPress = { [weak self] in self?.requestLastPaste() }
         historyStore.onDailyWordsCleared = { [weak self, weak analyticsClient] in
             self?.pasteLastID = nil
+            self?.lifecycle.clearResults()
             self?.tools.clearMetrics()
             analyticsClient?.historyCleared()
         }
@@ -613,7 +606,7 @@ final class AppController: ObservableObject {
         let idle = settings.didOnboard && !settings.settingsLoadFailed && !privateMode &&
             !isRecording && !isWorking && !replaying && !meetingOperation &&
             !meetingStore.isRecording && !meetingStore.isTranscribing && !meetingStore.isFinalizing &&
-            meetingStore.notesGenerationID == nil && !needsResultReviewBeforeUpdate &&
+            meetingStore.notesGenerationID == nil &&
             !analyticsClient.isDeleting && (preparingOffer || !modelPreparation.preparing)
         return ParakeetOfferContext(
             existingInstall: isExistingInstall, modelID: settings.whisperModel,
@@ -851,8 +844,8 @@ final class AppController: ObservableObject {
         case .pasteDispatched: notice = "Last dictation sent"
         case .accessibilityMissing: notice = "Allow Accessibility to paste"
         case .targetChanged: notice = "Focus changed. Try the shortcut again."
-        case .fieldUnverified, .unsafeField: notice = "Select an editable field or use Review results."
-        case .copyAvailable: notice = "Paste unavailable. Try again or use Review results."
+        case .fieldUnverified, .unsafeField: notice = "Select an editable field or open History."
+        case .copyAvailable: notice = "Paste unavailable. Try again or open History."
         }
         hud.show(.result(tail: notice), autoHideAfter: HUDPresentationPolicy.dwell(
             for: status == .pasteDispatched ? .routineReceipt : .copyRequired))
@@ -1032,18 +1025,19 @@ final class AppController: ObservableObject {
     private func startPartialStream() {
         partialTranscript = nil
         partialTask?.cancel()
-        guard settings.whisperModel != WhistleEngine.modelID,
-              LocalModel(rawValue: settings.whisperModel)?.usesMLX != true else { return }
+        guard !privateMode, let id = take?.id,
+              LocalModel(rawValue: settings.whisperModel)?.showsLivePreview != false else { return }
         partialTask = Task { [weak self] in
             var frame = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(frame < 8 * 16_000 ? 300 : 750))
-                guard let self, !Task.isCancelled, self.isRecording,
+                guard let self, !Task.isCancelled, self.isRecording, self.lifecycle.isCurrent(id),
                       self.streamPartials || (self.settings.liveTranscript && self.settings.echoInsertedText) else { return }
                 let language = self.take.map(self.speechLanguage) ?? self.settings.language
                 guard let buffer = self.audio.preview(after: &frame, from: self.localProgress.previewStart),
                       let text = await self.transcriber.partial(buffer, language: language),
-                      !text.isEmpty, !Task.isCancelled, self.isRecording else { continue }
+                      !text.isEmpty, !Task.isCancelled, self.isRecording, self.lifecycle.isCurrent(id),
+                      self.streamPartials || (self.settings.liveTranscript && self.settings.echoInsertedText) else { continue }
                 if self.streamPartials {
                     self.partialTranscript = text
                 } else {
@@ -1102,7 +1096,7 @@ final class AppController: ObservableObject {
                 }
             }
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else {
-                lifecycle.recover(raw, operation: take.id, notice: "Cancelled — raw transcript ready to copy", appName: take.destination.appName)
+                lifecycle.recover(raw, operation: take.id, notice: "Cancelled — raw transcript ready to copy in History", appName: take.destination.appName)
                 return
             }
             guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { hud.show(.tooShort); return }
@@ -1191,70 +1185,79 @@ final class AppController: ObservableObject {
 
     private func deliver(_ text: String, take: Take, destination: DictationDestination, label: String) async {
         guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
+        let onboarding = streamPartials || !take.settings.didOnboard
         let currentTake = { self.lifecycle.isCurrent(take.id) && !Task.isCancelled }
         let copyAllowed = take.settings.copyToClipboard && settings.copyToClipboard
-        // With recovery enabled an unknown editor can wait for an explicit
-        // shortcut. Never trade the user's clipboard for an implicit Copy.
-        let implicitCopy = pasteShortcut == .off
         var copied = false
         let status: DeliveryStatus
         if take.settings.autoPaste && settings.autoPaste {
             status = await Paster.deliver(text, to: destination, isCurrent: { currentTake() && self.settings.autoPaste },
                 keepOnClipboard: copyAllowed, shouldKeep: { self.settings.copyToClipboard },
-                keepOnUnverified: implicitCopy, shouldKeepUnverified: { self.settings.autoPaste && self.pasteShortcut == .off },
                 onCopy: { copied = true })
         } else { status = .copyAvailable }
-        // Never replace a newer copy made since Fn-down; failed writes and
-        // superseded takes remain available in Review results.
-        let editorRecoveryCopy = implicitCopy && pasteShortcut == .off &&
-            take.settings.autoPaste && settings.autoPaste && status == .fieldUnverified
-        if (copyAllowed || editorRecoveryCopy) && !copied && status != .pasteDispatched {
+        // Never replace a newer copy made since Fn-down.
+        if copyAllowed && !copied && status != .pasteDispatched {
             copied = Paster.copy(text, expectedClipboard: destination.clipboardVersion,
-                isCurrent: { currentTake() && (self.settings.copyToClipboard ||
-                    (editorRecoveryCopy && self.settings.autoPaste && self.pasteShortcut == .off)) })
+                isCurrent: { currentTake() && self.settings.copyToClipboard })
         }
         let notice: String
         switch status {
         case .pasteDispatched:
             notice = copied ? "\(label) — paste dispatched · copied to clipboard" : "\(label) — paste dispatched"
         case .copyAvailable:
-            notice = copied ? "\(label) — copied to clipboard; paste manually" : "\(label) ready to copy"
+            notice = copied ? "\(label) — copied to clipboard; paste manually" : "\(label) ready to copy in History"
         case .targetChanged:
             notice = copied ? "\(label) — copied to clipboard; focus changed. Paste manually."
-                            : "\(label) ready to copy — focus changed during dictation. Use Copy in Review results to paste manually."
+                            : "\(label) — focus changed. Copy from History."
         case .fieldUnverified:
             notice = copied ? "\(label) — copied to clipboard; this editor could not be verified. Paste manually."
-                            : "\(label) ready to copy — this editor could not be verified for automatic paste. Use Copy in Review results."
+                            : "\(label) — editor unverified. Copy from History."
         case .unsafeField:
             notice = copied ? "\(label) — copied to clipboard; automatic paste blocked for this field."
-                            : "\(label) ready to copy — automatic paste blocked for this field. Use Copy in Review results if you intend to copy it."
+                            : "\(label) — paste blocked for this field. Copy from History."
         case .accessibilityMissing:
             notice = copied ? "\(label) — copied to clipboard; automatic paste needs Accessibility. Paste manually with ⌘V."
-                            : "\(label) ready to copy — OpenVoiceFlow needs Accessibility access. In System Settings → Privacy & Security → Accessibility, turn on OpenVoiceFlow; if already on, turn it off and on. Use Copy before restarting: pending results disappear when you quit."
+                            : "\(label) — Copy from History. Allow OpenVoiceFlow in System Settings → Privacy & Security → Accessibility."
         }
         let current = currentTake()
-        // A dispatched paste or successful clipboard copy is recorded even if
-        // another take starts during the clipboard wait. Neither proves insertion.
-        guard current || status == .pasteDispatched || copied else { return }
-        lifecycle.recover(text, operation: take.id, notice: notice, appName: destination.appName)
-        if current && !streamPartials { pasteLastID = take.id }
-        if status == .pasteDispatched || copied { completePending(take.id, updateTranscript: current) }
+        let delivered = status == .pasteDispatched || copied
+        // A cancelled raw take stays session-only. A dispatch may finish after a new take starts.
+        guard current || delivered else { return }
+        if delivered || !onboarding {
+            lifecycle.recover(text, operation: take.id, notice: notice, appName: destination.appName)
+            if current && !onboarding { pasteLastID = take.id }
+            completePending(take.id, updateTranscript: current, delivered: delivered)
+        }
         guard current else { return }
         producedRaw = nil
         lastError = nil
         partialTranscript = nil
         let dwell = HUDPresentationPolicy.dwell(for: status == .pasteDispatched || copied ? .routineReceipt : .copyRequired)
-        hud.show(.result(tail: notice), autoHideAfter: dwell)
+        hud.show(.result(tail: onboarding && !delivered ? "Speech recognized" : notice), autoHideAfter: dwell)
     }
 
-    private func completePending(_ id: UUID, updateTranscript: Bool) {
-        guard let result = lifecycle.markCompleted(id) else { return }
-        let words = result.text.split(whereSeparator: \.isWhitespace).count
-        historyStore.record(app: result.appName, text: result.text, words: words, id: result.id)
+    func historyCopied(_ id: UUID) {
+        completePending(id, updateTranscript: true)
+    }
+
+    private func completePending(_ id: UUID, updateTranscript: Bool, delivered: Bool = true) {
+        // A blocked paste is still a finished dictation. Replaying it must never duplicate History.
+        let text: String
+        if let result = lifecycle.markRecorded(id) {
+            let words = result.text.split(whereSeparator: \.isWhitespace).count
+            historyStore.record(app: result.appName, text: result.text, words: words, id: result.id,
+                                delivered: delivered)
+            guard delivered else { return }
+            text = result.text
+        } else {
+            guard delivered, let recovered = historyStore.acknowledgeDelivery(id) else { return }
+            text = recovered
+        }
+        _ = lifecycle.markCompleted(id)
         usageCounters.record(.dictationCompleted) // Existing local aggregate, including offline/opt-out.
         markFirstSuccess()
         if settings.shareAnalytics { analyticsClient.syncIfDue(controller: self) }
-        if updateTranscript { lastTranscript = result.text }
+        if updateTranscript { lastTranscript = text }
     }
 
     /// The last five words of a result, ellipsised when truncated; this is

@@ -67,7 +67,6 @@ struct DashboardView: View {
     @State private var confettiStartedAt: Date?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openWindow) private var openWindow
 
     init(controller: AppController) {
         self.controller = controller
@@ -329,6 +328,11 @@ struct DashboardView: View {
 
     private func openDiscoveryItem(_ item: DiscoveryItem) {
         switch item {
+        case .history:
+            searchHistory = ""
+            favoritesOnly = false
+            pane = .history
+            discoveryTarget = nil
         case .compare, .parakeet:
             controller.recordDiscovery(.modelsOpened)
             pane = .settings
@@ -500,13 +504,6 @@ struct DashboardView: View {
             } ?? "Never checked")
                 .font(.system(size: 10))
                 .foregroundStyle(ink2)
-            if updater.waitingForResultReview {
-                Button("Review results to finish update") { openWindow(id: "dictation-results") }
-                    .buttonStyle(.plain).font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(DT.emberLight)
-                Text("Copy or dismiss the waiting result; then the update continues.")
-                    .font(.system(size: 10)).foregroundStyle(ink2)
-            }
         }
         .padding(.horizontal, 10)
     }
@@ -602,26 +599,9 @@ struct DashboardView: View {
     // words actually go.
 
     private var home: some View {
-        let reviewResults = controller.lifecycle.resultsNeedingReview(historyIsUncertain:
-            history.historyLoadFailed || history.historyWriteFailed || history.storageFailed)
         return VStack(alignment: .leading, spacing: 14) {
             if !menuBarIconVisible { squeezedIconBanner }
             if let warning = localStorageWarning { storageBanner(warning) }
-            if !reviewResults.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Results needing review").font(.headline)
-                    Text("Copy or dismiss these before quitting or updating. Completed results remain available in Review results until dismissed or quit.").font(.caption)
-                    ForEach(reviewResults) { item in
-                        DisclosureGroup("\(item.completed ? "Copied or paste dispatched" : "Waiting for Copy") · \(item.notice)") {
-                            ScrollView { Text(item.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 160)
-                            HStack {
-                                Button("Copy") { controller.copyPending(item) }
-                                Button("Dismiss") { controller.dismissPending(item.id) }
-                            }
-                        }
-                    }
-                }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-            }
             HomeCardRow(minimumHeight: 256, rightWidth: 300) {
                 timeBackCard
             } right: {
@@ -1026,6 +1006,7 @@ struct DashboardView: View {
     @ViewBuilder private var historyPane: some View {
         VStack(alignment: .leading, spacing: 14) {
             paneTitle("History", "Search the latest 500 entries on this Mac. Favorites stay when older entries roll off.")
+            InterruptedDictations(controller: controller)
             HStack {
                 TextField("Search words or apps", text: $searchHistory).textFieldStyle(.roundedBorder)
                 Toggle("Favorites", isOn: $favoritesOnly).toggleStyle(.button)
@@ -1070,8 +1051,8 @@ struct DashboardView: View {
                             delete: { deletingEntry = entry },
                             isCopied: copyFeedback.isCopied(entry.id),
                             onCopy: {
-                                NSPasteboard.general.clearContents()
-                                if NSPasteboard.general.setString(entry.text, forType: .string) {
+                                if Paster.copy(entry.text) {
+                                    controller.historyCopied(entry.id)
                                     copyFeedback.markCopied(entry.id)
                                     usageCounters.record(.historyCopied)
                                 }
@@ -1538,7 +1519,7 @@ struct DashboardView: View {
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
-                Text("Off by default for successful paste. In verified mode, an unknown editor triggers Copy for manual paste only when the shortcut is off. For clipboard restoration, leave Copy off and enable Paste last dictation. Clipboard managers can retain copied dictation. Automatic paste restores the previous clipboard when possible.")
+                Text("Off by default for successful paste. Leave Copy off to keep your clipboard even if paste fails. Use History or Paste last dictation for recovery. Clipboard managers can retain copied dictation. Automatic paste restores the previous clipboard when possible.")
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript))
@@ -1578,7 +1559,7 @@ struct DashboardView: View {
                 if let option = LocalModel(rawValue: controller.settings.whisperModel) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(option.guidance)
-                        Text(option.languages + (option.usesMLX ? " · Apple Silicon · Text after release" : ""))
+                        Text(option.languages + (option == .parakeet ? " · Apple Silicon · Live preview" : option.usesMLX ? " · Apple Silicon · Text after release" : ""))
                             .help((option.codes?.map(LocalModel.displayName) ?? Self.languages.map(\.1)).sorted().joined(separator: ", "))
                     }
                     .font(.callout).foregroundStyle(ink2).fixedSize(horizontal: false, vertical: true)

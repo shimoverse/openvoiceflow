@@ -29,7 +29,7 @@ swift = swift.replace("    static var result=DeliveryStatus.copyAvailable", """
     static var result=DeliveryStatus.copyAvailable""")
 swift = swift.replace("        onDelivery?()", """
         if target.appName == "New App" {
-            precondition(!keepOnClipboard && !keepOnUnverified)
+            precondition(!keepOnClipboard)
             precondition(isCurrent() && target.clipboardVersion == NSPasteboard.general.changeCount)
             transfers.append(text)
         }
@@ -61,10 +61,10 @@ swift += r"""
         Paster.result = .fieldUnverified
         let before = NSPasteboard.general.text
         let id = await c.probe("Final dictation")
-        precondition(c.historyStore.rows.isEmpty && NSPasteboard.general.text == before)
+        precondition(c.historyStore.rows == ["Final dictation"] && NSPasteboard.general.text == before)
         Paster.result = .targetChanged
         await replay()
-        precondition(c.historyStore.rows.isEmpty && Paster.transfers == ["Final dictation"])
+        precondition(c.historyStore.rows == ["Final dictation"] && Paster.transfers == ["Final dictation"])
         c.isRecording = true
         await replay()
         c.isRecording = false

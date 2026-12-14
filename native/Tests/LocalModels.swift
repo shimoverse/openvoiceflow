@@ -4,6 +4,24 @@ import Foundation
 struct LocalModelsTests {
     static func main() async throws {
         let parakeet = LocalModel.parakeet
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == parakeet.id {
+            // A deterministic worker with a preview blocked until the parent simulates key-up.
+            let folder = URL(fileURLWithPath: CommandLine.arguments[2])
+            try SpeechFrames.send(Data("ready".utf8), to: .standardOutput)
+            for response in ["draft", "final"] {
+                _ = try SpeechFrames.read(.standardInput, limit: 64)
+                _ = try SpeechFrames.read(.standardInput, limit: 128_000)
+                if response == "draft" {
+                    try Data().write(to: folder.appendingPathComponent("preview-started"))
+                    for _ in 0..<500 {
+                        if FileManager.default.fileExists(atPath: folder.appendingPathComponent("release").path) { break }
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                }
+                try SpeechFrames.send(Data(response.utf8), to: .standardOutput)
+            }
+            return
+        }
         let qwen = LocalModel.qwen
         precondition(Set(parakeet.codes!) == Set("bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro ru sk sl es sv uk".split(separator: " ").map(String.init)))
         precondition(parakeet.codes!.count == 25 && !parakeet.supports("hi"))
@@ -49,6 +67,22 @@ struct LocalModelsTests {
             _ = try SpeechFrames.read(input, limit: 1)
             fatalError("oversized frame accepted")
         } catch SpeechFrames.Failure.invalidFrame {}
+        let previewWorker = LocalSpeechEngine(model: parakeet)
+        try await previewWorker.start(at: root, executable: URL(fileURLWithPath: CommandLine.arguments[0]))
+        defer { previewWorker.stop() }
+        let sample = [Float](repeating: 0, count: 16_000)
+        let draft = Task { await previewWorker.preview(sample, language: "en") }
+        let started = root.appendingPathComponent("preview-started").path
+        for _ in 0..<300 {
+            if FileManager.default.fileExists(atPath: started) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(FileManager.default.fileExists(atPath: started))
+        draft.cancel()
+        try Data().write(to: root.appendingPathComponent("release"))
+        let final = try await previewWorker.transcribe(sample, language: "en")
+        let cancelled = await draft.value
+        precondition(cancelled == nil && final == "final", "cancelled previews must drain without killing final transcription")
         let worker = LocalSpeechEngine(model: parakeet)
         do {
             try await worker.start(at: root, executable: URL(fileURLWithPath: "/usr/bin/true"))

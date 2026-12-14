@@ -135,8 +135,6 @@ final class UpdaterController: ObservableObject {
     /// launch to "a dictation is in progress"; a relaunch mid-take would lose
     /// the take, so the install waits for a quiet moment instead.
     var isBusy: () -> Bool = { false }
-    var needsResultReview: () -> Bool = { false }
-    @Published private(set) var waitingForResultReview = false
 
     /// The install handler Sparkle handed over for a downloaded, verified
     /// update, held until `isBusy` clears. Sparkle allows calling it more than
@@ -268,14 +266,12 @@ final class UpdaterController: ObservableObject {
         pendingInstallRetry?.invalidate()
         pendingInstallRetry = nil
         guard let install = pendingInstall else { return }
-        waitingForResultReview = needsResultReview()
         guard !isBusy() else {
             pendingInstallRetry = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
                 Task { @MainActor in self?.installPendingUpdateWhenIdle() }
             }
             return
         }
-        waitingForResultReview = false
         pendingInstall = nil
         install()
     }
@@ -287,14 +283,12 @@ final class UpdaterController: ObservableObject {
         postponedRelaunchRetry?.invalidate()
         postponedRelaunchRetry = nil
         guard let resume = postponedRelaunch else { return }
-        waitingForResultReview = needsResultReview()
         guard !isBusy() else {
             postponedRelaunchRetry = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
                 Task { @MainActor in self?.resumeRelaunchWhenIdle() }
             }
             return
         }
-        waitingForResultReview = false
         postponedRelaunch = nil
         resume()
     }

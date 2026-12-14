@@ -77,6 +77,69 @@ private final class SyntheticClipboard: DictationPasteboard {
         let newerResult = await pasteAtCursor(ready, newerBoard)
         precondition(newerResult == .copyAvailable && newerBoard.writes == 0 && cursorDispatches == 1)
         print("PASS: cursor mode skips field metadata, checks app and permission, preserves clipboard and respects opt-out")
+        // ChatGPT may not read the temporary clipboard until well after the key event.
+        let chat = DestinationApplication(bundleID: "com.openai.codex", processID: 7100)
+        let chatAccess = DestinationAccess(frontmost: { chat }, focused: { _ in
+            preconditionFailure("cursor mode should not query field data")
+        }, pasteAtCursor: { true })
+        func chatTarget(_ version: Int) -> DictationDestination {
+            DictationDestination(bundleID: chat.bundleID, processID: chat.processID,
+                appName: "ChatGPT", clipboardVersion: version)
+                .captureFocusedFieldAtStart(using: chatAccess).validatedAtRelease(using: chatAccess)
+        }
+        let slow = SyntheticClipboard()
+        var delayedRead: Task<String, Never>?
+        var commands = 0
+        let firstPaste = await Paster.deliver("first dictation", to: chatTarget(slow.changeCount),
+            isCurrent: { true }, access: chatAccess, clipboard: slow, sendCommandV: {
+                commands += 1
+                delayedRead = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(375))
+                    return slow.text
+                }
+                return true
+            })
+        let received = await delayedRead?.value
+        guard received == "first dictation" else {
+            print("FAIL: delayed reader received the previous clipboard instead of the first dictation")
+            exit(1)
+        }
+        precondition(firstPaste == .pasteDispatched && commands == 1 && slow.text == "user clipboard")
+        print("PASS: delayed first paste, exactly one command and original clipboard restored")
+
+        // Exercise the actual macOS pasteboard implementation on a private board.
+        // No user clipboard, fields, microphone, windows or key events.
+        let isolated = NSPasteboard.withUniqueName()
+        defer { isolated.releaseGlobally() }
+        let pasteboard = SystemDictationPasteboard(isolated)
+        isolated.clearContents()
+        isolated.setString("previous", forType: .string)
+        var next: DictationDestination?
+        var followUp: Task<DeliveryStatus, Never>?
+        let prior = await Paster.deliver("one", to: chatTarget(isolated.changeCount), isCurrent: { true },
+            access: chatAccess, clipboard: pasteboard, sendCommandV: { true }, wait: {
+                let second = chatTarget(isolated.changeCount)
+                followUp = Task { @MainActor in
+                    await Paster.deliver("two", to: second, isCurrent: { true },
+                        access: chatAccess, clipboard: pasteboard, sendCommandV: {
+                            precondition(isolated.string(forType: .string) == "two")
+                            return true
+                        }, wait: { next = chatTarget(isolated.changeCount) })
+                }
+                await Task.yield()
+                precondition(isolated.string(forType: .string) == "one")
+            })
+        let secondStatus = await followUp?.value
+        precondition(prior == .pasteDispatched && secondStatus == .pasteDispatched)
+        precondition(isolated.string(forType: .string) == "previous")
+        isolated.clearContents()
+        isolated.setString("newer copy", forType: .string)
+        let superseded = await Paster.deliver("three", to: next!, isCurrent: { true },
+            access: chatAccess, clipboard: pasteboard,
+            sendCommandV: { preconditionFailure("newer user copy must win") }, wait: {})
+        precondition(superseded == .copyAvailable && isolated.string(forType: .string) == "newer copy")
+        print("PASS: overlapping takes survive our own restore, never a newer clipboard change")
+
         var transientReads = 0
         let flaky = DestinationAccess(frontmost: { front }, focused: { _ in
             transientReads += 1
@@ -137,12 +200,12 @@ private final class SyntheticClipboard: DictationPasteboard {
         var recoveryCopies = 0
         let lateRecovery = await Paster.deliver("finished result", to: stable, isCurrent: { true },
             access: unavailableAfterPrepare, clipboard: recoveryClipboard,
-            keepOnUnverified: true, onCopy: { recoveryCopies += 1 },
+            onCopy: { recoveryCopies += 1 },
             sendCommandV: { dispatches += 1; return true }, wait: {})
-        precondition(lateRecovery == .fieldUnverified && recoveryCopies == 1 &&
-                     recoveryClipboard.text == "finished result" && dispatches == 1,
-                     "failed final editor verification must retain only its owned clipboard write, without dispatch")
-        print("PASS: unverified editor after temporary write retains recoverable copy")
+        precondition(lateRecovery == .fieldUnverified && recoveryCopies == 0 &&
+                     recoveryClipboard.text == "user clipboard" && dispatches == 1,
+                     "failed editor verification must restore the original clipboard without dispatch")
+        print("PASS: unverified editor after temporary write restores prior clipboard")
         var unsafeReads = 0
         let unsafeAfterPrepare = DestinationAccess(frontmost: { front }, focused: { _ in
             unsafeReads += 1
@@ -153,7 +216,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         var unsafeCopies = 0
         let lateUnsafe = await Paster.deliver("private result", to: stable, isCurrent: { true },
             access: unsafeAfterPrepare, clipboard: unsafeClipboard,
-            keepOnUnverified: true, onCopy: { unsafeCopies += 1 },
+            onCopy: { unsafeCopies += 1 },
             sendCommandV: { dispatches += 1; return true }, wait: {})
         precondition(lateUnsafe == .unsafeField && unsafeCopies == 0 &&
                      unsafeClipboard.text == "user clipboard" && dispatches == 1,

@@ -1,7 +1,7 @@
 import AppKit
 
 /// Presentation only: a take's processing state remains visible until it finishes.
-/// Copy-required text remains available through Review results after this notice fades.
+/// Copy-required text remains available through History after this notice fades.
 enum HUDPresentationPolicy {
     enum Kind {
         case processing

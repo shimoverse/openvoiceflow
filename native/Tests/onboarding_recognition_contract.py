@@ -208,7 +208,7 @@ enum DT { static var settle:Animation { .default } }
             await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
         }
         for status in [DeliveryStatus.copyAvailable,.targetChanged] {
-            let c=AppController(); c.settings.copyToClipboard=false; let view=OnboardingProbe(c)
+            let c=AppController(); c.settings.copyToClipboard=false; c.streamPartials=true; let view=OnboardingProbe(c)
             Paster.result=status
             Paster.delivered=[]
             let subscription=c.$__SIGNAL__.dropFirst().receive(on: DispatchQueue.main).sink { view.onSignalChange($0) }
@@ -216,7 +216,7 @@ enum DT { static var settle:Animation { .default } }
             require(Paster.delivered==[c.transcriber.text],"rewriting Off did not use the same production delivery path for raw text")
             require(view.step==4 && view.helloDone,"successful ASR with no editable onboarding field never advances actual Say-anything observer")
             require(c.lastTranscript==nil && c.settings.firstUseDate==nil && c.usageCounters.count==0 && c.analyticsClient.calls==0 && c.historyStore.rows.isEmpty,"recognition preview was counted as delivery")
-            require(c.lifecycle.pending.first?.text==c.transcriber.text,"undelivered recognized text must remain available")
+            require(c.lifecycle.pending.isEmpty && c.lastRecognizedText==c.transcriber.text,"onboarding stays in the preview")
             view.step=3; view.helloDone=false
             await c.probeASR(); await flushViewUpdates()
             require(view.step==4 && view.helloDone,"repeated same text must still produce a new recognition signal")
@@ -287,7 +287,7 @@ enum DT { static var settle:Animation { .default } }
                 "raw fallback must finish delivery before pausing a failed provider")
         require(billing.lifecycle.pending.first?.notice.contains("credits unavailable") == true &&
                 billing.lifecycle.pending.first?.notice.contains("raw transcript") == true,
-                "review results must identify the actual provider problem rather than only saying rewrite unavailable")
+                "recovery notice must identify the actual provider problem rather than only saying rewrite unavailable")
         require(billing.settings.backend == .none && billing.settings.pausedCloudBackend == .openai &&
                 billing.rewriteIssue?.reason == .insufficientCredits && billing.events == ["delivery", "recovery"],
                 "provider billing failure must switch cleanup off and present recovery AFTER raw delivery")

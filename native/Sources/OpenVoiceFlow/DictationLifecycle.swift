@@ -8,19 +8,17 @@ struct DictationLifecycle {
         var notice: String
         let appName: String
         var completed = false
-        var acknowledged = false
+        var recorded = false
     }
     private(set) var current: UUID?
     private(set) var pending: [Pending] = []
 
-    /// Waiting results, plus completed ones when their disk history is uncertain.
-    /// Completed/durable takes remain available in Review results without
-    /// filling Home or indefinitely postponing an update.
-    func resultsNeedingReview(historyIsUncertain: Bool) -> [Pending] {
-        pending.filter { !$0.acknowledged && (!$0.completed || historyIsUncertain) }
-    }
+    // Only unfinished, superseded speech needs session-only recovery.
+    var interrupted: [Pending] { pending.filter { !$0.recorded } }
 
     mutating func begin() -> UUID {
+        // Only the latest finished take is eligible for Paste Last. Older text lives in History.
+        pending.removeAll { $0.recorded }
         let id = UUID()
         current = id
         return id
@@ -32,22 +30,21 @@ struct DictationLifecycle {
         let result = Pending(id: operation, text: text, notice: notice, appName: appName)
         if let index = pending.firstIndex(where: { $0.id == operation }) {
             // A dispatch finishing after cancellation supersedes its raw recovery.
-            if !pending[index].completed { pending[index] = result }
+            if !pending[index].recorded { pending[index] = result }
         } else {
             pending.insert(result, at: 0)
         }
-        // Never evict unacknowledged speech to make room for a new take.
-        // Private, session-only results are released by explicit Dismiss or quit.
+    }
+    mutating func markRecorded(_ id: UUID) -> Pending? {
+        guard let index = pending.firstIndex(where: { $0.id == id }), !pending[index].recorded else { return nil }
+        pending[index].recorded = true
+        return pending[index]
     }
     mutating func markCompleted(_ id: UUID) -> Pending? {
         guard let index = pending.firstIndex(where: { $0.id == id }), !pending[index].completed else { return nil }
         pending[index].completed = true
         return pending[index]
     }
-    mutating func markCopied(_ id: UUID) {
-        guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
-        pending[index].notice = "Copied — paste manually"
-        pending[index].acknowledged = true
-    }
+    mutating func clearResults() { pending.removeAll() }
     mutating func removePending(_ id: UUID) { pending.removeAll { $0.id == id } }
 }

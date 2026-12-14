@@ -94,7 +94,7 @@ struct Service { var consent: Int?; var isDeleting = false, storageFailed = fals
     var transcriber = Transcriber(model: LocalModel.turbo.id)
     var settings = Settings(), tools = Tools(), meetingStore = Meeting()
     var meetingOperation = false, isRecording = false, isWorking = false
-    var replaying = false, privateMode = false, needsResultReviewBeforeUpdate = false
+    var replaying = false, privateMode = false
     var isExistingInstall = true, modelSelectionGeneration = 0, swaps = 0
     var muse = Service(), router = Service(), analyticsClient = Service(), analyticsIdentity = Service()
     let usageCounters = UsageCounters()

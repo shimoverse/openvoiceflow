@@ -62,7 +62,7 @@ import SwiftUI
         }
         visit(raw as! AXUIElement)
         for text in ["API key rejected", "Enter or replace", "New API key", "Check & turn on AI cleanup",
-                     "Continue with raw dictation", "may consume API credits", "Review results"] {
+                     "Continue with raw dictation", "may consume API credits", "History"] {
             guard labels.contains(where: { $0.contains(text) }) else {
                 print("FAIL: recovery UI did not render expected actionable text: \(text)"); finish(1)
             }

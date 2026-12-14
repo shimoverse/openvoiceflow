@@ -1025,18 +1025,19 @@ final class AppController: ObservableObject {
     private func startPartialStream() {
         partialTranscript = nil
         partialTask?.cancel()
-        guard settings.whisperModel != WhistleEngine.modelID,
-              LocalModel(rawValue: settings.whisperModel)?.usesMLX != true else { return }
+        guard !privateMode, let id = take?.id,
+              LocalModel(rawValue: settings.whisperModel)?.showsLivePreview != false else { return }
         partialTask = Task { [weak self] in
             var frame = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(frame < 8 * 16_000 ? 300 : 750))
-                guard let self, !Task.isCancelled, self.isRecording,
+                guard let self, !Task.isCancelled, self.isRecording, self.lifecycle.isCurrent(id),
                       self.streamPartials || (self.settings.liveTranscript && self.settings.echoInsertedText) else { return }
                 let language = self.take.map(self.speechLanguage) ?? self.settings.language
                 guard let buffer = self.audio.preview(after: &frame, from: self.localProgress.previewStart),
                       let text = await self.transcriber.partial(buffer, language: language),
-                      !text.isEmpty, !Task.isCancelled, self.isRecording else { continue }
+                      !text.isEmpty, !Task.isCancelled, self.isRecording, self.lifecycle.isCurrent(id),
+                      self.streamPartials || (self.settings.liveTranscript && self.settings.echoInsertedText) else { continue }
                 if self.streamPartials {
                     self.partialTranscript = text
                 } else {
@@ -1187,24 +1188,17 @@ final class AppController: ObservableObject {
         let onboarding = streamPartials || !take.settings.didOnboard
         let currentTake = { self.lifecycle.isCurrent(take.id) && !Task.isCancelled }
         let copyAllowed = take.settings.copyToClipboard && settings.copyToClipboard
-        // With recovery enabled an unknown editor can wait for an explicit
-        // shortcut. Never trade the user's clipboard for an implicit Copy.
-        let implicitCopy = pasteShortcut == .off
         var copied = false
         let status: DeliveryStatus
         if take.settings.autoPaste && settings.autoPaste {
             status = await Paster.deliver(text, to: destination, isCurrent: { currentTake() && self.settings.autoPaste },
                 keepOnClipboard: copyAllowed, shouldKeep: { self.settings.copyToClipboard },
-                keepOnUnverified: implicitCopy, shouldKeepUnverified: { self.settings.autoPaste && self.pasteShortcut == .off },
                 onCopy: { copied = true })
         } else { status = .copyAvailable }
         // Never replace a newer copy made since Fn-down.
-        let editorRecoveryCopy = implicitCopy && pasteShortcut == .off &&
-            take.settings.autoPaste && settings.autoPaste && status == .fieldUnverified
-        if (copyAllowed || editorRecoveryCopy) && !copied && status != .pasteDispatched {
+        if copyAllowed && !copied && status != .pasteDispatched {
             copied = Paster.copy(text, expectedClipboard: destination.clipboardVersion,
-                isCurrent: { currentTake() && (self.settings.copyToClipboard ||
-                    (editorRecoveryCopy && self.settings.autoPaste && self.pasteShortcut == .off)) })
+                isCurrent: { currentTake() && self.settings.copyToClipboard })
         }
         let notice: String
         switch status {

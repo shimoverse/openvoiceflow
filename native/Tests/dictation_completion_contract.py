@@ -42,7 +42,7 @@ methods = "\n".join(
 paster = (root / "native/Sources/OpenVoiceFlow/Paster.swift").read_text()
 copy_method = member("static func copy(", source=paster)
 copy_protocols = paster[
-    paster.index("struct PasteboardWriteResult") : paster.index("@MainActor private struct SystemDictationPasteboard")
+    paster.index("struct PasteboardWriteResult") : paster.index("@MainActor final class SystemDictationPasteboard")
 ]
 fixture = (
     r"""
@@ -91,7 +91,6 @@ struct FixtureSettings {
     static var onDelivery: (() -> Void)?
     static func deliver(_ text:String,to:DictationDestination,isCurrent:()->Bool,
                         keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },
-                        keepOnUnverified:Bool=false,shouldKeepUnverified:()->Bool = { true },
                         onCopy:(()->Void)?=nil) async -> DeliveryStatus {
         onDelivery?()
         if keepOnClipboard && shouldKeep() && result == .pasteDispatched && isCurrent() {
@@ -201,11 +200,10 @@ final class HUD {
         let unavailable=AppController(); unavailable.settings.copyToClipboard=false; Paster.result = .fieldUnverified
         _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("previous copy",forType:.string)
         _ = await unavailable.probe("final text for unverified editor")
-        require(NSPasteboard.general.text=="final text for unverified editor" &&
-                unavailable.historyStore.rows==["final text for unverified editor"] && unavailable.usageCounters.count==1 &&
-                unavailable.lifecycle.pending[0].completed && unavailable.lifecycle.pending[0].notice.contains("copied to clipboard") &&
-                unavailable.lifecycle.pending[0].notice.contains("editor") && !unavailable.lifecycle.pending[0].notice.contains("paste dispatched"),
-                "unverified editor must copy and complete even with ordinary clipboard retention off, without claiming insertion")
+        require(NSPasteboard.general.text=="previous copy" &&
+                unavailable.historyStore.rows==["final text for unverified editor"] && unavailable.usageCounters.count==0 &&
+                !unavailable.lifecycle.pending[0].completed && unavailable.lifecycle.pending[0].notice.contains("History"),
+                "unknown editor must keep the clipboard even with the recovery shortcut off")
         let disabled=AppController()
         let captured=disabled.settings
         disabled.settings.autoPaste=false

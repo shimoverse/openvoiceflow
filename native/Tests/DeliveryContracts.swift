@@ -41,9 +41,9 @@ import Foundation
             return checks == 2 ? .fieldUnverified : nil
         }, clipboardVersion: { clipboard }, prepare: { clipboard += 1; return clipboard },
             dispatch: { sent += 1; return true }, restore: { restored += 1 }, wait: {},
-            keepOnUnverified: true, onCopy: { copied += 1 })
-        precondition(recovery == .fieldUnverified && copied == 1 && sent == 1 && restored == 2,
-            "editor unverified after temporary clipboard write must retain its owned result, not restore it")
+            onCopy: { copied += 1 })
+        precondition(recovery == .fieldUnverified && copied == 0 && sent == 1 && restored == 3,
+            "editor unverified after temporary clipboard write must restore the clipboard")
         current = true
         checks = 0
         let lateCancellation = await engine.deliver(expectedClipboard: clipboard, current: { current }, targetStatus: {

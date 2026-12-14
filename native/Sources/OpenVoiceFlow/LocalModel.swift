@@ -9,7 +9,7 @@ enum LocalModel: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var usesMLX: Bool { self == .parakeet || self == .qwen || self == .tara }
-    var showsLivePreview: Bool { !usesMLX && self != .whistle }
+    var showsLivePreview: Bool { self == .parakeet || (!usesMLX && self != .whistle) }
     var needsPreparation: Bool { usesMLX || self == .large }
     var available: Bool {
         #if arch(arm64)
@@ -49,9 +49,9 @@ enum LocalModel: String, CaseIterable, Identifiable {
     }
     var guidance: String {
         switch self {
-        case .turbo: return "Choose Whisper for live previews or broader language support, including Hindi and Hinglish."
+        case .turbo: return "Live previews and broader language support, including Hindi and Hinglish."
         case .large: return "Try the full model for difficult recordings or words Turbo misses. Allow more time and memory."
-        case .parakeet: return "Recommended for fast dictation in English and 24 other languages. Text appears on release. No Hindi or Hinglish."
+        case .parakeet: return "Recommended for fast dictation in English and 24 other languages. Live previews while you speak. No Hindi or Hinglish."
         case .qwen: return "Try Qwen for multilingual dictation, including English, Hindi, Cantonese and Arabic."
         case .tara: return "Recommended for Hindi or Hinglish. Turn on English + Hindi to mix both within a sentence."
         case .tiny: return "For quick tests or limited storage. Expect more mistakes."

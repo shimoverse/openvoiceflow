@@ -9,7 +9,7 @@ def test_settings_exposes_independent_opt_in_clipboard_toggle():
     assert 'settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)' in DASHBOARD
     assert "controller.settings.selectClipboardCopy(enabled)" in DASHBOARD
     assert "Off by default for successful paste" in DASHBOARD
-    assert "In verified mode, an unknown editor triggers Copy for manual paste" in DASHBOARD
+    assert "Leave Copy off to keep your clipboard even if paste fails" in DASHBOARD
     assert '@AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = false' in DASHBOARD
     assert 'settingsToggle("Paste at cursor", isOn: $pasteAtCursor)' in DASHBOARD
     assert "including password fields" in DASHBOARD

@@ -29,7 +29,7 @@ swift = swift.replace("    static var result=DeliveryStatus.copyAvailable", """
     static var result=DeliveryStatus.copyAvailable""")
 swift = swift.replace("        onDelivery?()", """
         if target.appName == "New App" {
-            precondition(!keepOnClipboard && !keepOnUnverified)
+            precondition(!keepOnClipboard)
             precondition(isCurrent() && target.clipboardVersion == NSPasteboard.general.changeCount)
             transfers.append(text)
         }

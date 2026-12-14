@@ -35,12 +35,25 @@ final class LocalSpeechEngine: @unchecked Sendable {
         }
     }
 
+    /// Preview and final requests use the same serial worker. If key-up cancels a
+    /// preview, let it drain its response so the final request gets its own frame.
+    func preview(_ samples: [Float], language: String) async -> String? {
+        guard model == .parakeet, isRunning, !Task.isCancelled,
+              samples.count > 8_000, samples.count <= 8 * 16_000 else { return nil }
+        let result = try? await recognize(samples, language: language, preview: true)
+        return Task.isCancelled ? nil : result
+    }
+
     func transcribe(_ samples: [Float], language: String) async throws -> String {
+        try await recognize(samples, language: language, preview: false)
+    }
+
+    private func recognize(_ samples: [Float], language: String, preview: Bool) async throws -> String {
         if samples.isEmpty { return "" }
         let mixed = language == "en+hi" && LocalModel.allowsMixed(model.id)
         guard model == .parakeet || mixed || model.supports(language) else { throw LocalSpeechError.language }
         let hint = model == .qwen && !mixed ? LocalModel.displayName(language) : language
-        return try await perform(seconds: max(60, samples.count / 8000)) { [self] in
+        return try await perform(seconds: preview ? 5 : max(60, samples.count / 8000), stopOnCancel: !preview) { [self] in
             guard isRunning else { throw LocalSpeechError.failed }
             let out = input.fileHandleForWriting
             try SpeechFrames.send(Data(hint.utf8), to: out)
@@ -52,7 +65,7 @@ final class LocalSpeechEngine: @unchecked Sendable {
     }
 
     @discardableResult
-    private func perform(seconds: Int, _ work: @escaping @Sendable () throws -> String) async throws -> String {
+    private func perform(seconds: Int, stopOnCancel: Bool = true, _ work: @escaping @Sendable () throws -> String) async throws -> String {
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
@@ -73,6 +86,6 @@ final class LocalSpeechEngine: @unchecked Sendable {
                     }
                 }
             }
-        } onCancel: { [weak self] in self?.stop() }
+        } onCancel: { [weak self] in if stopOnCancel { self?.stop() } }
     }
 }

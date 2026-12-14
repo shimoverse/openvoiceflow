@@ -1519,7 +1519,7 @@ struct DashboardView: View {
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
-                Text("Off by default for successful paste. In verified mode, an unknown editor triggers Copy for manual paste only when the shortcut is off. For clipboard restoration, leave Copy off and enable Paste last dictation. Clipboard managers can retain copied dictation. Automatic paste restores the previous clipboard when possible.")
+                Text("Off by default for successful paste. Leave Copy off to keep your clipboard even if paste fails. Use History or Paste last dictation for recovery. Clipboard managers can retain copied dictation. Automatic paste restores the previous clipboard when possible.")
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript))
@@ -1559,7 +1559,7 @@ struct DashboardView: View {
                 if let option = LocalModel(rawValue: controller.settings.whisperModel) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(option.guidance)
-                        Text(option.languages + (option.usesMLX ? " · Apple Silicon · Text after release" : ""))
+                        Text(option.languages + (option == .parakeet ? " · Apple Silicon · Live preview" : option.usesMLX ? " · Apple Silicon · Text after release" : ""))
                             .help((option.codes?.map(LocalModel.displayName) ?? Self.languages.map(\.1)).sorted().joined(separator: ", "))
                     }
                     .font(.callout).foregroundStyle(ink2).fixedSize(horizontal: false, vertical: true)

@@ -1052,6 +1052,7 @@ struct DashboardView: View {
                             isCopied: copyFeedback.isCopied(entry.id),
                             onCopy: {
                                 if Paster.copy(entry.text) {
+                                    controller.historyCopied(entry.id)
                                     copyFeedback.markCopied(entry.id)
                                     usageCounters.record(.historyCopied)
                                 }

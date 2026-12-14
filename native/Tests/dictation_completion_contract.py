@@ -34,6 +34,7 @@ methods = "\n".join(
     for s, optional in [
         ("private func deliver(", False),
         ("func copyPending(", False),
+        ("func historyCopied(", False),
         ("private func markFirstSuccess()", False),
         ("private func completePending(", True),
     ]
@@ -104,7 +105,12 @@ struct FixtureSettings {
 final class History {
     var rows:[String]=[]
     var firstDictationDay: Date? { nil }
-    func record(app:String,text:String,words:Int,id:UUID) { rows.append(text) }
+    var missed:[UUID:String]=[:]
+    func record(app:String,text:String,words:Int,id:UUID,delivered:Bool) {
+        rows.append(text)
+        if !delivered { missed[id]=text }
+    }
+    func acknowledgeDelivery(_ id:UUID)->String? { missed.removeValue(forKey:id) }
 }
 final class Counters {
     enum Event { case dictationCompleted }
@@ -238,6 +244,15 @@ final class HUD {
                 batch.lifecycle.pending.count == 1 && batch.lifecycle.interrupted.isEmpty &&
                 batch.usageCounters.count == 0 && NSPasteboard.general.text == beforeBatch,
                 "missed pastes must be saved once each without a review queue or clipboard writes")
+        let manual=AppController()
+        let firstMiss=await manual.probe("Missed yesterday")
+        _ = await manual.probe("Another missed paste")
+        manual.historyCopied(firstMiss)
+        manual.historyCopied(firstMiss)
+        require(manual.usageCounters.count == 1 && manual.settings.firstUseDate != nil &&
+                manual.settings.hotkeyLearnedAt != nil && manual.lastTranscript == "Missed yesterday" &&
+                manual.historyStore.rows.count == 2 && manual.analyticsClient.calls == 1,
+                "manual History recovery must count once after the latest take changed")
         let copyBlocked=AppController(); copyBlocked.settings.selectClipboardCopy(true); Paster.result = .targetChanged
         _ = await copyBlocked.probe("final result after focus change")
         require(copyBlocked.historyStore.rows==["final result after focus change"] &&

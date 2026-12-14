@@ -1242,17 +1242,28 @@ final class AppController: ObservableObject {
         hud.show(.result(tail: onboarding && !delivered ? "Speech recognized" : notice), autoHideAfter: dwell)
     }
 
+    func historyCopied(_ id: UUID) {
+        completePending(id, updateTranscript: true)
+    }
+
     private func completePending(_ id: UUID, updateTranscript: Bool, delivered: Bool = true) {
         // A blocked paste is still a finished dictation. Replaying it must never duplicate History.
+        let text: String
         if let result = lifecycle.markRecorded(id) {
             let words = result.text.split(whereSeparator: \.isWhitespace).count
-            historyStore.record(app: result.appName, text: result.text, words: words, id: result.id)
+            historyStore.record(app: result.appName, text: result.text, words: words, id: result.id,
+                                delivered: delivered)
+            guard delivered else { return }
+            text = result.text
+        } else {
+            guard delivered, let recovered = historyStore.acknowledgeDelivery(id) else { return }
+            text = recovered
         }
-        guard delivered, let result = lifecycle.markCompleted(id) else { return }
+        _ = lifecycle.markCompleted(id)
         usageCounters.record(.dictationCompleted) // Existing local aggregate, including offline/opt-out.
         markFirstSuccess()
         if settings.shareAnalytics { analyticsClient.syncIfDue(controller: self) }
-        if updateTranscript { lastTranscript = result.text }
+        if updateTranscript { lastTranscript = text }
     }
 
     /// The last five words of a result, ellipsised when truncated; this is

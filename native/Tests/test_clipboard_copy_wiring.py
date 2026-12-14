@@ -22,4 +22,5 @@ def test_history_copy_preserves_the_clipboard_if_the_write_fails():
     history = DASHBOARD.split("private var historyPane: some View", 1)[1].split("// MARK:", 1)[0]
     assert "if Paster.copy(entry.text)" in history
     assert "NSPasteboard.general.clearContents()" not in history
+    assert history.index("if Paster.copy(entry.text)") < history.index("controller.historyCopied(entry.id)")
     assert "copyFeedback.markCopied(entry.id)" in history

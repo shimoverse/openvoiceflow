@@ -312,6 +312,8 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
     var words: Int
     // Optional so older history files load without migration.
     var favorite: Bool? = nil
+    // Only set for missed pastes. Older entries already counted as delivered.
+    var awaitingDelivery: Bool? = nil
 }
 
 @MainActor
@@ -445,9 +447,11 @@ final class HistoryStore: ObservableObject {
         }
     }
 
-    func record(app: String, text: String, words: Int, now: Date = Date(), id: UUID = UUID()) {
-        let entry = HistoryEntry(id: id, timestamp: now, app: app, text: text, words: words)
+    func record(app: String, text: String, words: Int, now: Date = Date(), id: UUID = UUID(),
+                delivered: Bool = true) {
+        var entry = HistoryEntry(id: id, timestamp: now, app: app, text: text, words: words)
         if firstEntry == nil { firstEntry = entry }
+        if !delivered { entry.awaitingDelivery = true }
         let usePending = !mainIsUnchanged()
         var updated = entries
         updated.insert(entry, at: 0)
@@ -470,6 +474,26 @@ final class HistoryStore: ObservableObject {
         entries = updated
         dailyWords[Self.key(now), default: 0] += words
         appWords[app, default: 0] += words
+    }
+
+    /// Consume the first successful delivery once, even if Copy happens after relaunch.
+    /// A read-only history must never be overwritten just to update a counter.
+    func acknowledgeDelivery(_ id: UUID) -> String? {
+        guard let index = entries.firstIndex(where: { $0.id == id }),
+              entries[index].awaitingDelivery == true else { return nil }
+        if let pendingIndex = pendingEntries.firstIndex(where: { $0.id == id }) {
+            var updated = pendingEntries
+            updated[pendingIndex].awaitingDelivery = nil
+            guard writeHistory(updated, pending: true) else { return nil }
+            pendingEntries = updated
+        } else {
+            guard !historyLoadFailed else { return nil }
+            var updated = entries
+            updated[index].awaitingDelivery = nil
+            guard writeHistory(updated, pending: false) else { return nil }
+        }
+        entries[index].awaitingDelivery = nil
+        return entries[index].text
     }
 
     func matching(_ query: String, favoritesOnly: Bool) -> [HistoryEntry] {

@@ -35,7 +35,7 @@ See [LICENSING.md](LICENSING.md).
 
 ## 1. TL;DR
 
-- **Audio stays on your Mac by default.** WhisperKit remains the default speech engine. If you explicitly select **Whistle (Beta)** in Settings, the app separately downloads Cactus's executable and model, then passes audio through a local FIFO to the executable in a network-denied macOS sandbox. The optional Parakeet, Qwen and Tara models use a bundled local worker and in-memory pipes. Local recognition does not upload audio. Audio can remain briefly in memory for the app's Retry action; it is not saved as a recording.
+- **Audio stays on your Mac by default.** New installs preselect NVIDIA Parakeet V3 on compatible Apple silicon Macs and Whisper on other Macs. An update keeps the existing choice. If you explicitly select **Whistle (Beta)** in Settings, the app separately downloads Cactus's executable and model, then passes audio through a local FIFO to the executable in a network-denied macOS sandbox. Parakeet, Qwen and Tara use a bundled local worker and in-memory pipes. Local recognition does not upload audio. Audio can remain briefly in memory for the app's Retry action; it is not saved as a recording.
 - **Private dictation** is optional and runs only local recognition. It skips cleanup, History, corrections, usage reporting for that take, session metrics, Retry and Paste last dictation. It requires automatic paste. Delivery can temporarily use the system clipboard. Clipboard managers and the destination may keep a copy. No private result is available for recovery if delivery fails.
 - **OpenRouter speech is optional and off by default.** Check your own speech key without audio to enable sending the complete recording to OpenRouter after release. This includes speech in password fields. Avoid dictating secrets. The speech key and consent are separate from text cleanup. Switching providers turns off the old connection. Switching cannot recall audio already sent.
 - **Live dictation with Meta is optional and off by default.** Choosing **Check key and enable Meta** sends your key to Meta for an audio-free check. After success, the key is stored in Keychain and this Mac remembers your consent. Microphone audio streams directly to Meta while the hotkey is held, including for short or cancelled takes and in password fields. Avoid dictating secrets. Turning it off stops further streaming but cannot recall audio already sent. You can remove the saved key separately.
@@ -78,7 +78,7 @@ Everything OpenVoiceFlow knows about you lives in one of the rows below.
 ### Data flow for a single dictation
 
 ```
-  mic audio  ──►  WhisperKit (default), MLX or Whistle (local) or Meta / OpenRouter (cloud opt-in)  ──►  raw transcript (RAM)
+  mic audio  ──►  MLX, WhisperKit or Whistle (local by default) or Meta / OpenRouter (cloud opt-in)  ──►  raw transcript (RAM)
                   on-device             local FIFO + network-denied vendor CLI
                                                      │
                                                      ▼
@@ -140,7 +140,7 @@ Every privacy-relevant default is a toggle in the app's menu-bar settings. There
 
 | Setting | Default | What it controls |
 |---|---|---|
-| **Speech engine** | **WhisperKit** | Setup recommends Turbo on Apple silicon with sufficient free space and Small otherwise. You can also select full Large v3, Parakeet, Qwen, Tara or Whistle (Beta) on compatible Macs. Switching back to WhisperKit remains available. |
+| **Speech engine** | **On this Mac** | Fresh installs preselect Parakeet V3 for supported languages on Apple silicon with at least 6 GB free. Otherwise setup suggests Whisper Turbo or Small. You can also select full Large v3, Qwen, Tara or Whistle (Beta) on compatible Macs. Switching back to WhisperKit remains available. |
 | **Cleanup backend** | **Off** | Whether — and how — your transcript is cleaned up. Off = raw local transcript; Ollama = local model; OpenRouter (or OpenAI / Anthropic / Groq) = cloud cleanup with your key. |
 | **Auto-learn** | **off** | Reads the focused text field briefly post-paste to learn corrections. |
 | **Paste last dictation** | **off** | Registers the selected shortcut while listening. It sends the latest session result with temporary clipboard use. Enabling it disables the implicit Copy for unverified editors. |

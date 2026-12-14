@@ -31,7 +31,8 @@ See [LICENSING.md](LICENSING.md).
 
 ## 1. TL;DR
 
-- **Your audio never leaves your Mac.** WhisperKit remains the default speech engine. If you explicitly select **Whistle (Beta)** in Settings, the app separately downloads Cactus's executable and model, then passes audio through a local FIFO to the executable in a network-denied macOS sandbox. No dictation audio is uploaded. Audio can remain briefly in memory for the app's Retry action; it is not saved as a recording.
+- **Audio stays on your Mac by default.** WhisperKit remains the default speech engine. If you explicitly select **Whistle (Beta)** in Settings, the app separately downloads Cactus's executable and model, then passes audio through a local FIFO to the executable in a network-denied macOS sandbox. Neither local speech engine uploads dictation audio. Audio can remain briefly in memory for the app's Retry action; it is not saved as a recording.
+- **Live dictation with Meta is optional and off by default.** Choosing **Check key and enable Meta** sends your key to Meta for an audio-free check. After success, the key is stored in Keychain and this Mac remembers your consent. Microphone audio streams directly to Meta while the hotkey is held, including for short or cancelled takes and in password fields. Avoid dictating secrets. Turning it off stops further streaming but cannot recall audio already sent. You can remove the saved key separately.
 - **Cleanup is Off by default.** Out of the box, OpenVoiceFlow pastes the raw on-device transcript with no rewrite request. You have to choose a provider yourself. Model downloads, signed updates, and opt-out aggregate usage sharing are separate network flows.
 - **Cloud cleanup is opt-in and bring-your-own-key.** If you choose **OpenRouter** or another cloud provider, the transcript text plus applicable personal context (see below) is sent under your own key. On supported Macs you can instead choose Apple's on-device model, run **Ollama** locally, or leave cleanup **Off**.
 - **No accounts, no cloud sync, no crash reporting.** OpenVoiceFlow has no sign-up and doesn't sync your settings or profile anywhere. It checks for updates through Sparkle (see §3).
@@ -52,12 +53,12 @@ Everything OpenVoiceFlow knows about you lives in one of the rows below.
 
 | Artifact | Where it lives | What it contains | Default state | Goes off the Mac? |
 |---|---|---|---|---|
-| **Audio buffers** | RAM while recording, transcribing, or retrying | Your raw microphone audio | Always on (it's how dictation works) | **No.** WhisperKit transcribes in-process; opt-in Whistle (Beta) reads from a local FIFO in a network-denied sandbox. No audio recording file or audio upload. |
+| **Audio buffers** | RAM while recording, transcribing, or retrying | Your raw microphone audio | Always on (it's how dictation works) | Local by default. Optional Meta live dictation streams audio to Meta. Retry uses the full recording locally. |
 | **Whistle (Beta) executable and model** | App Application Support, after explicit selection in Settings | A separately downloaded vendor executable and model weights; no dictated audio | Off until selected | **Download only:** the app contacts Hugging Face/CDN for the two files. The sandboxed executable cannot access the network during transcription. The download service sees the request/IP under its own terms. |
 | **Cleaned transcripts (Off)** | Nowhere new | The selected local engine's output is pasted directly with no LLM cleanup | **Default** | **No.** No cleanup call is made at all. |
 | **Cleaned transcripts (Ollama)** | In transit to `http://localhost:11434` | The transcribed text + your profile / dictionary / snippet context | If you enable Ollama cleanup | **No.** Stays on the Mac (or wherever you point Ollama). |
 | **Cleaned transcripts (OpenRouter)** | In transit to `openrouter.ai` | The transcribed text + your profile / dictionary / snippet context | If you enable OpenRouter cleanup | **Yes** — to OpenRouter, under your own key. You contract directly with OpenRouter under its terms. |
-| **API keys** | macOS **Keychain** | Your OpenRouter key (if you set one) | Empty until you enable cloud cleanup | **No.** Stored by the system Keychain, not in a settings file. |
+| **API keys** | macOS **Keychain** | Your separate speech and cleanup keys | Optional | Sent directly to the matching provider for authentication. Stored in Keychain, never in settings JSON. |
 | **Settings** | App **Application Support** folder | Hotkey, model choice, cleanup backend choice, feature toggles | Created on first run | **No.** |
 | **Know-Me profile** | App Application Support folder | Your name, occupation, industry, people/tools you mention, communication style | Empty until you complete the **Know Me** interview | **No** — but the profile is injected into every cleanup call, so an enabled cloud backend sees it. |
 | **Dictionary** | App Application Support folder | Words and aliases you've added | Empty until you add words | **No** — but added words are injected into cleanup calls, like the profile. |
@@ -69,7 +70,7 @@ Everything OpenVoiceFlow knows about you lives in one of the rows below.
 ### Data flow for a single dictation
 
 ```
-  mic audio  ──►  WhisperKit (default) OR Whistle (Beta, Settings opt-in)  ──►  raw transcript (RAM)
+  mic audio  ──►  WhisperKit (default), Whistle (local) or Meta (cloud opt-in)  ──►  raw transcript (RAM)
                   on-device             local FIFO + network-denied vendor CLI
                                                      │
                                                      ▼
@@ -87,7 +88,7 @@ Everything OpenVoiceFlow knows about you lives in one of the rows below.
                                           cleaned text  ──►  paste at cursor
 ```
 
-With cleanup **Off** (the default) or set to **Ollama**, no byte of your dictation crosses the machine boundary. Baseline network egress consists of the Sparkle update check and, while the privacy toggle remains on, the anonymous aggregate usage summary described in §7. Explicitly choosing Whistle (Beta) also downloads its executable and weights once; the model-download request contains no dictation audio or transcript. The Whistle CLI runs without network permission.
+With Meta live dictation off and cleanup off or local, no byte of your dictation crosses the machine boundary. Baseline network egress consists of the Sparkle update check and, while the privacy toggle remains on, the anonymous aggregate usage summary described in §7. Explicitly choosing Whistle (Beta) also downloads its executable and weights once; the model-download request contains no dictation audio or transcript. The Whistle CLI runs without network permission.
 
 ---
 
@@ -97,16 +98,17 @@ OpenVoiceFlow has no copy of anything you dictate, and never has. We do run one 
 
 The third parties your install can talk to:
 
+- **Meta Muse Voice Transcribe** (`api.meta.ai`) — only after you enable it. Meta receives your API key, hotkey audio and optional English/Hindi hints. The speech request excludes your profile, snippets, dictionary, screen, clipboard and destination. Meta processes the audio under your [Model API account](https://dev.meta.ai/docs/speech-to-text). [Pricing](https://dev.meta.ai/docs/pricing-rate-limits) applies. [Zero data retention](https://dev.meta.ai/help/policies-and-privacy/zero-data-retention) is not automatic. If the stream fails, the app transcribes locally. A separately selected cleanup provider may still receive the resulting text. Meetings are never sent to Meta.
 - **OpenRouter** (`openrouter.ai`) — the recommended cloud gateway. **Only if** you enable OpenRouter cleanup, it receives your transcript plus your profile / dictionary / snippet context every time you dictate. One OpenRouter key reaches any model it hosts (you pick the model in the app). Governed by OpenRouter's terms.
 - **Other cloud providers** — some builds also let you point cleanup directly at Anthropic, OpenAI, or Groq instead of OpenRouter. Whichever provider you select is the one that receives your transcript + context, under your own API key. OpenRouter is the recommended path.
 - **Ollama** (`http://localhost:11434` by default) — runs on your machine. No third party.
-- **Off** — no cleanup call. The raw transcript from your selected local engine is pasted without cleanup.
+- **Off** — no cleanup call. The raw transcript from your selected speech engine is pasted without cleanup.
 - **WhisperKit model download** (`huggingface.co`) — used during first-run onboarding or when you switch WhisperKit models. No account required; the request does not include dictated content.
 - **Whistle (Beta) executable and weights download** (`huggingface.co` and its CDN) — only after you explicitly select Whistle in Settings. The app pins and verifies both files before running the vendor CLI. The download request exposes your IP address to the download host, but carries no dictated audio/text or app account. During transcription the CLI runs in a macOS sandbox that denies network, file writes, and unrelated user-file reads; the vendor's normal telemetry cannot send while confined. The native engine source is not public, so this sandbox and local tests are behavioral protections, not a full source audit.
 - **Sparkle updates** — the app checks a signed appcast for newer builds and can download and install them in place. The request is anonymous (no auth, no key, no user ID); updates are Developer-ID-signed and verified before install.
 - **OpenVoiceFlow's own analytics API** (`openvoiceflow.com/api/...`) — **only if** "Share anonymous usage & leaderboard rank" is on (Settings ▸ Privacy, on by default since v0.5.7). Receives a device ID, a display name you choose, and aggregate counters — see §7 for the exact fields and how to turn it off.
 
-Cleanup is **Off by default** — the raw on-device transcript is pasted as-is and no dictation content leaves your Mac. A cloud provider only receives transcript text if you turn cleanup on and select one; the separate aggregate usage summary never contains dictated content.
+Both cloud dictation and cleanup are **Off by default**. If you select a cloud cleanup provider, it receives the transcript and applicable context separately from the speech engine. The aggregate usage summary never contains dictated content.
 
 ---
 
@@ -132,17 +134,18 @@ Every privacy-relevant default is a toggle in the app's menu-bar settings. There
 | **Cleanup backend** | **Off** | Whether — and how — your transcript is cleaned up. Off = raw local transcript; Ollama = local model; OpenRouter (or OpenAI / Anthropic / Groq) = cloud cleanup with your key. |
 | **Auto-learn** | **off** | Reads the focused text field briefly post-paste to learn corrections. |
 | **Copy finished dictation to clipboard** | **off for successful paste** | Leave finished dictation on the system clipboard after an ordinary paste only when enabled. If an editor cannot be verified for automatic paste, the app copies the result for manual paste even with this off, unless the clipboard changed. Turn off automatic paste to avoid that fallback. Review results also offers manual Copy. |
+| **Meta live dictation** | **off** | Enable with your own Meta Model API key to send live microphone audio to Meta. |
 | **Prepare VS Code accessibility** | **off** | With automatic paste and existing Accessibility permission, prepare VS Code's accessibility tree. Resource use may remain higher until VS Code exits; turning this off stops queued preparation, not an already-enabled tree. |
 | **Voice commands** | on | Replaces spoken punctuation phrases ("new line", "comma") locally, before any cleanup call. |
 | **Update check (Sparkle)** | on | Checks the signed appcast for a newer build. |
 
-Because cleanup ships **Off**, a fresh install sends no dictation content over the network. The baseline runtime requests are the Sparkle update check and, while the privacy toggle remains on, the anonymous aggregate usage summary in §7. Choosing Whistle (Beta) in Settings adds a one-time executable/model download request; it never carries audio or transcript. If you enable a cloud cleanup provider, transcript text and context are sent to that provider under your own key.
+Because Meta live dictation and cleanup ship **Off**, a fresh install sends no dictation content over the network. The baseline runtime requests are the Sparkle update check and, while the privacy toggle remains on, the anonymous aggregate usage summary in §7. Choosing Whistle (Beta) in Settings adds a one-time executable/model download request; it never carries audio or transcript. If you enable a cloud cleanup provider, transcript text and context are sent to that provider under your own key.
 
 ---
 
 ## 6. What the app doesn't do
 
-- **No dictation audio leaves the Mac, sharing on or off.** Text also stays local unless you explicitly enable a cloud cleanup provider; in that case the provider receives transcript and context as described in §3. The anonymous usage summary (§7) contains aggregate counts only.
+- **Usage sharing never includes dictation audio or text.** Only the separate Meta live dictation option sends microphone audio off the Mac. Cleanup processes text locally unless you explicitly enable a cloud cleanup provider; in that case the provider receives transcript and context as described in §3. The anonymous usage summary (§7) contains aggregate counts only.
 - **No crash reports from the app.** macOS may keep a system-level crash log under `~/Library/Logs/DiagnosticReports/`; that's Apple's, not ours.
 - **No shared keys.** OpenVoiceFlow ships with no embedded API keys. You bring your own, and it lives in your Keychain.
 - **No cloud sync of settings or profile.** Those stay local regardless of the usage-sharing toggle.

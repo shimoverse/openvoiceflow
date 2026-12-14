@@ -422,6 +422,7 @@ final class AppController: ObservableObject {
     let snippetStore = SnippetStore()
     let styleStore = StyleStore()
     let historyStore = HistoryStore()
+    let muse = MuseDictation()
     let analyticsIdentity = AnalyticsIdentityStore()
     /// Which panes and features get used. Local counters; shared only under
     /// the same opt-out switch as the rest of the analytics payload.
@@ -445,6 +446,7 @@ final class AppController: ObservableObject {
     private let minSpeakSeconds: Double = 0.5
     private var maxRecordTask: Task<Void, Never>?
     private var partialTask: Task<Void, Never>?
+    private var localProgress = LocalSpeechProgress()
     private var dictationTask: Task<Void, Never>?
     private var resumeTask: Task<Void, Never>?
     private var pressTime = Date.distantPast
@@ -453,6 +455,7 @@ final class AppController: ObservableObject {
     private var dictationGeneration = 0
 
     private func invalidateDictation() {
+        cancelLiveDictation()
         recoverProduced()
         lastRecognizedText = nil
         lifecycle.invalidate()
@@ -503,7 +506,8 @@ final class AppController: ObservableObject {
             let snapshot = self.settings
             return DictationCapture(settings: snapshot,
                 mode: RewriteRouting.resolve(bundleID: destination.bundleID, settings: snapshot),
-                style: self.styleStore.map[destination.appName].flatMap(Settings.Style.init(rawValue:)) ?? snapshot.style)
+                style: self.styleStore.map[destination.appName].flatMap(Settings.Style.init(rawValue:)) ?? snapshot.style,
+                museConsent: self.streamPartials ? nil : self.muse.consent)
         }
         hotkey.onPress = { [weak self] destination, configuration in
             self?.startRecording(destination: destination, configuration: configuration)
@@ -666,6 +670,7 @@ final class AppController: ObservableObject {
         dictationTask = nil
         dictationGeneration += 1
         isWorking = false
+        cancelLiveDictation()
         prepareTake(destination: destination, configuration: configuration)
         pressTime = Date()
         do {
@@ -675,7 +680,9 @@ final class AppController: ObservableObject {
             hud.setMaxSeconds(maxRecordingSeconds)
             hud.setShowChip(shouldShowHotkeyChip)
             hud.show(.recording(hotkey: settings.hotkey))
-            if streamPartials || settings.liveTranscript { startPartialStream() }
+            if !startLiveDictation(configuration), streamPartials || settings.liveTranscript {
+                startPartialStream()
+            }
             maxRecordTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(self?.maxRecordingSeconds ?? 300))
                 if !Task.isCancelled { self?.stopAndProcess() }  // finish + insert, never drop audio
@@ -685,6 +692,23 @@ final class AppController: ObservableObject {
             lastError = "Microphone unavailable"
             hud.show(.error(.microphone))
         }
+    }
+
+    private func cancelLiveDictation() {
+        localProgress = LocalSpeechProgress()
+        muse.cancel()
+    }
+
+    private func startLiveDictation(_ configuration: DictationCapture?) -> Bool {
+        guard let id = take?.id, settings.didOnboard, !streamPartials, !settings.settingsLoadFailed,
+              let token = configuration?.museConsent else { return false }
+        let started = muse.begin(id: id, captured: token, frames: audio.streamFrames) { [weak self] text in
+            guard let self, self.isRecording, self.lifecycle.isCurrent(id),
+                  self.settings.liveTranscript && self.settings.echoInsertedText else { return }
+            self.hud.updateLiveTail(text)
+        }
+        if started { hud.setModeLabel("Meta · Live") }
+        return started
     }
 
     private func prepareTake(destination: DictationDestination, configuration: DictationCapture?) {
@@ -712,15 +736,17 @@ final class AppController: ObservableObject {
         let samples = audio.stop()
         let elapsed = Date().timeIntervalSince(pressTime)
         lastSpeechSeconds = elapsed
-        guard !samples.isEmpty else { hud.hide(); return }
+        guard !samples.isEmpty else { muse.cancel(); hud.hide(); return }
         // Released too soon to catch speech — nudge to keep talking, don't transcribe.
         guard elapsed >= minSpeakSeconds else {
+            muse.cancel()
             hud.show(.tooShort)
             return
         }
         lastSamples = samples
         hud.show(.transcribing)
-        guard let original = take else { return }
+        guard let original = take else { muse.cancel(); return }
+        muse.finish(sampleCount: samples.count)
         // A changed/unverifiable release target stays blocked even if focus returns later.
         let released = Take(id: original.id, destination: original.destination.validatedAtRelease(),
             settings: original.settings, mode: original.mode, style: original.style, context: original.context)
@@ -744,10 +770,15 @@ final class AppController: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(frame < 8 * 16_000 ? 300 : 750))
                 guard let self, !Task.isCancelled, self.isRecording,
                       self.streamPartials || (self.settings.liveTranscript && self.settings.echoInsertedText) else { return }
-                guard let buffer = self.audio.preview(after: &frame),
-                      let text = await self.transcriber.partial(buffer, language: self.take?.settings.language ?? self.settings.language),
-                      !text.isEmpty, !Task.isCancelled else { continue }
-                if self.streamPartials { self.partialTranscript = text }
+                let language = self.take?.settings.language ?? self.settings.language
+                guard let buffer = self.audio.preview(after: &frame, from: self.localProgress.through),
+                      let text = await self.transcriber.partial(buffer, language: language),
+                      !text.isEmpty, !Task.isCancelled, self.isRecording else { continue }
+                if self.streamPartials {
+                    self.partialTranscript = text
+                } else {
+                    self.localProgress.observe(text, samples: buffer, end: frame, language: language)
+                }
                 if self.settings.liveTranscript && self.settings.echoInsertedText {
                     self.hud.updateLiveTail(text)
                 }
@@ -757,6 +788,7 @@ final class AppController: ObservableObject {
 
     private func retryLastTranscription() {
         guard !isRecording, !lastSamples.isEmpty, let original = lastTake else { return }
+        cancelLiveDictation() // Retry always uses the full recording locally.
         recoverProduced()
         lastRecognizedText = nil
         let retry = Take(id: lifecycle.begin(), destination: original.destination, settings: original.settings,
@@ -777,7 +809,17 @@ final class AppController: ObservableObject {
         isWorking = true
         defer { if lifecycle.isCurrent(take.id) { isWorking = false } }
         do {
-            let raw = try await transcriber.transcribe(samples, language: take.settings.language)
+            let live = await muse.finalText(for: take.id)
+            guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
+            let raw: String
+            if let live {
+                raw = live
+            } else {
+                let progress = localProgress
+                raw = try await progress.finish(samples) { audio in
+                    try await self.transcriber.transcribe(audio, language: take.settings.language)
+                }
+            }
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else {
                 lifecycle.recover(raw, operation: take.id, notice: "Cancelled — raw transcript ready to copy", appName: take.destination.appName)
                 return
@@ -812,7 +854,8 @@ final class AppController: ObservableObject {
             } else {
                 label = usableOutcome.reason == .off ? "Raw transcript" : take.mode.label
             }
-            await deliver(usableOutcome.text, take: take, destination: destination, label: label)
+            let source = live != nil ? "Meta · " : (muse.message == nil ? "" : "On Mac · ")
+            await deliver(usableOutcome.text, take: take, destination: destination, label: source + label)
             if let reason = usableOutcome.reason {
                 handleRewriteFailure(reason, backend: take.settings.backend, epoch: cloudEpoch, takeID: take.id)
             }

@@ -54,6 +54,12 @@ final class HUD {
     var dictationGeneration = 0
     var modelSelectionGeneration = 0
     var lastRecognizedText: String?
+    struct LocalOnly {
+        func cancel() {}
+        func finish(sampleCount: Int) {}
+    }
+    let muse = LocalOnly()
+    func cancelLiveDictation() { muse.cancel() }
     let audio = Audio()
     let hud = HUD()
     func recoverProduced() {}

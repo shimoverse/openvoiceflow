@@ -237,6 +237,7 @@ private struct MenuContent: View {
         // 1. Header (non-interactive state summary).
         Text(headerTitle)
         Text(headerSubtitle)
+        if controller.muse.consent != nil { Text("Live dictation · Meta") }
         Divider()
 
         // 3–4. Primary actions. Listening starts itself at launch, so there is
@@ -344,7 +345,7 @@ private struct MenuContent: View {
         if controller.isPaused { return "Hotkey ignored while paused" }
         if controller.isRecording { return "Release to transcribe" }
         if controller.isWorking {
-            return "On-device transcription"
+            return "Processing dictation"
         }
         if controller.settings.pausedCloudBackend != nil { return "Raw dictation · AI cleanup paused" }
         if !controller.isListening { return "Check Setup & Permissions below" }

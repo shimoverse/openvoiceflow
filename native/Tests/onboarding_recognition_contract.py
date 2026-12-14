@@ -76,6 +76,18 @@ fixture = fixture.replace(
         var mode=RewriteMode.humanProse; var style=FixtureStyle.default; var context=""
     }
     var take:Take?
+    final class LiveProbe {
+        var message:String?
+        var result:String?
+        func finalText(for id:UUID) async -> String? { result }
+    }
+    struct FullDecode {
+        func finish(_ samples:[Float],decode:([Float]) async throws -> String) async throws -> String {
+            try await decode(samples)
+        }
+    }
+    let localProgress=FullDecode()
+    let muse=LiveProbe()
     let transcriber=FixtureTranscriber()
     var dictationGeneration=0; var modelSelectionGeneration=0; var isWorking=false; var modeSummary=""
     var cloudGate=FixtureCloudGate(); var rewriteIssue:FixtureIssue?; var onRecoveryIssue:((FixtureIssue)->Void)?
@@ -200,6 +212,19 @@ enum DT { static var settle:Animation { .default } }
             require(view.step==4 && view.helloDone,"repeated same text must still produce a new recognition signal")
             withExtendedLifetime(subscription) {}
         }
+        let live=AppController()
+        live.muse.result="Live final."
+        live.transcriber.onTranscribe={fatalError("Live final caused a second local transcription")}
+        Paster.result = .pasteDispatched; Paster.delivered=[]
+        await live.probeASR()
+        require(Paster.delivered==["Live final."] && live.historyStore.rows==["Live final."],
+                "Meta must deliver one final result and record it once")
+        let localRecovery=AppController()
+        localRecovery.muse.message="Offline"
+        Paster.delivered=[]
+        await localRecovery.probeASR()
+        require(Paster.delivered==[localRecovery.transcriber.text] && localRecovery.historyStore.rows==[localRecovery.transcriber.text],
+                "Meta failure must run local transcription and deliver once")
         let rewritten=AppController(); rewritten.settings.copyToClipboard=false; rewritten.settings.backend = .onDevice
         Paster.result = .targetChanged; Paster.delivered=[]
         await rewritten.probeASR()

@@ -1370,6 +1370,10 @@ struct DashboardView: View {
                 settingsToggle("Show in Dock", isOn: showInDockBinding)
             }
 
+            settingsCard("LIVE DICTATION") {
+                MuseSettingsView(muse: controller.muse)
+            }
+
             settingsCard("TRANSCRIPTION — ON THIS MAC") {
                 settingsRow("Speech engine") {
                     Picker("", selection: whisperModelBinding) {

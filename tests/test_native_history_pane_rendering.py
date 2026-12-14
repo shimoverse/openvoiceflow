@@ -30,7 +30,8 @@ def test_history_list_is_lazy() -> None:
 
     assert "LazyVStack" in pane, "History must draw its rows in a LazyVStack"
     lazy_at = pane.index("LazyVStack")
-    rows_at = pane.index("ForEach(history.entries)")
+    assert "let matches = history.matching(searchHistory, favoritesOnly: favoritesOnly)" in pane
+    rows_at = pane.index("ForEach(matches)")
     assert lazy_at < rows_at, "The entry ForEach must sit inside the LazyVStack"
 
 

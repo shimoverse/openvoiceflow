@@ -39,8 +39,13 @@ Requires macOS 14 (Sonoma) or newer. On macOS 12–13, the download page offers 
 
 ## What it does
 
-- **Push-to-talk dictation** — hold your chosen key (default: `fn`), speak, release. Text is pasted into the original editable field when it can be verified; if the editor cannot be verified, the text is copied for manual paste when Auto Paste is on (unless the clipboard changed), or remains available through **Review results / Copy…**.
+- **Push-to-talk dictation** — hold your chosen key (default: `fn`), speak, release. Text is pasted into the original editable field when it can be verified; if the editor cannot be verified, the text is copied for manual paste when Auto Paste is on and Paste last dictation is off (unless the clipboard changed), or remains available through **Review results / Copy…**.
 - **On-device transcription** — [WhisperKit](https://github.com/argmaxinc/WhisperKit) runs Whisper locally, from `tiny` (39 MB) to `large-v3-turbo`. Audio is processed in memory and discarded; nothing is uploaded, nothing is recorded when the key isn't held.
+- **Private dictation** — Settings → Dictation keeps the take local and skips cleanup, History, usage and recovery. Use with automatic paste on. Your destination and clipboard managers can still retain text.
+- **History and corrections** — search, favorite, edit or delete individual results. Approve a suggested correction to use that spelling locally in future dictations. Manage rules in Personalize → Dictionary.
+- **Dictation performance** — Home shows how long speech recognition and cleanup took after release, words per minute and estimated speech charges for up to 100 recent results this session.
+- **Live dictation settings** — choose **On this Mac** (default), **Meta Muse · Live** or **OpenRouter · After release**. Optionally enable **English + Hindi** for multilingual Whisper and **Smart formatting** for lists, paragraphs, email addresses, dates and digits.
+- **Optional OpenRouter speech** — select OpenRouter, enter your own [OpenRouter key](https://openrouter.ai/keys) and choose **Check key and enable OpenRouter**. This sends the whole recording to [Muse via OpenRouter](https://openrouter.ai/meta/muse-voice-transcribe-1.0/) after release. Charges may apply. Speech access is separate from cleanup. Avoid dictating secrets with either cloud provider.
 - **Optional Meta live dictation** — in Settings → Live dictation, enter your [Meta Model API key](https://dev.meta.ai/) and choose **Check key and enable Meta**. This streams hotkey audio to Meta, including in password fields. [Usage charges](https://dev.meta.ai/docs/pricing-rate-limits) apply. Prefer English and Hindi or let Meta detect languages. Turn it off to use local speech recognition. Meetings and Retry stay local.
 - **Live feedback** — your words appear in the HUD as you speak, so you know it hears you.
 - **Optional text rewriting** — Off by default (raw transcript). Explicitly select an on-device Apple model where available, local Ollama, or a cloud provider: OpenRouter, OpenAI, Anthropic, or Groq. Keys live in the macOS Keychain. A selected cloud API receives transcript *text* and relevant personal context, never microphone audio.
@@ -99,7 +104,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). The short version: pull requests 
 
 ## Privacy and security
 
-The one-page version: audio on-device by default, optional live audio to Meta with your own key, separate opt-in cloud text cleanup, keys in the Keychain; anonymous aggregate usage sharing on by default, one switch to turn off, never dictation text. Full statements: [PRIVACY.md](PRIVACY.md) · [SECURITY.md](SECURITY.md) · [threat model](THREAT_MODEL.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+The one-page version: audio on-device by default, optional audio to Meta live or through OpenRouter after release with your own key, separate opt-in cloud text cleanup, keys in the Keychain; anonymous aggregate usage sharing on by default, one switch to turn off, never dictation text. Full statements: [PRIVACY.md](PRIVACY.md) · [SECURITY.md](SECURITY.md) · [threat model](THREAT_MODEL.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 

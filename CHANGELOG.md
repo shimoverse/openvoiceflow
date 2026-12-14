@@ -8,11 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.6.18] — 2026-12-13
+## [0.7.0] — 2026-12-13
 
 ### Added
+- **Private dictation** under Settings → Dictation keeps speech local, skips cleanup and history, and leaves no result for Retry or Paste last dictation. The destination app and clipboard managers can still retain pasted text.
+- **Speech provider** under Settings → Live dictation offers local recognition, direct Meta Muse while speaking, or OpenRouter after release. OpenRouter requires a separate key check and opt-in. The full recording leaves your Mac and charges may apply. Local remains the default. Meetings and Retry stay local.
+- **English + Hindi** on multilingual Whisper and **Smart formatting** for lists, paragraphs, dates, spoken email addresses and digits are optional local settings.
+- **History** now supports search, favorites, edits and individual deletion. When editing, approve a suggested spelling correction to use it locally in the future. Manage corrections in Personalize → Dictionary.
+- **Dictation performance** on Home shows time from release to text ready, speech and cleanup times, words per minute and estimated speech cost for the current session. Private results are excluded.
 - **Paste last dictation** in **Settings → Dictation**. Choose ⌘⇧V or ⌃⌥V, click where you want your latest finished text, and press the shortcut. It works across apps without another recording, AI request or duplicate History entry. It is off by default. While enabled and listening, the chosen shortcut takes precedence over other uses such as Paste Without Formatting.
 - **⌘V stays unchanged.** The shortcut temporarily uses the clipboard and restores it after paste unless you copied something newer. With the shortcut enabled and **Copy finished dictation to clipboard** off, an unverified editor now leaves the result in Review instead of replacing your clipboard.
+
+### Performance
+- Long, continuous local dictations can reuse speech recognized while the key is held. If the overlapping words do not line up, the app transcribes the full recording.
 
 ## [0.6.17] — 2026-12-13
 

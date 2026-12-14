@@ -426,6 +426,10 @@ final class AppController: ObservableObject {
     let styleStore = StyleStore()
     let historyStore = HistoryStore()
     let muse = MuseDictation()
+    let router = RouterDictation()
+    let tools = DictationTools()
+    @Published private(set) var privateMode = UserDefaults.standard.bool(forKey: "privateDictation")
+    private var routerConsent: UUID?
     let analyticsIdentity = AnalyticsIdentityStore()
     /// Which panes and features get used. Local counters; shared only under
     /// the same opt-out switch as the rest of the analytics payload.
@@ -478,6 +482,7 @@ final class AppController: ObservableObject {
         dictationTask = nil
         lastSamples = [] // Do not retry audio captured under a previous model.
         if isRecording { _ = audio.stop(); isRecording = false }
+        if privateMode { audio.discard() }
         isWorking = false
         partialTranscript = nil
         hud.hide() // A hot swap is a cancellation, not a failed transcription.
@@ -507,6 +512,7 @@ final class AppController: ObservableObject {
         pasteRegistration.onPress = { [weak self] in self?.requestLastPaste() }
         historyStore.onDailyWordsCleared = { [weak self, weak analyticsClient] in
             self?.pasteLastID = nil
+            self?.tools.clearMetrics()
             analyticsClient?.historyCleared()
         }
         electronAccessibility.setEnabled(settings.autoPaste && settings.prepareVSCodeAccessibility)
@@ -518,7 +524,9 @@ final class AppController: ObservableObject {
             return DictationCapture(settings: snapshot,
                 mode: RewriteRouting.resolve(bundleID: destination.bundleID, settings: snapshot),
                 style: self.styleStore.map[destination.appName].flatMap(Settings.Style.init(rawValue:)) ?? snapshot.style,
-                museConsent: self.streamPartials ? nil : self.muse.consent)
+                museConsent: self.streamPartials || self.privateMode ? nil : self.muse.consent,
+                routerConsent: self.streamPartials || self.privateMode ? nil : self.router.consent,
+                privateMode: self.privateMode)
         }
         hotkey.onPress = { [weak self] destination, configuration in
             self?.startRecording(destination: destination, configuration: configuration)
@@ -626,6 +634,58 @@ final class AppController: ObservableObject {
         _ = startListening()
     }
 
+    func setPrivateMode(_ enabled: Bool) {
+        guard enabled != privateMode, !isRecording, !isWorking, !replaying else { return }
+        invalidateDictation()
+        audio.discard()
+        pasteLastID = nil
+        privateMode = enabled
+        UserDefaults.standard.set(enabled, forKey: "privateDictation")
+    }
+
+    func historyChanged(_ entry: HistoryEntry) {
+        dismissPending(entry.id)
+        if lastTranscript == entry.text { lastTranscript = nil }
+        if lastTake?.id == entry.id {
+            lastTake = nil
+            lastSamples = []
+            audio.discard()
+        }
+    }
+
+    private func speechLanguage(_ take: Take) -> String {
+        let model = take.settings.whisperModel
+        return tools.mixed && !streamPartials && !model.hasSuffix(".en") && model != WhistleEngine.modelID
+            ? "en+hi" : take.settings.language
+    }
+
+    private func privateResult(_ samples: [Float], take: Take) async {
+        // No generation of a review item, provider request, Retry buffer,
+        // cleanup, usage counter or History entry on any exit.
+        defer { if lifecycle.isCurrent(take.id) { self.take = nil } }
+        do {
+            let text = try await transcriber.transcribe(samples, language: speechLanguage(take))
+            guard lifecycle.isCurrent(take.id), privateMode, !Task.isCancelled else { return }
+            guard !text.isEmpty else { hud.show(.tooShort); return }
+            let status = await Paster.deliver(text, to: take.destination, isCurrent: {
+                self.lifecycle.isCurrent(take.id) && self.privateMode && self.settings.autoPaste && !Task.isCancelled
+            })
+            guard lifecycle.isCurrent(take.id) else { return }
+            let notice = status == .pasteDispatched ? "Private paste sent" : "Private paste unavailable. Nothing saved."
+            hud.show(.result(tail: notice), autoHideAfter: 2)
+        } catch {
+            guard lifecycle.isCurrent(take.id) else { return }
+            hud.show(.result(tail: "Local dictation failed. Nothing saved."), autoHideAfter: 2)
+        }
+    }
+
+    private func preparedForDelivery(_ text: String, source: String, cloud: Bool, snippet: Bool = false) -> String {
+        guard !streamPartials else { return text }
+        let ready = snippet ? text : tools.transform(text)
+        tools.finish(text: ready, provider:source, cloud:cloud)
+        return ready
+    }
+
     func setPasteShortcut(_ value: PasteShortcut) {
         pasteShortcut = value
         UserDefaults.standard.set(value.rawValue, forKey: PasteShortcut.preference)
@@ -638,7 +698,7 @@ final class AppController: ObservableObject {
     }
 
     private func requestLastPaste() {
-        guard isListening, !streamPartials, !isWorking, !isRecording, !replaying else { return }
+        guard isListening, !privateMode, !streamPartials, !isWorking, !isRecording, !replaying else { return }
         guard let id = pasteLastID, lifecycle.isCurrent(id),
               let result = lifecycle.pending.first(where: { $0.id == id }) else {
             hud.show(.result(tail: "No recent dictation. Dictate first or open History."),
@@ -730,6 +790,7 @@ final class AppController: ObservableObject {
     private func startRecording(destination: DictationDestination, configuration: DictationCapture?) {
         guard isListening, !isRecording, pausedUntil == nil, !meetingOperation,
               !meetingStore.isRecording, !meetingStore.isTranscribing, !meetingStore.isFinalizing else { return }
+        guard canBegin(configuration) else { return }
         // The hotkey captures configuration before its main-queue callback. An
         // Off choice, model change, or stop must not revive that older take.
         if let captured = configuration?.settings {
@@ -765,12 +826,33 @@ final class AppController: ObservableObject {
         }
     }
 
+    private func canBegin(_ capture: DictationCapture?) -> Bool {
+        guard (capture?.privateMode ?? privateMode) == privateMode else { return false }
+        if privateMode && !settings.autoPaste {
+            hud.show(.result(tail:"Private dictation needs Paste automatically."), autoHideAfter:2)
+            return false
+        }
+        return true
+    }
+
     private func cancelLiveDictation() {
+        router.cancel()
+        routerConsent = nil
         localProgress = LocalSpeechProgress()
         muse.cancel()
     }
 
     private func startLiveDictation(_ configuration: DictationCapture?) -> Bool {
+        if privateMode {
+            hud.setModeLabel("Private · On Mac")
+            return true
+        }
+        if settings.didOnboard, !streamPartials, !settings.settingsLoadFailed,
+           let captured = configuration?.routerConsent, router.consent == captured, muse.consent == nil {
+            routerConsent = captured
+            hud.setModeLabel("OpenRouter · After release")
+            return true
+        }
         guard let id = take?.id, settings.didOnboard, !streamPartials, !settings.settingsLoadFailed,
               let token = configuration?.museConsent else { return false }
         let started = muse.begin(id: id, captured: token, frames: audio.streamFrames) { [weak self] text in
@@ -805,6 +887,8 @@ final class AppController: ObservableObject {
         partialTask?.cancel()
         partialTask = nil
         let samples = audio.stop()
+        if privateMode { audio.discard() }
+        else { tools.start(seconds: Double(samples.count) / 16_000) }
         let elapsed = Date().timeIntervalSince(pressTime)
         lastSpeechSeconds = elapsed
         guard !samples.isEmpty else { muse.cancel(); hud.hide(); return }
@@ -814,7 +898,7 @@ final class AppController: ObservableObject {
             hud.show(.tooShort)
             return
         }
-        lastSamples = samples
+        lastSamples = privateMode ? [] : samples
         hud.show(.transcribing)
         guard let original = take else { muse.cancel(); return }
         muse.finish(sampleCount: samples.count)
@@ -822,7 +906,7 @@ final class AppController: ObservableObject {
         let released = Take(id: original.id, destination: original.destination.validatedAtRelease(),
             settings: original.settings, mode: original.mode, style: original.style, context: original.context)
         take = released
-        lastTake = released
+        lastTake = privateMode ? nil : released
         let generation = dictationGeneration
         let selection = modelSelectionGeneration
         isWorking = true
@@ -841,8 +925,8 @@ final class AppController: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(frame < 8 * 16_000 ? 300 : 750))
                 guard let self, !Task.isCancelled, self.isRecording,
                       self.streamPartials || (self.settings.liveTranscript && self.settings.echoInsertedText) else { return }
-                let language = self.take?.settings.language ?? self.settings.language
-                guard let buffer = self.audio.preview(after: &frame, from: self.localProgress.through),
+                let language = self.take.map(self.speechLanguage) ?? self.settings.language
+                guard let buffer = self.audio.preview(after: &frame, from: self.localProgress.previewStart),
                       let text = await self.transcriber.partial(buffer, language: language),
                       !text.isEmpty, !Task.isCancelled, self.isRecording else { continue }
                 if self.streamPartials {
@@ -871,6 +955,7 @@ final class AppController: ObservableObject {
         let selection = modelSelectionGeneration
         dictationTask?.cancel()
         let samples = lastSamples
+        tools.start(seconds: Double(samples.count) / 16_000)
         isWorking = true
         dictationTask = Task { await process(samples, take: retry, generation: generation, selection: selection) }
     }
@@ -880,7 +965,17 @@ final class AppController: ObservableObject {
         isWorking = true
         defer { if lifecycle.isCurrent(take.id) { isWorking = false } }
         do {
-            let live = await muse.finalText(for: take.id)
+            if privateMode {
+                await privateResult(samples, take: take)
+                return
+            }
+            let capturedRouter = routerConsent
+            let live: String?
+            if let capturedRouter {
+                live = await router.transcribe(samples, captured: capturedRouter)
+            } else {
+                live = await muse.finalText(for: take.id)
+            }
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
             let raw: String
             if let live {
@@ -888,7 +983,7 @@ final class AppController: ObservableObject {
             } else {
                 let progress = localProgress
                 raw = try await progress.finish(samples) { audio in
-                    try await self.transcriber.transcribe(audio, language: take.settings.language)
+                    try await self.transcriber.transcribe(audio, language: self.speechLanguage(take))
                 }
             }
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else {
@@ -896,12 +991,15 @@ final class AppController: ObservableObject {
                 return
             }
             guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { hud.show(.tooShort); return }
+            tools.recognized()
+            let engine = live == nil ? "On Mac" : (capturedRouter == nil ? "Meta" : "OpenRouter")
             lastRecognizedText = raw // Current ASR result; delivery/completion remains separate.
             producedRaw = (take.id, raw, take.destination.appName)
             let destination = take.destination
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
             if let expansion = snippetStore.match(raw) {
-                await deliver(expansion, take: take, destination: destination, label: "Snippet expansion")
+                let ready = preparedForDelivery(expansion, source:engine, cloud:live != nil, snippet:true)
+                await deliver(ready, take: take, destination: destination, label: "Snippet expansion")
                 return
             }
             let cloudEpoch = cloudGate.epoch
@@ -925,8 +1023,9 @@ final class AppController: ObservableObject {
             } else {
                 label = usableOutcome.reason == .off ? "Raw transcript" : take.mode.label
             }
-            let source = live != nil ? "Meta · " : (muse.message == nil ? "" : "On Mac · ")
-            await deliver(usableOutcome.text, take: take, destination: destination, label: source + label)
+            let source = live != nil ? engine + " · " : (muse.message == nil && capturedRouter == nil ? "" : "On Mac · ")
+            let ready = preparedForDelivery(usableOutcome.text, source:engine, cloud:live != nil)
+            await deliver(ready, take: take, destination: destination, label: source + label)
             if let reason = usableOutcome.reason {
                 handleRewriteFailure(reason, backend: take.settings.backend, epoch: cloudEpoch, takeID: take.id)
             }
@@ -1036,7 +1135,7 @@ final class AppController: ObservableObject {
     private func completePending(_ id: UUID, updateTranscript: Bool) {
         guard let result = lifecycle.markCompleted(id) else { return }
         let words = result.text.split(whereSeparator: \.isWhitespace).count
-        historyStore.record(app: result.appName, text: result.text, words: words)
+        historyStore.record(app: result.appName, text: result.text, words: words, id: result.id)
         usageCounters.record(.dictationCompleted) // Existing local aggregate, including offline/opt-out.
         markFirstSuccess()
         if settings.shareAnalytics { analyticsClient.syncIfDue(controller: self) }

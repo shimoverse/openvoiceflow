@@ -209,13 +209,20 @@ actor Transcriber {
         try await warmUp()
         try validate(model, generation: generation)
         guard let kit else { return "" }
+        // Let multilingual Whisper detect the spoken language without forcing
+        // a single output language or translating spoken Hindi into English.
+        let mixed = language == "en+hi" && !model.hasSuffix(".en")
         let options = DecodingOptions(
-            language: language == "auto" ? nil : language,
+            language: language == "auto" || mixed ? nil : language,
             temperature: 0.0,
+            detectLanguage: mixed ? true : nil,
             withoutTimestamps: true
         )
         let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
         try validate(model, generation: generation)
+        // Urdu is a common detection for spoken Hindi. Decline other
+        // detected languages in bilingual mode instead of saving noise.
+        if mixed && results.contains(where: { !["en","hi","ur"].contains($0.language) }) { return "" }
         let text = results.map { $0.text }.joined(separator: " ")
         return text
             .replacingOccurrences(of: "[BLANK_AUDIO]", with: "")

@@ -84,7 +84,7 @@ final class PasteShortcutRegistration {
         }, events.count, events, Unmanaged.passUnretained(self).toOpaque(), &handler)
         let key = EventHotKeyID(signature: Self.signature, id: identifier)
         guard installed == noErr,
-              RegisterEventHotKey(UInt32(kVK_ANSI_V), modifiers, key, target, 0, &registration) == noErr else {
+              RegisterEventHotKey(UInt32(kVK_ANSI_V), modifiers, key, target, OptionBits(kEventHotKeyExclusive), &registration) == noErr else {
             stop()
             return "macOS couldn’t register \(choice.label). Another app may use it. Choose another shortcut."
         }

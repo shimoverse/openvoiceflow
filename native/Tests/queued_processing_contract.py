@@ -32,7 +32,7 @@ struct Take {
     let style: Style
     let context: String
 }
-final class Audio { func stop() -> [Float] { [0.1] } }
+final class Audio { func discard() {}; func stop() -> [Float] { [0.1] } }
 enum HUDState { case tooShort, transcribing }
 final class HUD {
     func hide() {}
@@ -60,6 +60,9 @@ final class HUD {
     }
     let muse = LocalOnly()
     func cancelLiveDictation() { muse.cancel() }
+    var privateMode = false
+    struct ClockProbe { func start(seconds: Double) {} }
+    let tools = ClockProbe()
     let audio = Audio()
     let hud = HUD()
     func recoverProduced() {}

@@ -34,6 +34,11 @@ struct DashboardView: View {
     @FocusState private var apiKeyFocused: Bool
     @AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = false
     @State private var showDeleteHistory = false
+    @State private var searchHistory = ""
+    @State private var favoritesOnly = false
+    @State private var editingEntry: HistoryEntry?
+    @State private var deletingEntry: HistoryEntry?
+    @State private var revisionFailed = false
     @State private var showDeleteLeaderboard = false
     @State private var leaderboardNameDraft: String
     @State private var leaderboardNameValidationError: String?
@@ -504,6 +509,7 @@ struct DashboardView: View {
                 firstWordsCard
             }
 
+            PerformanceCard(tools: controller.tools)
             weekChart
 
             HomeCardRow(minimumHeight: 214, rightWidth: nil) {
@@ -898,7 +904,30 @@ struct DashboardView: View {
 
     @ViewBuilder private var historyPane: some View {
         VStack(alignment: .leading, spacing: 14) {
-            paneTitle("History", "Stored only on this Mac — never synced to a server.")
+            paneTitle("History", "Search the latest 500 entries on this Mac. Favorites stay when older entries roll off.")
+            HStack {
+                TextField("Search words or apps", text: $searchHistory).textFieldStyle(.roundedBorder)
+                Toggle("Favorites", isOn: $favoritesOnly).toggleStyle(.button)
+            }
+            .sheet(item: $editingEntry) { entry in
+                HistoryEditor(entry: entry) { text, rule in
+                    guard history.revise(entry, text: text) else { return false }
+                    controller.historyChanged(entry)
+                    if let rule, !controller.tools.learn(rule) { revisionFailed = true }
+                    return true
+                }
+            }
+            .alert("Delete this dictation?", isPresented: Binding(get:{ deletingEntry != nil },set:{ if !$0 { deletingEntry = nil } }),
+                   presenting: deletingEntry) { entry in
+                Button("Delete",role:.destructive) {
+                    if history.revise(entry, delete:true) { controller.historyChanged(entry) } else { revisionFailed = true }
+                }
+                Button("Cancel",role:.cancel) {}
+            } message: { _ in Text("This removes the saved text and any matching result. Activity totals stay unchanged.") }
+            if revisionFailed {
+                Text("Some changes couldn’t be saved. Check local storage and the favorites limit of 499.")
+                    .font(.caption).foregroundStyle(DT.destructive)
+            }
             if history.historyLoadFailed || history.historyWriteFailed || history.storageFailed { historyWarning }
             if history.entries.isEmpty && !history.historyLoadFailed && !history.historyWriteFailed && !history.storageFailed {
                 emptyPanel(
@@ -908,9 +937,16 @@ struct DashboardView: View {
                 )
             } else if !history.entries.isEmpty {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(history.entries) { entry in
+                    let matches = history.matching(searchHistory, favoritesOnly: favoritesOnly)
+                    if matches.isEmpty { Text("No matching dictations.").foregroundStyle(.secondary) }
+                    ForEach(matches) { entry in
                         HistoryRow(
                             entry: entry,
+                            favorite: {
+                                revisionFailed = !history.revise(entry, favorite: entry.favorite != true)
+                            },
+                            edit: { editingEntry = entry },
+                            delete: { deletingEntry = entry },
                             isCopied: copyFeedback.isCopied(entry.id),
                             onCopy: {
                                 NSPasteboard.general.clearContents()
@@ -1125,6 +1161,7 @@ struct DashboardView: View {
     }
 
     @ViewBuilder private var dictionarySection: some View {
+        CorrectionSettings(tools:controller.tools)
         addRow(placeholder: "Add a word (e.g. WhisperKit)") {
             dictionary.add(word: $0)
             usageCounters.record(.dictionaryEntryAdded)
@@ -1350,6 +1387,11 @@ struct DashboardView: View {
                     }
                     .labelsHidden().pickerStyle(.menu).frame(width: 140)
                 }
+                settingsToggle("Private dictation", isOn: Binding(
+                    get: { controller.privateMode }, set: controller.setPrivateMode))
+                    .disabled(controller.isRecording || controller.isWorking || controller.replaying)
+                Text("Dictate locally without cleanup, History, previews or recovery. Paste uses the clipboard briefly. Other apps can keep copies. Applies until switched off.")
+                    .font(.caption).foregroundStyle(ink2).padding(.horizontal,16).padding(.bottom,9)
                 settingsToggle("Sounds", isOn: bind(\.soundFeedback))
                 settingsToggle("Paste automatically", isOn: bind(\.autoPaste))
                 settingsToggle("Paste at cursor", isOn: $pasteAtCursor)
@@ -1385,7 +1427,9 @@ struct DashboardView: View {
             }
 
             settingsCard("LIVE DICTATION") {
-                MuseSettingsView(muse: controller.muse)
+                SpeechSettings(muse:controller.muse, router:controller.router, tools:controller.tools,
+                               localModel:controller.settings.whisperModel, isPrivate:controller.privateMode)
+                    .disabled(controller.isRecording || controller.isWorking)
             }
 
             settingsCard("TRANSCRIPTION — ON THIS MAC") {
@@ -2168,6 +2212,9 @@ private struct SnippetAddRow: View {
 /// the log.
 private struct HistoryRow: View {
     let entry: HistoryEntry
+    let favorite: () -> Void
+    let edit: () -> Void
+    let delete: () -> Void
     let isCopied: Bool
     let onCopy: () -> Void
     @Environment(\.colorScheme) private var scheme
@@ -2200,6 +2247,15 @@ private struct HistoryRow: View {
                 .lineLimit(1).truncationMode(.tail)
             Spacer()
             Text("\(entry.words)").font(.system(size: 11)).foregroundStyle(ink2)
+            Button(action:favorite) {
+                Image(systemName:entry.favorite == true ? "star.fill" : "star")
+            }.buttonStyle(.plain).foregroundStyle(DT.moss)
+                .accessibilityLabel(entry.favorite == true ? "Remove from favorites" : "Add to favorites")
+            Menu {
+                Button("Edit…",action:edit)
+                Button("Delete…",role:.destructive,action:delete)
+            } label: { Image(systemName:"ellipsis.circle") }.menuStyle(.borderlessButton)
+                .fixedSize().accessibilityLabel("Dictation actions")
             Button(action: onCopy) {
                 Label(isCopied ? "Copied" : "Copy",
                       systemImage: isCopied ? "checkmark" : "doc.on.doc")

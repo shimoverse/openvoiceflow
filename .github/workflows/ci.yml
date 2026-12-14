@@ -147,7 +147,9 @@ jobs:
       - name: Whistle native contracts (non-network, no vendor download)
         run: bash native/scripts/test-whistle-contracts.sh
       - name: Live dictation and local speech recovery (offline)
-        run: bash native/scripts/test-muse.sh
+        run: |
+          bash native/scripts/test-muse.sh
+          bash native/scripts/test-dictation-features.sh
       - name: Rewrite, destination and private recovery contracts
         run: |
           bash native/scripts/test-rewrite-contracts.sh

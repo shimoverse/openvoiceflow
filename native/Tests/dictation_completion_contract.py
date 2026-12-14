@@ -103,7 +103,7 @@ struct FixtureSettings {
 final class History {
     var rows:[String]=[]
     var firstDictationDay: Date? { nil }
-    func record(app:String,text:String,words:Int) { rows.append(text) }
+    func record(app:String,text:String,words:Int,id:UUID) { rows.append(text) }
 }
 final class Counters {
     enum Event { case dictationCompleted }

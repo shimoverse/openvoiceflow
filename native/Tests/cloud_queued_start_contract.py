@@ -65,6 +65,7 @@ struct FixtureLog { func error(_ message: String) {} }
     var log = FixtureLog()
     var prepareCalls = 0
     func prepareTake(destination: DictationDestination, configuration: DictationCapture?) { prepareCalls += 1 }
+    func canBegin(_ capture: DictationCapture?) -> Bool { true }
     func cancelLiveDictation() {}
     func startLiveDictation(_ configuration: DictationCapture?) -> Bool { false }
     func startPartialStream() {}

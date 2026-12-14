@@ -46,7 +46,7 @@ These are the OpenVoiceFlow settings (in `~/.openvoiceflow/config.json` on each 
 
 | Category | Where it lives | Who can see it |
 |---|---|---|
-| **Audio (voice)** | RAM during native dictation. Meetings are saved locally. | On device by default. If enabled, Meta receives live dictation audio under your API account. |
+| **Audio (voice)** | RAM during native dictation. Meetings are saved locally. | On device by default. If enabled, Meta receives live dictation audio or OpenRouter receives the complete recording after release under your API account. |
 | **Cleaned transcripts** | In transit to the chosen LLM provider; response pasted to the user's cursor. | The user + the chosen LLM provider (per their terms). If `log_transcripts: true`, also a local plaintext file. |
 | **User profile** (`profile.json`) | `~/.openvoiceflow/profile.json`, mode 600. Name, occupation, industry, frequently used names. | The user. Injected into LLM system prompt at every cleanup call. |
 | **Personal dictionary** (`dictionary.json`) | `~/.openvoiceflow/dictionary.json`, mode 600. May contain names. | The user. Injected into LLM system prompt. |
@@ -80,7 +80,7 @@ In v0.3, OpenVoiceFlow ships with the following on each Mac:
   and a single setting disables it. Controllers who require zero outbound usage data should
   turn it off as part of deployment.
 - **Update check is opt-out-able** via `update_check: false`.
-- **Audio is local by default.** Record whether the optional Meta live dictation provider is enabled and review its terms before use.
+- **Audio is local by default.** Record whether optional Meta or OpenRouter speech is enabled and review its terms before use.
 - **No central server.** There is nothing for the maintainer to compromise that would expose your data.
 - **Public source** is auditable at <https://github.com/shimoverse/openvoiceflow>; see [`../LICENSING.md`](../LICENSING.md) for the applicable use rights.
 

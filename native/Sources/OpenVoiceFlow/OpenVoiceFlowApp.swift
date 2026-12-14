@@ -249,6 +249,8 @@ private struct MenuContent: View {
             Button("Turn On Dictation") { _ = controller.startListening() }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
         }
+        Toggle("Private dictation", isOn: Binding(get: { controller.privateMode }, set: controller.setPrivateMode))
+            .disabled(controller.isWorking || controller.isRecording || controller.replaying)
         Button(controller.isPaused ? "Resume" : "Pause for 1 hour") {
             controller.isPaused ? controller.resume() : controller.pause()
         }

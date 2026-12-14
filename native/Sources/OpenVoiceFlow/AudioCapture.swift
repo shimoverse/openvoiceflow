@@ -94,6 +94,11 @@ final class AudioCapture {
         }
     }
 
+    func discard() {
+        guard !isRunning else { return }
+        lock.withLock { samples = [] }
+    }
+
     var duration: TimeInterval {
         lock.withLock { Double(samples.count) / 16_000.0 }
     }

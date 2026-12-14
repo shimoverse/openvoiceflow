@@ -21,7 +21,7 @@ extension DictationDestination {
 swift = swift.replace("import Foundation", "import Foundation\nimport Carbon.HIToolbox\nimport CoreGraphics", 1)
 swift = swift.replace("    var lifecycle=DictationLifecycle()", """
     var lifecycle=DictationLifecycle()
-    var isListening=true, isRecording=false, isWorking=false, replaying=false
+    var isListening=true, isRecording=false, isWorking=false, replaying=false, privateMode=false
     func pressShortcut() { requestLastPaste() }
 """ + "\n".join(completion.member(s) for s in ("private func requestLastPaste(", "private func pasteLast(", "func dismissPending(")))
 swift = swift.replace("    static var result=DeliveryStatus.copyAvailable", """

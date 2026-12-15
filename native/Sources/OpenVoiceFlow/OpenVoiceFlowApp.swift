@@ -337,7 +337,13 @@ private struct MenuContent: View {
         Divider()
 
         // 13. Quit, always last, behind a separator.
-        Button("Quit OpenVoiceFlow") { NSApplication.shared.terminate(nil) }
+        Button("Quit OpenVoiceFlow") {
+            Task { @MainActor in
+                // Keep the temporary text provider alive through restoration.
+                await Paster.waitForPendingPaste()
+                NSApplication.shared.terminate(nil)
+            }
+        }
             .keyboardShortcut("q")
     }
 

@@ -117,7 +117,10 @@ private final class SyntheticClipboard: DictationPasteboard {
         var next: DictationDestination?
         var followUp: Task<DeliveryStatus, Never>?
         let prior = await Paster.deliver("one", to: chatTarget(isolated.changeCount), isCurrent: { true },
-            access: chatAccess, clipboard: pasteboard, sendCommandV: { true }, wait: {
+            access: chatAccess, clipboard: pasteboard, sendCommandV: {
+                precondition(isolated.string(forType: .string) == "one")
+                return true
+            }, wait: {
                 let second = chatTarget(isolated.changeCount)
                 followUp = Task { @MainActor in
                     await Paster.deliver("two", to: second, isCurrent: { true },

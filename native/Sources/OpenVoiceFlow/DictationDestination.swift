@@ -101,6 +101,7 @@ struct DestinationAccess {
 /// identity: a within-app focus change between Fn-down and start remains a race.
 struct DictationDestination {
     let bundleID: String?
+    var isCodex: Bool { bundleID == "com.openai.codex" }
     let processID: pid_t
     let appName: String
     let clipboardVersion: Int
@@ -180,13 +181,18 @@ struct DictationDestination {
     private func inspect(using access: DestinationAccess, matching expected: DestinationFocus?) -> (DestinationFocus?, DestinationFailure?) {
         guard access.trusted() else { return (nil, .accessibilityMissing) }
         guard matchesApplication(using: access) else { return (nil, .targetChanged) }
+        // Allow one extra Codex lookup only for a previously verified field.
+        // A busy Mac may resume late. Skip any remaining delay in that case,
+        // but still check the original field before giving up.
+        let finalRetry = ProcessInfo.processInfo.systemUptime + 0.08
         var current = access.focused(processID)
-        if current == nil {
-            // AX can briefly report no focus during an editor's layout pass.
-            // Retry once without ever looking at a different frontmost app.
+        let retries = isCodex && expected != nil ? 2 : 1
+        for attempt in 0..<retries {
+            guard current == nil else { break }
             guard access.trusted() else { return (nil, .accessibilityMissing) }
             guard matchesApplication(using: access) else { return (nil, .targetChanged) }
-            Thread.sleep(forTimeInterval: 0.04)
+            let delay = attempt == 0 ? 0.04 : finalRetry - ProcessInfo.processInfo.systemUptime
+            if delay > 0 { Thread.sleep(forTimeInterval: delay) }
             guard access.trusted() else { return (nil, .accessibilityMissing) }
             guard matchesApplication(using: access) else { return (nil, .targetChanged) }
             current = access.focused(processID)

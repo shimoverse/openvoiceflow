@@ -3,7 +3,7 @@ import ApplicationServices
 import CoreGraphics
 
 enum DeliveryStatus: Equatable {
-    case pasteDispatched, copyAvailable, targetChanged, fieldUnverified, unsafeField, accessibilityMissing
+    case pasteDispatched, pasteUnconfirmed, copyAvailable, targetChanged, fieldUnverified, unsafeField, accessibilityMissing
 
     init(_ failure: DestinationFailure) {
         switch failure {
@@ -67,18 +67,24 @@ enum DeliveryStatus: Equatable {
     }
 }
 
-struct PasteboardWriteResult { let written: Bool; let ownership: Int }
+struct PasteboardWriteResult {
+    let written: Bool
+    let ownership: Int
+    var didProvideText: (() -> Bool)? = nil
+}
 
 @MainActor protocol DictationPasteboard {
     var changeCount: Int { get }
     func expectedVersion(for captured: Int) -> Int
     func snapshot() -> [[NSPasteboard.PasteboardType: Data]]?
     func replace(with text: String) -> PasteboardWriteResult
+    func offerTemporaryText(_ text: String) -> PasteboardWriteResult
     func restore(_ saved: [[NSPasteboard.PasteboardType: Data]])
 }
 
 extension DictationPasteboard {
     func expectedVersion(for captured: Int) -> Int { captured }
+    func offerTemporaryText(_ text: String) -> PasteboardWriteResult { replace(with: text) }
 }
 
 @MainActor final class SystemDictationPasteboard: DictationPasteboard {
@@ -117,6 +123,17 @@ extension DictationPasteboard {
         lastWrite = ownership
         return PasteboardWriteResult(written: board.setString(text, forType: .string), ownership: ownership)
     }
+    // Only temporary Codex pastes use a promise. Explicit and retained copies
+    // must be available even after OpenVoiceFlow quits.
+    func offerTemporaryText(_ text: String) -> PasteboardWriteResult {
+        let item = NSPasteboardItem()
+        let provider = TemporaryTextProvider(text)
+        guard item.setDataProvider(provider, forTypes: [.string]) else { return replace(with: text) }
+        let ownership = board.clearContents()
+        lastWrite = ownership
+        return PasteboardWriteResult(written: board.writeObjects([item]), ownership: ownership,
+                                     didProvideText: { provider.didProvideText })
+    }
     func restore(_ saved: [[NSPasteboard.PasteboardType: Data]]) {
         let items = saved.map { values -> NSPasteboardItem in
             let item = NSPasteboardItem()
@@ -131,9 +148,31 @@ extension DictationPasteboard {
     }
 }
 
+/// The first request can come from a clipboard manager. This signal is only
+/// used to flag unread pastes. It cannot identify the reader or prove insertion.
+private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvider {
+    private let text: String
+    private let lock = NSLock()
+    private var provided = false
+    var didProvideText: Bool { lock.withLock { provided } }
+
+    init(_ text: String) { self.text = text }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                    provideDataForType type: NSPasteboard.PasteboardType) {
+        if type == .string && item.setString(text, forType: type) {
+            lock.withLock { provided = true }
+        }
+    }
+}
+
 @MainActor enum Paster {
     private static let delivery = SafeDelivery()
     private static let temporaryClipboard = SystemDictationPasteboard()
+
+    static func waitForPendingPaste() async {
+        await delivery.waitForIdle()
+    }
 
     /// Explicit Copy is a user request to replace the clipboard, not permission
     /// to destroy it if writing fails or a newer copy arrives during snapshotting.
@@ -162,7 +201,8 @@ extension DictationPasteboard {
         await delivery.waitForIdle()
         let expected = clipboard.expectedVersion(for: target.clipboardVersion)
         var saved: [[NSPasteboard.PasteboardType: Data]] = []
-        return await delivery.deliver(expectedClipboard: expected, current: isCurrent,
+        var didProvideText: (() -> Bool)?
+        let status = await delivery.deliver(expectedClipboard: expected, current: isCurrent,
             targetStatus: { target.deliveryFailure(using: access).map(DeliveryStatus.init) }, clipboardVersion: { clipboard.changeCount },
             prepare: {
                 guard let snapshot = clipboard.snapshot() else { return nil }
@@ -170,7 +210,9 @@ extension DictationPasteboard {
                 // Lazy pasteboard providers can block while another process copies.
                 // Abort BEFORE replacing a newer value, not only before Cmd-V.
                 guard isCurrent(), clipboard.changeCount == expected else { return nil }
-                let write = clipboard.replace(with: text)
+                let write = target.isCodex && !keepOnClipboard
+                    ? clipboard.offerTemporaryText(text) : clipboard.replace(with: text)
+                didProvideText = write.didProvideText
                 guard write.written else {
                     if clipboard.changeCount == write.ownership { clipboard.restore(saved) }
                     return nil
@@ -182,16 +224,17 @@ extension DictationPasteboard {
             wait: {
                 if let wait { await wait() }
                 else {
-                    // Cmd-V is already posted. Cancellation must not shorten the
-                    // target's clipboard-read window and paste the restored data.
-                    // ChatGPT can handle its first paste after the ordinary 250 ms
-                    // window. Give it one full minimum hold after dispatch. Never
-                    // re-send Command-V: the receiving app may already have pasted.
-                    let delay = target.bundleID == "com.openai.codex" ? 500 : 250
-                    await Task.detached { try? await Task.sleep(for: .milliseconds(delay)) }.value
+                    // A clipboard manager can read immediately while Codex is
+                    // still busy. Never shorten the hold on a read or on task
+                    // cancellation. Never resend a possibly delivered Cmd-V.
+                    let delay: Duration = target.isCodex ? .seconds(2) : .milliseconds(250)
+                    await Task.detached { try? await Task.sleep(for: delay) }.value
                 }
             }, keepOnClipboard: keepOnClipboard, shouldKeep: shouldKeep, onCopy: onCopy)
+        if status == .pasteDispatched, didProvideText?() == false { return .pasteUnconfirmed }
+        return status
     }
+
     private static func postCommandV() -> Bool {
         guard AXIsProcessTrusted(), let source = CGEventSource(stateID: .combinedSessionState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true),

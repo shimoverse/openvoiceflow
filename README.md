@@ -14,7 +14,9 @@ By default, automatic paste checks the original editable field at recording star
 
 The shortcut uses the same focus checks and Paste at cursor preference as automatic paste. It temporarily uses the clipboard and restores it when possible, even with ordinary copying on. A newer copy wins. Clipboard managers may retain the text. For clipboard preservation during ordinary dictation too, keep Copy finished dictation to clipboard off.
 
-A newer clipboard copy wins. OpenVoiceFlow restores its temporary paste clipboard after 250 ms when possible (500 ms for ChatGPT on Mac). A dispatched paste does not confirm insertion. Starting in 0.8.2, finished non-private dictations appear once in local History even if paste and copy fail. Open History and choose Copy. Updates no longer require you to review results.
+OpenVoiceFlow sends one paste command. It waits 250 ms before restoring the previous clipboard, or **two seconds for ChatGPT / Codex on Mac** so a busy editor has time to read the dictation. During that wait, pressing ⌘V in another app can paste the dictation. A newer copy wins.
+
+If the editor stays empty, check **History → Copy** before dictating again. OpenVoiceFlow flags an unread temporary Codex paste when possible. A clipboard manager can also request the text, so a dispatched paste cannot confirm insertion. Finished non-private dictations appear once in local History even if paste and copy fail. Updates no longer require you to review results.
 
 Rewriting has a bounded deadline, typed raw fallback, and conservative output checks. These reduce risk; they do not prove semantic equivalence. The local model remains **experimental**—especially with spoken corrections—and is not the default. Cloud/Ollama remain explicit choices; quality depends on the chosen model and has not been independently verified for every provider. See the [release notes](CHANGELOG.md) and [device checks](native/DEVICE_CHECKS.md) for the verification boundary.
 

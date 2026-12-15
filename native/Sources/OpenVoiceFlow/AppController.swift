@@ -778,7 +778,12 @@ final class AppController: ObservableObject {
                 self.lifecycle.isCurrent(take.id) && self.privateMode && self.settings.autoPaste && !Task.isCancelled
             })
             guard lifecycle.isCurrent(take.id) else { return }
-            let notice = status == .pasteDispatched ? "Private paste sent" : "Private paste unavailable. Nothing saved."
+            let notice: String
+            switch status {
+            case .pasteDispatched: notice = "Private paste sent"
+            case .pasteUnconfirmed: notice = "Check the editor. No private copy saved."
+            default: notice = "Private paste unavailable. Nothing saved."
+            }
             hud.show(.result(tail: notice), autoHideAfter: 2)
         } catch {
             guard lifecycle.isCurrent(take.id) else { return }
@@ -842,6 +847,7 @@ final class AppController: ObservableObject {
         let notice: String
         switch status {
         case .pasteDispatched: notice = "Last dictation sent"
+        case .pasteUnconfirmed: notice = "Check the editor. Copy from History if missing."
         case .accessibilityMissing: notice = "Allow Accessibility to paste"
         case .targetChanged: notice = "Focus changed. Try the shortcut again."
         case .fieldUnverified, .unsafeField: notice = "Select an editable field or open History."
@@ -1204,25 +1210,28 @@ final class AppController: ObservableObject {
         switch status {
         case .pasteDispatched:
             notice = copied ? "\(label) — paste dispatched · copied to clipboard" : "\(label) — paste dispatched"
+        case .pasteUnconfirmed:
+            notice = "Check the editor. Copy from History if missing."
         case .copyAvailable:
-            notice = copied ? "\(label) — copied to clipboard; paste manually" : "\(label) ready to copy in History"
+            notice = copied ? "Dictation copied to clipboard. Paste with ⌘V." : "Dictation ready to copy in History."
         case .targetChanged:
-            notice = copied ? "\(label) — copied to clipboard; focus changed. Paste manually."
-                            : "\(label) — focus changed. Copy from History."
+            notice = copied ? "Dictation copied to clipboard — focus changed."
+                            : "Copy from History — focus changed."
         case .fieldUnverified:
-            notice = copied ? "\(label) — copied to clipboard; this editor could not be verified. Paste manually."
-                            : "\(label) — editor unverified. Copy from History."
+            notice = copied ? "Editor unverified. Paste with ⌘V."
+                            : "Copy from History — editor unverified."
         case .unsafeField:
-            notice = copied ? "\(label) — copied to clipboard; automatic paste blocked for this field."
-                            : "\(label) — paste blocked for this field. Copy from History."
+            notice = copied ? "Paste blocked. Dictation copied to clipboard."
+                            : "Copy from History — paste blocked for this field."
         case .accessibilityMissing:
-            notice = copied ? "\(label) — copied to clipboard; automatic paste needs Accessibility. Paste manually with ⌘V."
-                            : "\(label) — Copy from History. Allow OpenVoiceFlow in System Settings → Privacy & Security → Accessibility."
+            notice = copied ? "Paste with ⌘V. Allow Accessibility in System Settings."
+                            : "Copy from History. Allow Accessibility in System Settings."
         }
         let current = currentTake()
         let delivered = status == .pasteDispatched || copied
-        // A cancelled raw take stays session-only. A dispatch may finish after a new take starts.
-        guard current || delivered else { return }
+        // Even an unread dispatch finished processing before a new take began.
+        // Preserve its final text once, without counting it or changing the new HUD.
+        guard current || delivered || status == .pasteUnconfirmed else { return }
         if delivered || !onboarding {
             lifecycle.recover(text, operation: take.id, notice: notice, appName: destination.appName)
             if current && !onboarding { pasteLastID = take.id }

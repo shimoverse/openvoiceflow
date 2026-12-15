@@ -101,6 +101,7 @@ struct DestinationAccess {
 /// identity: a within-app focus change between Fn-down and start remains a race.
 struct DictationDestination {
     let bundleID: String?
+    var isCodex: Bool { bundleID == "com.openai.codex" }
     let processID: pid_t
     let appName: String
     let clipboardVersion: Int
@@ -180,10 +181,15 @@ struct DictationDestination {
     private func inspect(using access: DestinationAccess, matching expected: DestinationFocus?) -> (DestinationFocus?, DestinationFailure?) {
         guard access.trusted() else { return (nil, .accessibilityMissing) }
         guard matchesApplication(using: access) else { return (nil, .targetChanged) }
+        // Codex can omit focus for multiple layout passes. Allow an extra
+        // check only after binding a field, never extending microphone startup
+        // or accepting a different field. Don't pile retries on a slow AX call.
+        let clock = ContinuousClock()
+        let deadline = clock.now + .milliseconds(120)
         var current = access.focused(processID)
-        if current == nil {
-            // AX can briefly report no focus during an editor's layout pass.
-            // Retry once without ever looking at a different frontmost app.
+        let retries = isCodex && expected != nil ? 2 : 1
+        for attempt in 0..<retries {
+            guard current == nil, attempt == 0 || clock.now + .milliseconds(40) <= deadline else { break }
             guard access.trusted() else { return (nil, .accessibilityMissing) }
             guard matchesApplication(using: access) else { return (nil, .targetChanged) }
             Thread.sleep(forTimeInterval: 0.04)

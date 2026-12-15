@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.4] — 2026-12-14
+
+### Fixed
+- **More reliable pasting in ChatGPT and Codex on Mac.** OpenVoiceFlow sends each paste once and gives the editor two seconds to read the dictation before restoring your clipboard. This helps keep back-to-back dictations in order. During those two seconds, pressing ⌘V elsewhere can paste the dictation.
+- **Better recovery when a paste is missed.** If the editor briefly disappears from macOS accessibility checks, OpenVoiceFlow checks again for the original field. If the temporary text goes unread, check the editor and use History → Copy if needed. Private dictation stays out of History.
+
 ## [0.8.3] — 2026-12-13
 
 ### Fixed

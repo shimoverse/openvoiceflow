@@ -76,7 +76,7 @@ __COPY_PROTOCOLS__
         NSPasteboard.general.changeCount+=1
     }
 }
-enum DeliveryStatus { case copyAvailable, targetChanged, fieldUnverified, unsafeField, accessibilityMissing, pasteDispatched }
+enum DeliveryStatus { case copyAvailable, targetChanged, fieldUnverified, unsafeField, accessibilityMissing, pasteDispatched, pasteUnconfirmed }
 struct DictationDestination { let appName: String; let clipboardVersion: Int }
 struct FixtureSettings {
     var didOnboard = true
@@ -197,6 +197,24 @@ final class HUD {
         _ = await blocked.probe()
         require(blocked.historyStore.rows==["synthetic text"] && blocked.settings.firstUseDate==nil && blocked.analyticsClient.calls==0 && blocked.lastTranscript==nil && blocked.lifecycle.pending.count==1,"targetChanged falsely completed")
         require(blocked.lifecycle.pending[0].notice.contains("focus changed") && blocked.lifecycle.pending[0].notice.contains("Copy"),"changed focus needs a specific recovery message")
+        let unread=AppController(); Paster.result = .pasteUnconfirmed
+        let unreadID = await unread.probe("Unread dictation")
+        require(unread.historyStore.rows==["Unread dictation"] && unread.usageCounters.count==0 &&
+                unread.lastTranscript==nil && unread.pasteLastID==unreadID &&
+                unread.hud.notices.last!.contains("History") && !unread.hud.notices.last!.contains("dispatched"),
+                "unread paste needs recovery without claiming delivery")
+        unread.historyCopied(unreadID)
+        unread.historyCopied(unreadID)
+        require(unread.usageCounters.count==1 && unread.historyStore.rows.count==1,
+                "recovering an unread paste must count once")
+        let nextTake=AppController()
+        Paster.onDelivery={ _ = nextTake.lifecycle.begin() }
+        _ = await nextTake.probe("Previous final text")
+        Paster.onDelivery=nil
+        require(nextTake.historyStore.rows==["Previous final text"] && nextTake.usageCounters.count==0 &&
+                nextTake.lifecycle.interrupted.isEmpty && nextTake.hud.notices.isEmpty &&
+                nextTake.lastTranscript==nil && nextTake.pasteLastID==nil,
+                "a second recording during an unread paste must preserve only the prior History entry")
         let unavailable=AppController(); unavailable.settings.copyToClipboard=false; Paster.result = .fieldUnverified
         _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("previous copy",forType:.string)
         _ = await unavailable.probe("final text for unverified editor")

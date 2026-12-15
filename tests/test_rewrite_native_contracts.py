@@ -14,9 +14,9 @@ def run_rewrite_contracts():
         pytest.skip("Native Swift contracts execute in macOS CI")
     root = Path(__file__).resolve().parents[1]
     for script in ("test-rewrite-contracts.sh", "test-delivery-contracts.sh"):
-        subprocess.run(
-            ["bash", str(root / "native/scripts" / script)], cwd=root, check=True, capture_output=True, text=True
-        )
+        # Let pytest capture the subprocess streams. Otherwise older Python
+        # runners report only the shell exit code and hide the Swift assertion.
+        subprocess.run(["bash", str(root / "native/scripts" / script)], cwd=root, check=True)
 
 
 def test_native_rewrite_and_delivery_behavior():

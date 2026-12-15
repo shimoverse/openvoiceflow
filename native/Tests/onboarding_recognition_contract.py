@@ -232,6 +232,13 @@ enum DT { static var settle:Animation { .default } }
                 hidden.lifecycle.pending.isEmpty && hidden.usageCounters.count==0 && hidden.analyticsClient.calls==0 &&
                 hidden.lastRecognizedText==nil && hidden.lastTranscript==nil && NSPasteboard.general.text==prior,
                 "Private dictation must use local speech without cleanup, retention, sync or replay")
+        Paster.result = .pasteUnconfirmed
+        await hidden.probeASR()
+        require(hidden.hud.notices.last?.contains("No private copy saved") == true &&
+                hidden.historyStore.rows.isEmpty && hidden.lifecycle.pending.isEmpty &&
+                hidden.usageCounters.count==0 && hidden.pasteLastID==nil && NSPasteboard.general.text==prior,
+                "an unread private paste must never suggest History or retain a replay")
+        Paster.result = .pasteDispatched
         let routed=AppController()
         routed.routerConsent=UUID(); Paster.delivered=[]
         routed.transcriber.onTranscribe={fatalError("Router success ran local ASR")}

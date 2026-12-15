@@ -1524,7 +1524,7 @@ struct DashboardView: View {
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
-                Text("Off by default for successful paste. Leave Copy off to keep your clipboard even if paste fails. Use History or Paste last dictation for recovery. Clipboard managers can retain copied dictation. Automatic paste restores the previous clipboard when possible.")
+                Text("Off by default for successful paste. Leave Copy off to keep your clipboard even if paste fails. ChatGPT / Codex uses the clipboard for two seconds, including in private mode. Clipboard managers can retain copied dictation. Use History or Paste last dictation for recovery outside private mode.")
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript))

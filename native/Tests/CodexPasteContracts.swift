@@ -116,6 +116,8 @@ import ApplicationServices
         var reads = 0
         let transient = DestinationAccess(frontmost: { app }, focused: { _ in
             reads += 1
+            // Reproduce a busy Mac resuming after the normal retry interval.
+            if reads == 2 { Thread.sleep(forTimeInterval: 0.09) }
             return reads <= 2 ? nil : field
         })
         let released = start(verified).validatedAtRelease(using: transient)

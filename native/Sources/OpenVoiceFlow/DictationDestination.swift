@@ -181,18 +181,18 @@ struct DictationDestination {
     private func inspect(using access: DestinationAccess, matching expected: DestinationFocus?) -> (DestinationFocus?, DestinationFailure?) {
         guard access.trusted() else { return (nil, .accessibilityMissing) }
         guard matchesApplication(using: access) else { return (nil, .targetChanged) }
-        // Codex can omit focus for multiple layout passes. Allow an extra
-        // check only after binding a field, never extending microphone startup
-        // or accepting a different field. Don't pile retries on a slow AX call.
-        let clock = ContinuousClock()
-        let deadline = clock.now + .milliseconds(120)
+        // Allow one extra Codex lookup only for a previously verified field.
+        // A busy Mac may resume late. Skip any remaining delay in that case,
+        // but still check the original field before giving up.
+        let finalRetry = ProcessInfo.processInfo.systemUptime + 0.08
         var current = access.focused(processID)
         let retries = isCodex && expected != nil ? 2 : 1
         for attempt in 0..<retries {
-            guard current == nil, attempt == 0 || clock.now + .milliseconds(40) <= deadline else { break }
+            guard current == nil else { break }
             guard access.trusted() else { return (nil, .accessibilityMissing) }
             guard matchesApplication(using: access) else { return (nil, .targetChanged) }
-            Thread.sleep(forTimeInterval: 0.04)
+            let delay = attempt == 0 ? 0.04 : finalRetry - ProcessInfo.processInfo.systemUptime
+            if delay > 0 { Thread.sleep(forTimeInterval: delay) }
             guard access.trusted() else { return (nil, .accessibilityMissing) }
             guard matchesApplication(using: access) else { return (nil, .targetChanged) }
             current = access.focused(processID)

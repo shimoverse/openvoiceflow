@@ -8,8 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.5] — 2026-12-17
+
 ### Changed
-- **Faster automatic paste.** OpenVoiceFlow sends ⌘V to the current field in the original app without waiting for macOS to identify an editor. This can include password fields. Turn off **Settings → Dictation → Paste at cursor** to require the original editable field. Your saved choice carries over.
+- **Faster automatic paste.** Paste at cursor is now on by default for new installs and upgrades. No setup is needed. OpenVoiceFlow sends ⌘V to the current field in the original app without waiting for macOS to identify an editor. This can include password fields. Turn off **Settings → Dictation → Paste at cursor** to require the original editable field. Your saved choice carries over.
 - **History is available sooner.** Finished non-private dictations appear in History while the clipboard is in use, even if another paste is still finishing. Keeping the text on the clipboard remains off by default.
 
 ## [0.8.4] — 2026-12-14

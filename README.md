@@ -6,9 +6,9 @@ The native app offers an explicit **On-device (Apple)** rewrite choice on suppor
 
 AI Prompt rewrites a request, never intentionally answers it. Discord and exact native Claude/ChatGPT-Codex bundle identities use that mode; Slack, Notes, browsers and unknown apps default to Human. Settings and the menu provide manual per-app overrides. The menu names its captured app and bundle ID, discloses when it is the last active app before OpenVoiceFlow, and never treats an unidentified target as a global change. Browsers have **no website detection**: no URL, title, page body, selected text or conversation is read.
 
-### Automatic paste in the next release
+### Automatic paste in 0.8.5
 
-**Paste at cursor** will default to on for new installs and upgrades with no saved choice. An explicit Off stays off. With automatic paste enabled, OpenVoiceFlow sends one ⌘V to the current field in the original app, even if macOS cannot identify the editor. Changing fields or windows within that app can redirect the paste, including to password fields. Avoid dictating secrets.
+**Paste at cursor** defaults to on for new installs and upgrades with no saved choice. An explicit Off stays off. With automatic paste enabled, OpenVoiceFlow sends one ⌘V to the current field in the original app, even if macOS cannot identify the editor. Changing fields or windows within that app can redirect the paste, including to password fields. Avoid dictating secrets.
 
 For stricter checks, turn off **Settings → Dictation → Paste at cursor**. OpenVoiceFlow will then require the original editable field at recording start, release and delivery. In 0.8.4, this stricter mode is the default.
 

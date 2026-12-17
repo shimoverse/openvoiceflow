@@ -21,7 +21,7 @@ private final class SyntheticClipboard: DictationPasteboard {
 
 @main struct DestinationContracts {
     @MainActor static func main() async {
-        let app = DestinationApplication(bundleID: "qa.synthetic", processID: 7000)
+        let app = DestinationApplication(bundleID: "com.todesktop.230313mzl4w4u92", processID: 7000)
         let window = AXUIElementCreateApplication(7001)
         let firstField = AXUIElementCreateApplication(7002)
         let secondField = AXUIElementCreateApplication(7003)
@@ -29,7 +29,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         var focused: DestinationFocus? = DestinationFocus(window: window, field: firstField,
             role: "AXTextField", subrole: nil, editable: true, enabled: true)
         var queries = 0
-        let access = DestinationAccess(frontmost: { front }, focused: { _ in queries += 1; return focused })
+        let access = DestinationAccess(frontmost: { front }, focused: { _ in queries += 1; return focused }, pasteAtCursor: { false })
         func event() -> DictationDestination {
             DictationDestination(bundleID: app.bundleID, processID: app.processID, appName: "Synthetic", clipboardVersion: 9)
         }
@@ -39,22 +39,33 @@ private final class SyntheticClipboard: DictationPasteboard {
             await Paster.deliver("synthetic dictation", to: target, isCurrent: { true }, access: access,
                 clipboard: clipboard, sendCommandV: { dispatches += 1; return true }, wait: {})
         }
-        var cursorEnabled = true
+        // First launch and upgrades without a saved choice must use the same
+        // path before the dashboard opens. Never touch the user's preferences.
+        let suite = "app.openvoiceflow.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = DestinationAccess.cursorPasteKey
+        precondition(defaults.object(forKey: key) == nil)
         var permitted = true
         let cursor = DestinationAccess(frontmost: { front }, focused: { _ in
-            preconditionFailure("cursor mode must not require inspecting the field")
-        }, trusted: { permitted }, pasteAtCursor: { cursorEnabled })
+            preconditionFailure("default paste must never wait for an editable field or retry AX")
+        }, trusted: { permitted }, pasteAtCursor: { DestinationAccess.cursorPasteEnabled(in: defaults) })
         let startCursor = event().captureFocusedFieldAtStart(using: cursor)
         precondition(startCursor.deliveryFailure(using: cursor) != nil, "cursor mode still requires release")
         let ready = startCursor.validatedAtRelease(using: cursor)
         var cursorDispatches = 0
         func pasteAtCursor(_ target: DictationDestination, _ board: SyntheticClipboard) async -> DeliveryStatus {
-            await Paster.deliver("cursor sample", to: target, isCurrent: { true }, access: cursor,
-                clipboard: board, sendCommandV: {
+            var sent = false, saved = false
+            return await Paster.deliver("cursor sample", to: target, isCurrent: { true }, access: cursor,
+                clipboard: board, onWait: { delivered in
+                    precondition(delivered && sent && !saved, "ready paste must precede History I/O")
+                    saved = true
+                }, sendCommandV: {
                     precondition(board.text == "cursor sample")
                     cursorDispatches += 1
+                    sent = true
                     return true
-                }, wait: {})
+                }, wait: { precondition(saved, "History should not wait for clipboard restoration") })
         }
         let original = SyntheticClipboard()
         let cursorResult = await pasteAtCursor(ready, original)
@@ -66,9 +77,17 @@ private final class SyntheticClipboard: DictationPasteboard {
         let rejected = startCursor.validatedAtRelease(using: cursor)
         front = app
         precondition(rejected.deliveryFailure(using: cursor) == .targetChanged)
-        cursorEnabled = false
+        defaults.set(false, forKey: key)
         precondition(ready.deliveryFailure(using: cursor) == .targetChanged)
-        cursorEnabled = true
+        let strict = DestinationAccess(frontmost: { front }, focused: { _ in nil },
+                                       pasteAtCursor: cursor.pasteAtCursor)
+        let unverified = event().captureFocusedFieldAtStart(using: strict).validatedAtRelease(using: strict)
+        precondition(unverified.deliveryFailure(using: strict) == .fieldUnverified)
+        defaults.set(true, forKey: key)
+        precondition(ready.deliveryFailure(using: cursor) == nil)
+        precondition(unverified.deliveryFailure(using: cursor) == .fieldUnverified,
+                     "changing the preference must not redirect a previously rejected take")
+        defaults.removeObject(forKey: key)
         permitted = false
         precondition(ready.deliveryFailure(using: cursor) == .accessibilityMissing)
         permitted = true
@@ -76,7 +95,19 @@ private final class SyntheticClipboard: DictationPasteboard {
         newerBoard.changeCount += 1
         let newerResult = await pasteAtCursor(ready, newerBoard)
         precondition(newerResult == .copyAvailable && newerBoard.writes == 0 && cursorDispatches == 1)
-        print("PASS: cursor mode skips field metadata, checks app and permission, preserves clipboard and respects opt-out")
+        let failedBoard = SyntheticClipboard()
+        let failedSend = await Paster.deliver("sample", to: ready, isCurrent: { true }, access: cursor,
+            clipboard: failedBoard, onCopy: { preconditionFailure("Copy is off") },
+            sendCommandV: { false }, wait: { preconditionFailure("nothing sent") })
+        precondition(failedSend == .copyAvailable && failedBoard.text == "user clipboard")
+        let ownApp = DestinationApplication(bundleID: "app.openvoiceflow", processID: 7111)
+        let ownAccess = DestinationAccess(frontmost: { ownApp }, focused: { _ in nil },
+                                          pasteAtCursor: cursor.pasteAtCursor)
+        let onboarding = DictationDestination(bundleID: ownApp.bundleID, processID: ownApp.processID,
+            appName: "OpenVoiceFlow", clipboardVersion: 9)
+            .captureFocusedFieldAtStart(using: ownAccess).validatedAtRelease(using: ownAccess)
+        precondition(onboarding.deliveryFailure(using: ownAccess) == .fieldUnverified)
+        print("PASS: default Cursor paste skips field lookups, respects opt-out, app identity, permissions and clipboard ownership")
         // ChatGPT may not read the temporary clipboard until well after the key event.
         let chat = DestinationApplication(bundleID: "com.openai.codex", processID: 7100)
         let chatAccess = DestinationAccess(frontmost: { chat }, focused: { _ in
@@ -116,6 +147,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         isolated.setString("previous", forType: .string)
         var next: DictationDestination?
         var followUp: Task<DeliveryStatus, Never>?
+        var queued = false
         let prior = await Paster.deliver("one", to: chatTarget(isolated.changeCount), isCurrent: { true },
             access: chatAccess, clipboard: pasteboard, sendCommandV: {
                 precondition(isolated.string(forType: .string) == "one")
@@ -124,12 +156,16 @@ private final class SyntheticClipboard: DictationPasteboard {
                 let second = chatTarget(isolated.changeCount)
                 followUp = Task { @MainActor in
                     await Paster.deliver("two", to: second, isCurrent: { true },
-                        access: chatAccess, clipboard: pasteboard, sendCommandV: {
+                        access: chatAccess, clipboard: pasteboard, onWait: { delivered in
+                            precondition(!delivered, "queued and unread pastes must stay pending")
+                            queued = true
+                        }, sendCommandV: {
                             precondition(isolated.string(forType: .string) == "two")
                             return true
                         }, wait: { next = chatTarget(isolated.changeCount) })
                 }
-                await Task.yield()
+                for _ in 0..<100 where !queued { try? await Task.sleep(for: .milliseconds(5)) }
+                precondition(queued, "a second finished take must reach History before the first restore")
                 precondition(isolated.string(forType: .string) == "one")
             })
         let secondStatus = await followUp?.value
@@ -147,14 +183,14 @@ private final class SyntheticClipboard: DictationPasteboard {
         let flaky = DestinationAccess(frontmost: { front }, focused: { _ in
             transientReads += 1
             return transientReads == 1 ? nil : focused
-        })
+        }, pasteAtCursor: { false })
         let recovered = event().captureFocusedFieldAtStart(using: flaky).validatedAtRelease(using: flaky)
         precondition(recovered.matchesFocusedField(using: access), "transient missing AX focus at start must recover while the same app and field remain focused")
         var releaseReads = 0
         let flakyRelease = DestinationAccess(frontmost: { front }, focused: { _ in
             releaseReads += 1
             return releaseReads == 1 ? nil : focused
-        })
+        }, pasteAtCursor: { false })
         let releasedAfterRetry = event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: flakyRelease)
         precondition(releasedAfterRetry.matchesFocusedField(using: access) && releaseReads >= 2,
             "transient AX focus loss at release must recover only when the original field remains focused")
@@ -162,7 +198,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         let flakyFinal = DestinationAccess(frontmost: { front }, focused: { _ in
             finalReads += 1
             return finalReads == 1 ? nil : focused
-        })
+        }, pasteAtCursor: { false })
         precondition(releasedAfterRetry.matchesFocusedField(using: flakyFinal) && finalReads >= 2,
             "final pre-dispatch focus check must also retry one transient miss")
         var changedFieldReads = 0
@@ -170,7 +206,7 @@ private final class SyntheticClipboard: DictationPasteboard {
             changedFieldReads += 1
             return changedFieldReads == 1 ? nil : DestinationFocus(window: window, field: secondField,
                 role: "AXTextField", subrole: nil, editable: true, enabled: true)
-        })
+        }, pasteAtCursor: { false })
         let wrongField = event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: changedFieldAfterRetry)
         precondition(wrongField.deliveryFailure(using: access) == .targetChanged && changedFieldReads == 2,
             "a different field after a transient release miss must fail sticky")
@@ -178,7 +214,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         let changedAppDuringRetry = DestinationAccess(frontmost: { front }, focused: { _ in
             appRetryReads += 1; front = DestinationApplication(bundleID: "qa.other", processID: 9000)
             return nil
-        })
+        }, pasteAtCursor: { false })
         let wrongApp = event().captureFocusedFieldAtStart(using: changedAppDuringRetry)
         precondition(wrongApp.deliveryFailure(using: access) == .targetChanged && appRetryReads == 1,
             "do not retry AX lookup when the frontmost app changed")
@@ -198,7 +234,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         let unavailableAfterPrepare = DestinationAccess(frontmost: { front }, focused: { _ in
             focusReads += 1
             return focusReads == 1 ? focused : nil
-        })
+        }, pasteAtCursor: { false })
         let recoveryClipboard = SyntheticClipboard()
         var recoveryCopies = 0
         let lateRecovery = await Paster.deliver("finished result", to: stable, isCurrent: { true },
@@ -214,7 +250,7 @@ private final class SyntheticClipboard: DictationPasteboard {
             unsafeReads += 1
             return unsafeReads == 1 ? focused : DestinationFocus(window: window, field: firstField,
                 role: "AXSecureTextField", subrole: nil, editable: true, enabled: true)
-        })
+        }, pasteAtCursor: { false })
         let unsafeClipboard = SyntheticClipboard()
         var unsafeCopies = 0
         let lateUnsafe = await Paster.deliver("private result", to: stable, isCurrent: { true },
@@ -226,7 +262,7 @@ private final class SyntheticClipboard: DictationPasteboard {
                      "known unsafe focus after temporary clipboard write must restore rather than recover-copy")
         let missingAccess = DestinationAccess(frontmost: { front }, focused: { _ in
             preconditionFailure("revoked access must not read the focused field")
-        }, trusted: { false })
+        }, trusted: { false }, pasteAtCursor: { false })
         let beforeRevoked = clipboard.changeCount
         let revoked = await Paster.deliver("synthetic dictation", to: stable, isCurrent: { true }, access: missingAccess,
             clipboard: clipboard, sendCommandV: { dispatches += 1; return true }, wait: {})
@@ -236,7 +272,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         let revokedDuringLookup = DestinationAccess(frontmost: { front }, focused: { _ in nil }, trusted: {
             trustReads += 1
             return trustReads != 2
-        })
+        }, pasteAtCursor: { false })
         let interrupted = event().captureFocusedFieldAtStart(using: revokedDuringLookup)
         precondition(interrupted.deliveryFailure(using: access) == .accessibilityMissing,
             "a transient Accessibility loss during AX lookup needs the permission-recovery reason, not focus changed")

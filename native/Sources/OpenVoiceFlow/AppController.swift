@@ -984,8 +984,7 @@ final class AppController: ObservableObject {
         let snapshot = configuration?.settings ?? settings
         let mode = configuration?.mode ?? RewriteRouting.resolve(bundleID: destination.bundleID, settings: snapshot)
         let style = configuration?.style ?? snapshot.style
-        // Runs in the accepted-start callback, outside the CGEventTap, before audio.start().
-        // Never inspect another app if it differs from the event-time identity.
+        // The default path checks the app without waiting on its editor before audio.start().
         let startDestination = destination.captureFocusedFieldAtStart()
         take = Take(id: id, destination: startDestination, settings: snapshot, mode: mode, style: style,
             context: profileStore.promptFragment + dictionaryStore.promptFragment + snippetHints())
@@ -1015,7 +1014,7 @@ final class AppController: ObservableObject {
         hud.show(.transcribing)
         guard let original = take else { muse.cancel(); return }
         muse.finish(sampleCount: samples.count)
-        // A changed/unverifiable release target stays blocked even if focus returns later.
+        // A failed release check stays blocked even if the app returns later.
         let released = Take(id: original.id, destination: original.destination.validatedAtRelease(),
             settings: original.settings, mode: original.mode, style: original.style, context: original.context)
         take = released
@@ -1195,16 +1194,29 @@ final class AppController: ObservableObject {
         let currentTake = { self.lifecycle.isCurrent(take.id) && !Task.isCancelled }
         let copyAllowed = take.settings.copyToClipboard && settings.copyToClipboard
         var copied = false
+        var savedWhileWaiting = false
+        let canDeliver = {
+            currentTake() && (!savedWhileWaiting || self.lifecycle.pending.contains { $0.id == take.id })
+        }
         let status: DeliveryStatus
         if take.settings.autoPaste && settings.autoPaste {
-            status = await Paster.deliver(text, to: destination, isCurrent: { currentTake() && self.settings.autoPaste },
+            status = await Paster.deliver(text, to: destination, isCurrent: { canDeliver() && self.settings.autoPaste },
                 keepOnClipboard: copyAllowed, shouldKeep: { self.settings.copyToClipboard },
-                onCopy: { copied = true })
+                onCopy: { copied = true }, onWait: { delivered in
+                    guard !onboarding, !savedWhileWaiting, currentTake() else { return }
+                    // The final text is ready. Save it once, after sending ⌘V
+                    // or while queued behind another paste, never before a ready paste.
+                    savedWhileWaiting = true
+                    self.producedRaw = nil
+                    self.lifecycle.recover(text, operation: take.id, notice: label,
+                                           appName: destination.appName, delivering: true)
+                    self.completePending(take.id, updateTranscript: false, delivered: delivered)
+                })
         } else { status = .copyAvailable }
         // Never replace a newer copy made since Fn-down.
         if copyAllowed && !copied && status != .pasteDispatched {
             copied = Paster.copy(text, expectedClipboard: destination.clipboardVersion,
-                isCurrent: { currentTake() && self.settings.copyToClipboard })
+                isCurrent: { canDeliver() && self.settings.copyToClipboard })
         }
         let notice: String
         switch status {
@@ -1229,10 +1241,20 @@ final class AppController: ObservableObject {
         }
         let current = currentTake()
         let delivered = status == .pasteDispatched || copied
-        // Even an unread dispatch finished processing before a new take began.
-        // Preserve its final text once, without counting it or changing the new HUD.
-        guard current || delivered || status == .pasteUnconfirmed else { return }
-        if delivered || !onboarding {
+        if savedWhileWaiting {
+            guard let result = lifecycle.finishDelivery(take.id, notice: notice) else {
+                // The user edited or removed this entry during the wait.
+                // Don't offer Copy for stale text or hide a newer recording.
+                if current { partialTranscript = nil; hud.hide() }
+                return
+            }
+            if current { pasteLastID = take.id }
+            if delivered && !result.completed {
+                completePending(take.id, updateTranscript: current)
+            } else if current && delivered {
+                lastTranscript = text
+            }
+        } else if delivered || (!onboarding && current) {
             lifecycle.recover(text, operation: take.id, notice: notice, appName: destination.appName)
             if current && !onboarding { pasteLastID = take.id }
             completePending(take.id, updateTranscript: current, delivered: delivered)

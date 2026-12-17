@@ -28,16 +28,24 @@ struct DestinationFocus {
     }
 }
 
-/// Injectable OS boundary. Production checks use AX with bounded messaging timeouts.
+/// Injectable OS boundary. Only verified-field mode needs AX field lookups.
 struct DestinationAccess {
     let frontmost: () -> DestinationApplication?
     let focused: (pid_t) -> DestinationFocus?
     let trusted: () -> Bool
     static let cursorPasteKey = "pasteAtCursor"
+    static let cursorPasteDefault = true
     let pasteAtCursor: () -> Bool
 
+    /// Read on the hotkey path even before the Settings view has been opened.
+    /// A missing preference uses the new default. Preserve an explicit Off.
+    static func cursorPasteEnabled(in defaults: UserDefaults) -> Bool {
+        guard let value = defaults.object(forKey: cursorPasteKey) else { return cursorPasteDefault }
+        return value as? Bool ?? false
+    }
+
     init(frontmost: @escaping () -> DestinationApplication?, focused: @escaping (pid_t) -> DestinationFocus?,
-         trusted: @escaping () -> Bool = { true }, pasteAtCursor: @escaping () -> Bool = { false }) {
+         trusted: @escaping () -> Bool = { true }, pasteAtCursor: @escaping () -> Bool) {
         self.frontmost = frontmost; self.focused = focused; self.trusted = trusted
         self.pasteAtCursor = pasteAtCursor
     }
@@ -92,13 +100,12 @@ struct DestinationAccess {
         return DestinationFocus(window: window, field: field, role: role, subrole: subrole,
             editable: editable.boolValue, enabled: enabled)
     }, trusted: { AXIsProcessTrusted() }, pasteAtCursor: {
-        UserDefaults.standard.bool(forKey: DestinationAccess.cursorPasteKey)
+        DestinationAccess.cursorPasteEnabled(in: .standard)
     })
 }
 
-/// App identity is captured on Fn-down. Field identity is acquired at accepted
-/// start BEFORE audio, outside the event callback. This is NOT event-bound field
-/// identity: a within-app focus change between Fn-down and start remains a race.
+/// Capture the app on hotkey-down. By default the app handles ⌘V at its current
+/// cursor. Verified mode binds the field at accepted start, before audio.
 struct DictationDestination {
     let bundleID: String?
     var isCodex: Bool { bundleID == "com.openai.codex" }
@@ -131,8 +138,8 @@ struct DictationDestination {
     }
     func captureFocusedFieldAtStart(using access: DestinationAccess = .live) -> Self {
         guard release == .unchecked, focus == nil else { return self }
-        // Cursor mode delegates field selection to the app's normal Paste
-        // command. Never query field metadata or values in this mode.
+        // Keep field verification inside OpenVoiceFlow, including onboarding.
+        // External apps handle Paste without any field queries or retry sleeps.
         if access.pasteAtCursor(), bundleID != "app.openvoiceflow" {
             if let failure = cursorFailure(using: access) {
                 return replacing(focus: nil, release: .failed(failure))
@@ -164,9 +171,9 @@ struct DictationDestination {
         deliveryFailure(using: access) == nil
     }
     func deliveryFailure(using access: DestinationAccess = .live) -> DestinationFailure? {
+        if release == .cursorReleased { return cursorFailure(using: access) }
         guard access.trusted() else { return .accessibilityMissing }
         if case .failed(let failure) = release { return failure }
-        if release == .cursorReleased { return cursorFailure(using: access) }
         if release == .cursorStarted { return .targetChanged }
         guard release == .matched, let focus else { return .fieldUnverified }
         return inspect(using: access, matching: focus).1

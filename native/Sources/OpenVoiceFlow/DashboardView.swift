@@ -38,7 +38,7 @@ struct DashboardView: View {
     @State private var loadedAPIKey = ""     // prevents a programmatic refresh from retesting the key
     @State private var cloudModelDraft = ""
     @FocusState private var apiKeyFocused: Bool
-    @AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = false
+    @AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = DestinationAccess.cursorPasteDefault
     @State private var showDeleteHistory = false
     @State private var searchHistory = ""
     @State private var favoritesOnly = false
@@ -1501,7 +1501,7 @@ struct DashboardView: View {
                 settingsToggle("Paste automatically", isOn: bind(\.autoPaste))
                 settingsToggle("Paste at cursor", isOn: $pasteAtCursor)
                     .disabled(!controller.settings.autoPaste)
-                Text("Sends ⌘V to the current field in the same app, including password fields and editors macOS can’t identify. Dictated text stays in History and may go to your selected cleanup provider. Apps can reject paste.")
+                Text("On by default. Sends ⌘V to the current field in the same app, including password fields and editors macOS can’t identify. Turn off to require the original editable field. Non-private dictation goes to History and may go to your selected cleanup provider.")
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsRow("Paste last dictation") {
@@ -1524,7 +1524,7 @@ struct DashboardView: View {
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
-                Text("Off by default for successful paste. Leave Copy off to keep your clipboard even if paste fails. ChatGPT / Codex uses the clipboard for two seconds, including in private mode. Clipboard managers can retain copied dictation. Use History or Paste last dictation for recovery outside private mode.")
+                Text("Off by default. Paste briefly uses the clipboard and restores your previous copy unless you copy something else. ChatGPT / Codex uses it for two seconds. Clipboard managers can retain text. If paste fails, use History → Copy. Private dictation skips History and never keeps a copy.")
                     .font(.caption).foregroundStyle(ink2)
                     .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript))

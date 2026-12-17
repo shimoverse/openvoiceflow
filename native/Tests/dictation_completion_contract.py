@@ -89,9 +89,12 @@ struct FixtureSettings {
     __COPY_METHOD__
     static var result=DeliveryStatus.copyAvailable
     static var onDelivery: (() -> Void)?
+    static var queued = false
     static func deliver(_ text:String,to:DictationDestination,isCurrent:()->Bool,
                         keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },
-                        onCopy:(()->Void)?=nil) async -> DeliveryStatus {
+                        onCopy:(()->Void)?=nil, onWait:(Bool)->Void = { _ in }) async -> DeliveryStatus {
+        if queued { onWait(false) }
+        if result == .pasteDispatched || result == .pasteUnconfirmed { onWait(result == .pasteDispatched) }
         onDelivery?()
         if keepOnClipboard && shouldKeep() && result == .pasteDispatched && isCurrent() {
             _=NSPasteboard.general.clearContents()
@@ -198,7 +201,12 @@ final class HUD {
         require(blocked.historyStore.rows==["synthetic text"] && blocked.settings.firstUseDate==nil && blocked.analyticsClient.calls==0 && blocked.lastTranscript==nil && blocked.lifecycle.pending.count==1,"targetChanged falsely completed")
         require(blocked.lifecycle.pending[0].notice.contains("focus changed") && blocked.lifecycle.pending[0].notice.contains("Copy"),"changed focus needs a specific recovery message")
         let unread=AppController(); Paster.result = .pasteUnconfirmed
+        Paster.onDelivery = {
+            require(unread.historyStore.rows == ["Unread dictation"] && unread.usageCounters.count == 0,
+                    "History must be available while a slow paste is still unconfirmed")
+        }
         let unreadID = await unread.probe("Unread dictation")
+        Paster.onDelivery=nil
         require(unread.historyStore.rows==["Unread dictation"] && unread.usageCounters.count==0 &&
                 unread.lastTranscript==nil && unread.pasteLastID==unreadID &&
                 unread.hud.notices.last!.contains("History") && !unread.hud.notices.last!.contains("dispatched"),
@@ -279,11 +287,36 @@ final class HUD {
                 "failed automatic paste must still copy the final result without claiming insertion")
         let pasteOnly=AppController(); Paster.result = .pasteDispatched
         _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("default protected copy",forType:.string)
+        Paster.onDelivery = {
+            require(pasteOnly.historyStore.rows == ["synthetic text"], "History must not wait for clipboard restore")
+        }
         _ = await pasteOnly.probe()
+        Paster.onDelivery=nil
         require(!pasteOnly.settings.copyToClipboard && pasteOnly.settings.autoPaste &&
                 NSPasteboard.general.text=="default protected copy" && pasteOnly.usageCounters.count==1 &&
                 !pasteOnly.hud.notices.last!.contains("copied to clipboard"),
                 "default Copy OFF must preserve automatic paste and the prior clipboard")
+        let queued=AppController(); Paster.queued=true
+        _ = await queued.probe("Second")
+        require(queued.historyStore.rows==["Second"] && queued.usageCounters.count==1 &&
+                queued.lastTranscript=="Second" && queued.historyStore.missed.isEmpty,
+                "a queued result must be acknowledged once without another History row")
+        let rapid=AppController(); Paster.result = .copyAvailable
+        Paster.onDelivery={ _ = rapid.lifecycle.begin() }
+        _ = await rapid.probe("Finished before next hotkey")
+        Paster.onDelivery=nil; Paster.queued=false
+        require(rapid.historyStore.rows==["Finished before next hotkey"] && rapid.usageCounters.count==0 &&
+                rapid.hud.notices.isEmpty && rapid.pasteLastID==nil && rapid.lifecycle.interrupted.isEmpty,
+                "a superseded queued result must survive in History without claiming delivery")
+        _ = rapid.lifecycle.begin()
+        require(rapid.lifecycle.pending.isEmpty, "finished results must leave memory on the next take")
+        let removed=AppController(); Paster.result = .pasteDispatched
+        Paster.onDelivery = { removed.lifecycle.clearResults(); removed.historyStore.rows=[] }
+        _ = await removed.probe("removed")
+        Paster.onDelivery=nil
+        require(removed.historyStore.rows.isEmpty && removed.lifecycle.pending.isEmpty &&
+                removed.pasteLastID==nil && removed.lastTranscript==nil,
+                "clearing History during the clipboard wait must not restore the item")
         let pasted=AppController(); pasted.settings.selectClipboardCopy(true); Paster.result = .pasteDispatched
         _ = await pasted.probe()
         require(pasted.usageCounters.count==1 && pasted.analyticsClient.calls==1 && pasted.lastTranscript=="synthetic text","paste dispatch did not complete")

@@ -17,7 +17,7 @@ enum DeliveryStatus: Equatable {
 
 /// Owns the final serialized transaction; tests inject clipboard/focus boundaries.
 @MainActor final class SafeDelivery {
-    private var busy = false
+    private(set) var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     // A new hold may begin during the preceding app's clipboard read.
@@ -195,9 +195,13 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                         clipboard: DictationPasteboard? = nil,
                         keepOnClipboard: Bool = false, shouldKeep: () -> Bool = { true },
                         onCopy: () -> Void = {},
+                        onWait: (_ countAsDelivered: Bool) -> Void = { _ in },
                         sendCommandV: (() -> Bool)? = nil,
                         wait: (() async -> Void)? = nil) async -> DeliveryStatus {
         let clipboard = clipboard ?? temporaryClipboard
+        // A completed result may be superseded while the previous paste owns
+        // the clipboard. Give History a chance to save it before suspending.
+        if delivery.busy && isCurrent() { onWait(false) }
         await delivery.waitForIdle()
         let expected = clipboard.expectedVersion(for: target.clipboardVersion)
         var saved: [[NSPasteboard.PasteboardType: Data]] = []
@@ -222,13 +226,15 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                 (sendCommandV ?? postCommandV)()
             }, restore: { clipboard.restore(saved) },
             wait: {
+                // Always send first. History work overlaps the clipboard hold
+                // and a promised paste stays pending until a read is observed.
+                let delay: Duration = target.isCodex ? .seconds(2) : .milliseconds(250)
+                let deadline = ContinuousClock.now.advanced(by: delay)
+                onWait(didProvideText == nil)
                 if let wait { await wait() }
                 else {
-                    // A clipboard manager can read immediately while Codex is
-                    // still busy. Never shorten the hold on a read or on task
-                    // cancellation. Never resend a possibly delivered Cmd-V.
-                    let delay: Duration = target.isCodex ? .seconds(2) : .milliseconds(250)
-                    await Task.detached { try? await Task.sleep(for: delay) }.value
+                    // Cancellation must never shorten a busy editor's read window.
+                    await Task.detached { try? await Task.sleep(until: deadline, clock: .continuous) }.value
                 }
             }, keepOnClipboard: keepOnClipboard, shouldKeep: shouldKeep, onCopy: onCopy)
         if status == .pasteDispatched, didProvideText?() == false { return .pasteUnconfirmed }

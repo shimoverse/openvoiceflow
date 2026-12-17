@@ -8,14 +8,18 @@ def test_settings_exposes_independent_opt_in_clipboard_toggle():
     assert 'settingsToggle("Paste automatically", isOn: bind(\\.autoPaste))' in DASHBOARD
     assert 'settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)' in DASHBOARD
     assert "controller.settings.selectClipboardCopy(enabled)" in DASHBOARD
-    assert "Off by default for successful paste" in DASHBOARD
-    assert "Leave Copy off to keep your clipboard even if paste fails" in DASHBOARD
-    assert '@AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = false' in DASHBOARD
+    assert "Off by default. Paste briefly uses the clipboard" in DASHBOARD
+    assert "restores your previous copy unless you copy something else" in DASHBOARD
+    assert (
+        "@AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = "
+        "DestinationAccess.cursorPasteDefault"
+    ) in DASHBOARD
     assert 'settingsToggle("Paste at cursor", isOn: $pasteAtCursor)' in DASHBOARD
     assert "including password fields" in DASHBOARD
-    assert "Dictated text stays in History" in DASHBOARD
+    assert "Turn off to require the original editable field" in DASHBOARD
+    assert "Non-private dictation goes to History" in DASHBOARD
     assert "if controller.settings.copyToClipboard" not in DASHBOARD
-    assert "Clipboard managers can retain copied dictation" in DASHBOARD
+    assert "Clipboard managers can retain text" in DASHBOARD
 
 
 def test_history_copy_preserves_the_clipboard_if_the_write_fails():

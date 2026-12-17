@@ -9,7 +9,7 @@ import ApplicationServices
         let window = AXUIElementCreateApplication(7101)
         let field = DestinationFocus(window: window, field: AXUIElementCreateApplication(7102),
             role: "AXTextArea", subrole: nil, editable: true, enabled: true)
-        let verified = DestinationAccess(frontmost: { app }, focused: { _ in field })
+        let verified = DestinationAccess(frontmost: { app }, focused: { _ in field }, pasteAtCursor: { false })
         let cursor = DestinationAccess(frontmost: { app }, focused: { _ in
             preconditionFailure("cursor mode must not inspect the editor")
         }, pasteAtCursor: { true })
@@ -119,7 +119,7 @@ import ApplicationServices
             // Reproduce a busy Mac resuming after the normal retry interval.
             if reads == 2 { Thread.sleep(forTimeInterval: 0.09) }
             return reads <= 2 ? nil : field
-        })
+        }, pasteAtCursor: { false })
         let released = start(verified).validatedAtRelease(using: transient)
         precondition(released.deliveryFailure(using: verified) == nil && reads == 3,
                      "temporary missing focus at release must recover on the original editor")
@@ -129,14 +129,14 @@ import ApplicationServices
             return reads <= 2 ? nil : DestinationFocus(window: window,
                 field: AXUIElementCreateApplication(7103), role: "AXTextArea",
                 subrole: nil, editable: true, enabled: true)
-        })
+        }, pasteAtCursor: { false })
         let rejected = start(verified).validatedAtRelease(using: changed)
         precondition(rejected.deliveryFailure(using: verified) == .targetChanged && reads == 3)
         reads = 0
         let beforeWrite = board.changeCount
         let late = DestinationAccess(frontmost: { app }, focused: { pid in
             board.changeCount == beforeWrite ? field : changed.focused(pid)
-        })
+        }, pasteAtCursor: { false })
         let blocked = await Paster.deliver("must not paste", to: target(verified), isCurrent: { true },
             access: late, clipboard: clipboard, sendCommandV: { preconditionFailure("field changed") })
         precondition(blocked == .targetChanged && reads == 3 && read() == "keep")

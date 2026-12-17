@@ -127,7 +127,7 @@ import ApplicationServices
         // A successful request is not focus evidence. Never salvage an early
         // unverified take using a field discovered after recording started.
         var focus: DestinationFocus?
-        let destinationAccess = DestinationAccess(frontmost: { vscode }, focused: { _ in focus })
+        let destinationAccess = DestinationAccess(frontmost: { vscode }, focused: { _ in focus }, pasteAtCursor: { false })
         func event() -> DictationDestination {
             .init(bundleID: vscode.bundleID, processID: vscode.processID, appName: "Synthetic VS Code", clipboardVersion: 0)
         }

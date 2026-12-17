@@ -45,7 +45,8 @@ a release verified — they cover everything a compile can't.
    current one within a check cycle, and the update must apply and relaunch.
 8. **Paste across apps** — dictate into TextEdit, a browser text field, and a
    terminal; clipboard contents must be restored afterwards.
-   - In a synthetic window, verify default mode rejects secure or changed fields. Enable Paste at cursor and repeat with synthetic text only. Confirm the current field, including NSSecureTextField, accepts ⌘V, the clipboard is restored, and the History entry appears once. An app switch must still block paste.
+   - In a synthetic window, verify **Paste at cursor** defaults on before opening Settings, including on upgrades without a stored choice. Use generated text only. Confirm one paste into the current field, including NSSecureTextField, and one History entry. Switching apps must block paste. Turn the option off, relaunch and confirm changed, unverifiable and secure fields are blocked.
+   - In a blank Cursor Agent draft, first confirm manual ⌘V works. With the default settings, test a cold launch and rapid pairs. Do not send the draft. Confirm one insertion per take and clipboard restoration. Repeat with a newer user copy and then with explicit Copy enabled. Check History during the clipboard hold and after a blocked paste. Clear a saved test entry during the hold and verify it stays deleted.
 9. **Menu-bar squeeze** — on a crowded bar (or a notched laptop), confirm the
    dashboard Home banner appears when the icon is hidden and disappears when
    it's visible again.
@@ -67,4 +68,4 @@ Run `bash native/scripts/test-delivery-contracts.sh` for the isolated timing and
 
 1. With Paste automatically on, Paste at cursor off and Copy off, copy a formatted sample. Dictate unique short phrases after launch, while the editor is busy, and in rapid pairs. Repeat with a clipboard manager active. Check each phrase appears exactly once, in order, and the formatted sample returns after two seconds.
 2. Check a newer copy survives. Switch fields or apps before release and during processing. Confirm no paste reaches the new field. Verify an undelivered ordinary take is recoverable once in History, with no automatic retry.
-3. Repeat with the optional cursor mode, Paste last dictation, and private dictation separately. Confirm private failures never add History or offer a saved copy. Restore the test settings afterward.
+3. Repeat with the default cursor mode, Paste last dictation, and private dictation separately. Confirm private failures never add History or offer a saved copy. Restore the test settings afterward.

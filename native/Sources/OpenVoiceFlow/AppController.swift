@@ -1242,13 +1242,17 @@ final class AppController: ObservableObject {
         let current = currentTake()
         let delivered = status == .pasteDispatched || copied
         if savedWhileWaiting {
-            if let result = lifecycle.finishDelivery(take.id, notice: notice) {
-                if current { pasteLastID = take.id }
-                if delivered && !result.completed {
-                    completePending(take.id, updateTranscript: current)
-                } else if current && delivered {
-                    lastTranscript = text
-                }
+            guard let result = lifecycle.finishDelivery(take.id, notice: notice) else {
+                // The user edited or removed this entry during the wait.
+                // Don't offer Copy for stale text or hide a newer recording.
+                if current { partialTranscript = nil; hud.hide() }
+                return
+            }
+            if current { pasteLastID = take.id }
+            if delivered && !result.completed {
+                completePending(take.id, updateTranscript: current)
+            } else if current && delivered {
+                lastTranscript = text
             }
         } else if delivered || (!onboarding && current) {
             lifecycle.recover(text, operation: take.id, notice: notice, appName: destination.appName)

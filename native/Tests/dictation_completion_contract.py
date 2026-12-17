@@ -127,6 +127,8 @@ enum HUDState { case result(tail:String) }
 final class HUD {
     var notices:[String]=[]
     var dwells:[Double]=[]
+    var hidden=false
+    func hide() { hidden=true }
     func show(_ state:HUDState,autoHideAfter:Double = 6) {
         if case let .result(tail)=state { notices.append(tail); dwells.append(autoHideAfter) }
     }
@@ -315,8 +317,15 @@ final class HUD {
         _ = await removed.probe("removed")
         Paster.onDelivery=nil
         require(removed.historyStore.rows.isEmpty && removed.lifecycle.pending.isEmpty &&
+                removed.hud.hidden && removed.hud.notices.isEmpty &&
                 removed.pasteLastID==nil && removed.lastTranscript==nil,
                 "clearing History during the clipboard wait must not restore the item")
+        let cleared=AppController(); Paster.result = .pasteUnconfirmed
+        Paster.onDelivery = { cleared.lifecycle.clearResults(); cleared.historyStore.rows=[]; _ = cleared.lifecycle.begin() }
+        _ = await cleared.probe("removed before next recording")
+        Paster.onDelivery=nil
+        require(cleared.hud.notices.isEmpty && !cleared.hud.hidden && cleared.historyStore.rows.isEmpty,
+                "clearing a previous result must not hide the newer recording")
         let pasted=AppController(); pasted.settings.selectClipboardCopy(true); Paster.result = .pasteDispatched
         _ = await pasted.probe()
         require(pasted.usageCounters.count==1 && pasted.analyticsClient.calls==1 && pasted.lastTranscript=="synthetic text","paste dispatch did not complete")

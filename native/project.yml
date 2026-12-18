@@ -23,6 +23,7 @@ targets:
     platform: macOS
     sources:
       - path: Sources/OpenVoiceFlow
+      - path: Sources/MicrophoneSupport/MicrophoneSupport.m
       - path: Resources/OpenVoiceFlow.icns
         buildPhase: resources
       - path: Resources/LocalModels.json
@@ -41,6 +42,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: OpenVoiceFlow
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Sources/MicrophoneSupport/include"
         PRODUCT_BUNDLE_IDENTIFIER: app.openvoiceflow
         INFOPLIST_FILE: Info.plist
         CODE_SIGN_ENTITLEMENTS: OpenVoiceFlow.entitlements

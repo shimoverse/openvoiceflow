@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MicrophoneSupport
 
 /// Converts microphone input to 16 kHz mono and streams it to a private CAF.
 /// A reader is reopened for each bounded chunk: an AVAudioFile reader snapshots
@@ -52,22 +53,16 @@ final class MeetingRecorder {
             throw RecordingError.microphoneAccessDenied
         }
         let newEngine = AVAudioEngine()
-        let input = newEngine.inputNode
-        let inputFormat = input.outputFormat(forBus: 0)
-        try start(at: url, feeding: inputFormat)
-        do {
-            input.installTap(onBus: 0, bufferSize: 4_096, format: inputFormat) { [weak self] buffer, _ in
-                do { try self?.append(buffer) }
-                catch { self?.recordCaptureError(error) }
-            }
-            newEngine.prepare()
-            try newEngine.start()
-            engine = newEngine
-        } catch {
-            input.removeTap(onBus: 0)
+        guard let format = OVFInputFormat(newEngine) else { throw RecordingError.couldNotStart }
+        try start(at: url, feeding: format)
+        guard OVFStartMicrophone(newEngine, format, 4_096, { [weak self] buffer, _ in
+            do { try self?.append(buffer) }
+            catch { self?.recordCaptureError(error) }
+        }) else {
             _ = stop()
-            throw error
+            throw RecordingError.couldNotStart
         }
+        engine = newEngine
     }
 
     /// Accept a PCM source through the same conversion/write path used by the mic tap.
@@ -100,7 +95,7 @@ final class MeetingRecorder {
     func append(_ input: AVAudioPCMBuffer) throws {
         lock.lock(); defer { lock.unlock() }
         if paused { return } // The tap stays installed; paused speech is never written.
-        guard let writer, let converter else { throw RecordingError.couldNotStart }
+        guard let writer, let converter, let sourceFormat, input.format.isEqual(sourceFormat) else { throw RecordingError.couldNotStart }
         guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat,
                 frameCapacity: AVAudioFrameCount(ceil(Double(input.frameLength) * 16_000 / input.format.sampleRate) + 256)) else {
             throw RecordingError.captureFailed
@@ -176,8 +171,7 @@ final class MeetingRecorder {
         // Detach the callback before dropping the writer. append and reads share
         // a lock, so closing cannot interleave with a file write.
         if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+            OVFStopMicrophone(engine)
             self.engine = nil
         }
         lock.lock(); defer { lock.unlock() }

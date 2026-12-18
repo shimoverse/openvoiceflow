@@ -69,3 +69,7 @@ Run `bash native/scripts/test-delivery-contracts.sh` for the isolated timing and
 1. With Paste automatically on, Paste at cursor off and Copy off, copy a formatted sample. Dictate unique short phrases after launch, while the editor is busy, and in rapid pairs. Repeat with a clipboard manager active. Check each phrase appears exactly once, in order, and the formatted sample returns after two seconds.
 2. Check a newer copy survives. Switch fields or apps before release and during processing. Confirm no paste reaches the new field. Verify an undelivered ordinary take is recoverable once in History, with no automatic retry.
 3. Repeat with the default cursor mode, Paste last dictation, and private dictation separately. Confirm private failures never add History or offer a saved copy. Restore the test settings afterward.
+
+## Microphone startup and device changes
+
+Run `python3 native/Tests/audio_capture_start_contract.py` for simulated tap exceptions, invalid routes, cleanup and bounded retry. On a signed Mac build, use a blank local document and a synthetic phrase. Start several short holds, switch the default input between the built-in mic and a headset, and disconnect the headset just before pressing the hotkey. Confirm the app stays running, either captures or shows the microphone error, and works on the next hold with a valid input. Repeat meeting startup with a spare test recording. Verify the microphone indicator goes out on release and no audio crosses into the next take.

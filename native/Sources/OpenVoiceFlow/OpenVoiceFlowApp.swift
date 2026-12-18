@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // straight off the install DMG, hand off to the copy in /Applications
         // and stop here — this process is already on its way out.
         if FirstLaunchRelocator.relocateToApplicationsIfNeeded() { return }
+        if !controller.settings.settingsLoadFailed { CrashReporter.shared.start() }
         let openDashboard = DashboardLaunch.shouldOpen(
             login: DashboardLaunch.isLogin(NSAppleEventManager.shared().currentAppleEvent),
             build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")

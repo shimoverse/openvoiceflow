@@ -134,6 +134,8 @@ jobs:
           python3 native/Tests/onboarding_feedback_contracts.py
       - name: Meeting persistence and audio contracts
         run: bash native/scripts/test-meeting-contracts.sh
+      - name: Crash summary privacy, delivery and opt-out
+        run: bash native/scripts/test-crash-reports.sh
       - name: History load and write protection contracts
         run: bash native/scripts/test-history-load.sh
       - name: Analytics identity, counters and referral storage contracts

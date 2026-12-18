@@ -33,7 +33,7 @@ Transcripts and profile/dictionary/snippet hints are untrusted user-message data
 
 OpenVoiceFlow is a native macOS app that runs on your Mac. We wrote this document to be readable in one sitting: no legalese, no "we may collect" clauses that turn out to mean everything. If anything below is unclear or wrong, open a GitHub Discussion and we'll fix it.
 
-This policy applies to the native OpenVoiceFlow macOS app (`v0.4.0` and later, including the current `v0.6.x` line). For the older Python CLI (`v0.3.x` and earlier), check `git log PRIVACY.md` or the corresponding tagged release.
+This policy applies to the native OpenVoiceFlow macOS app (`v0.4.0` and later, including the current `v0.8.x` line). For the older Python CLI (`v0.3.x` and earlier), check `git log PRIVACY.md` or the corresponding tagged release.
 
 Privacy behavior and licensing are separate. OpenVoiceFlow is free and open
 source under the [GNU Affero General Public License v3.0](LICENSE), for any
@@ -51,7 +51,7 @@ See [LICENSING.md](LICENSING.md).
 - **Live dictation with Meta is optional and off by default.** Choosing **Check key and enable Meta** sends your key to Meta for an audio-free check. After success, the key is stored in Keychain and this Mac remembers your consent. Microphone audio streams directly to Meta while the hotkey is held, including for short or cancelled takes and in password fields. Avoid dictating secrets. Turning it off stops further streaming but cannot recall audio already sent. You can remove the saved key separately.
 - **Cleanup is Off by default.** Out of the box, OpenVoiceFlow pastes the raw on-device transcript with no rewrite request. You have to choose a provider yourself. Model downloads, signed updates, and opt-out aggregate usage sharing are separate network flows.
 - **Cloud cleanup is opt-in and bring-your-own-key.** If you choose **OpenRouter** or another cloud provider, the transcript text plus applicable personal context (see below) is sent under your own key. On supported Macs you can instead choose Apple's on-device model, run **Ollama** locally, or leave cleanup **Off**.
-- **No accounts, no cloud sync, no crash reporting.** OpenVoiceFlow has no sign-up and doesn't sync your settings or profile anywhere. It checks for updates through Sparkle (see §3).
+- **No accounts or cloud sync.** OpenVoiceFlow has no sign-up and doesn't sync your settings or profile anywhere. It checks for updates through Sparkle (see §3).
 - **Since v0.5.7: an opt-out anonymous usage summary, on by default.** Word/time totals, which features you use, your country, and a display name you can change — powering an in-app leaderboard. Never audio, never dictated text, never your dictionary/snippets/profile content. Turn it off in Settings ▸ Privacy. See §7.
 - **Your keys are in the Keychain; your data is on your disk.** API keys are stored in the macOS **Keychain**. Settings, history, and your personal context live locally in the app's **Application Support** folder.
 
@@ -126,7 +126,10 @@ The third parties your install can talk to:
 - **WhisperKit model download** (`huggingface.co`) — used during first-run onboarding or when you switch WhisperKit models. No account required; the request does not include dictated content.
 - **Whistle (Beta) executable and weights download** (`huggingface.co` and its CDN) — only after you explicitly select Whistle in Settings. The app pins and verifies both files before running the vendor CLI. The download request exposes your IP address to the download host, but carries no dictated audio/text or app account. During transcription the CLI runs in a macOS sandbox that denies network, file writes, and unrelated user-file reads; the vendor's normal telemetry cannot send while confined. The native engine source is not public, so this sandbox and local tests are behavioral protections, not a full source audit.
 - **Sparkle updates** — the app checks a signed appcast for newer builds and can download and install them in place. The request is anonymous (no auth, no key, no user ID); updates are Developer-ID-signed and verified before install.
-- **OpenVoiceFlow's own analytics API** (`openvoiceflow.com/api/...`) — **only if** "Share anonymous usage & leaderboard rank" is on (Settings ▸ Privacy, on by default since v0.5.7). Receives a device ID, a display name you choose, and aggregate counters — see §7 for the exact fields and how to turn it off.
+- **Automatic crash reports** go to `openvoiceflow.com/api/analytics/crash`. Builds through 0.8.5 have no reporter. In builds with **Send crash reports automatically**, this separate setting starts on for new installs and upgrades. Turn it off under Settings → Privacy + Updates. This cancels pending uploads and skips crashes from disabled periods, even after you turn it back on.
+- After launch and every 15 minutes while running, the app checks recent OpenVoiceFlow and LocalSpeech `.ips` files in your user DiagnosticReports folder. Only fatal reports from the current enabled period, at most seven days old, qualify. If macOS has no accessible report, nothing is sent. Offline submissions can retry during this period.
+- A summary contains the app or helper name, available software versions, binary build UUID, exception and signal categories, subsystem, up to 12 relative code offsets and a hash of a random per-crash ID for duplicate prevention. The server records receipt time. These records have no installation ID or leaderboard link. The daily cleanup removes records older than 30 days. The setting and recent delivery receipts live in local app preferences. Turning it off leaves Apple's reports on your Mac and does not retract summaries already sent.
+- **OpenVoiceFlow's usage and leaderboard API** (`openvoiceflow.com/api/...`) — **only if** "Share anonymous usage & leaderboard rank" is on (Settings ▸ Privacy, on by default since v0.5.7). Receives a device ID, a display name you choose, and aggregate counters — see §7 for the exact fields and how to turn it off.
 
 Both cloud dictation and cleanup are **Off by default**. If you select a cloud cleanup provider, it receives the transcript and applicable context separately from the speech engine. The aggregate usage summary never contains dictated content.
 
@@ -159,16 +162,17 @@ Every privacy-relevant default is a toggle in the app's menu-bar settings. There
 | **Meta live dictation** | **off** | Enable with your own Meta Model API key to send live microphone audio to Meta. |
 | **Prepare VS Code accessibility** | **off** | With automatic paste and existing Accessibility permission, prepare VS Code's accessibility tree. Resource use may remain higher until VS Code exits; turning this off stops queued preparation, not an already-enabled tree. |
 | **Voice commands** | on | Replaces spoken punctuation phrases ("new line", "comma") locally, before any cleanup call. |
+| **Send crash reports automatically** | on | In builds with this setting, sends limited technical summaries as described in §3. |
 | **Update check (Sparkle)** | on | Checks the signed appcast for a newer build. |
 
-Because both cloud speech options and cleanup ship **Off**, a fresh install sends no dictation content over the network. The baseline runtime requests are the Sparkle update check and, while the privacy toggle remains on, the anonymous aggregate usage summary in §7. Choosing Whistle (Beta) in Settings adds a one-time executable/model download request; it never carries audio or transcript. If you enable a cloud cleanup provider, transcript text and context are sent to that provider under your own key.
+Because both cloud speech options and cleanup ship **Off**, a fresh install sends no dictation content over the network. Baseline requests include Sparkle update checks and, when enabled, crash summaries (§3) and aggregate usage (§7). Choosing Whistle (Beta) in Settings adds a one-time executable/model download request; it never carries audio or transcript. If you enable a cloud cleanup provider, transcript text and context are sent to that provider under your own key.
 
 ---
 
 ## 6. What the app doesn't do
 
 - **Usage sharing never includes dictation audio or text.** Optional Meta live dictation or OpenRouter speech can send microphone audio off the Mac. Cleanup processes text locally unless you explicitly enable a cloud cleanup provider; in that case the provider receives transcript and context as described in §3. The anonymous usage summary (§7) contains aggregate counts only.
-- **No crash reports from the app.** macOS may keep a system-level crash log under `~/Library/Logs/DiagnosticReports/`; that's Apple's, not ours.
+- **No raw crash logs.** Summaries exclude audio, dictation, clipboard contents, file paths, error messages, memory contents, usernames and device IDs.
 - **No shared keys.** OpenVoiceFlow ships with no embedded API keys. You bring your own, and it lives in your Keychain.
 - **No cloud sync of settings or profile.** Those stay local regardless of the usage-sharing toggle.
 - **No accounts.** There is no sign-up, no login, no email collected. The usage summary's device ID identifies one app installation, not a person; installations are never merged by nickname.

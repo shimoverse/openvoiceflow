@@ -161,8 +161,8 @@ A v0.3.0 fresh install ships with:
 - `~/.openvoiceflow/*.json` — written with mode `600` (owner read/write only).
 - **No telemetry.** No usage pings, no crash reports, no install beacons. This applies to the
   Python CLI described in this section. The native Mac app *does* share anonymous aggregate
-  usage counters (opt-out, on by default since 0.5.8) — see `PRIVACY.md` §7 for exactly what
-  it sends and how to turn it off.
+  usage counters. Builds with automatic crash reporting also send limited technical summaries.
+  Both controls default on. See `PRIVACY.md` §3 and §7 for details and how to turn each off.
 - `update_check: true` — the only outbound request we make on your behalf, hitting
   `https://api.github.com/repos/shimoverse/openvoiceflow/releases/latest` once per
   launch. Set `update_check: false` in `~/.openvoiceflow/config.json` to disable.

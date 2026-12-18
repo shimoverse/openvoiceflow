@@ -140,6 +140,17 @@ jobs:
           chmod +x native/scripts/build-app.sh
           bash native/scripts/build-app.sh
 
+      - name: Keep matching debug symbols for crash investigation
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-symbols-${{ steps.classify.outputs.version }}
+          include-hidden-files: true
+          path: |
+            native/build/OpenVoiceFlow.xcarchive/dSYMs/OpenVoiceFlow.app.dSYM
+            native/SpeechHelper/.build/Build/Products/Release/LocalSpeech.app.dSYM
+          retention-days: 90
+          if-no-files-found: error
+
       - name: Generate Sparkle appcast
         # Required: a signed release must ship a signed update feed, or in-app
         # updates silently break for everyone. appcast.sh fails loudly if the

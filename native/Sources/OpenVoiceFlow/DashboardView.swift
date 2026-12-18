@@ -22,6 +22,7 @@ struct DashboardView: View {
     // Observe the updater so the "Check for updates now" CTA re-enables when a
     // background check finishes.
     @ObservedObject private var updater = UpdaterController.shared
+    @ObservedObject private var crashReports = CrashReporter.shared
     @State private var pane: Pane = .home
     @State private var personalizeTab: PersonalizeTab = .dictionary
     @State private var guide: LocalModel?
@@ -1624,6 +1625,14 @@ struct DashboardView: View {
                     .font(.system(size: 12))
                 }
                 settingsToggle("Show what was typed in the HUD", isOn: bind(\.echoInsertedText))
+                settingsToggle("Send crash reports automatically", isOn: Binding(
+                    get: { crashReports.enabled && !controller.settings.settingsLoadFailed },
+                    set: { crashReports.setEnabled($0) }
+                ))
+                .disabled(controller.settings.settingsLoadFailed)
+                Text("Helps fix app and speech helper crashes. Sends versions, error codes and code locations. Audio, text, full logs and device IDs stay out of reports.")
+                    .font(.caption).foregroundStyle(ink2)
+                    .padding(.horizontal, 16).padding(.bottom, 9)
                 settingsToggle("Share anonymous usage & leaderboard rank", isOn: shareAnalyticsBinding)
                     .alert("Sharing preference not saved", isPresented: $analyticsPersistenceError) {
                         Button("OK", role: .cancel) {}

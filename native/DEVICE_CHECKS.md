@@ -69,3 +69,7 @@ Run `bash native/scripts/test-delivery-contracts.sh` for the isolated timing and
 1. With Paste automatically on, Paste at cursor off and Copy off, copy a formatted sample. Dictate unique short phrases after launch, while the editor is busy, and in rapid pairs. Repeat with a clipboard manager active. Check each phrase appears exactly once, in order, and the formatted sample returns after two seconds.
 2. Check a newer copy survives. Switch fields or apps before release and during processing. Confirm no paste reaches the new field. Verify an undelivered ordinary take is recoverable once in History, with no automatic retry.
 3. Repeat with the default cursor mode, Paste last dictation, and private dictation separately. Confirm private failures never add History or offer a saved copy. Restore the test settings afterward.
+
+## Automatic crash reports
+
+On an isolated test Mac, verify that the separate crash switch is on for a new install and a 0.8.5 upgrade, and remains off after disabling it and relaunching. No previous reports should leave the Mac. Run `bash native/scripts/test-crash-reports.sh` with synthetic files and a fake receiver. For release QA use a controlled failure with synthetic data and a test endpoint. Confirm background delivery after restart, one event across retries, and no new report from a disabled period. Compare the reported binary UUID with `dwarfdump --uuid` on the matching release debug symbols before looking up code offsets.

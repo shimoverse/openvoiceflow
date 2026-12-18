@@ -1,5 +1,9 @@
 # On-device verification checklist
 
+## Automatic crash reports
+
+On an isolated test Mac, verify that the separate crash switch is on for a new install and a 0.8.5 upgrade, and remains off after disabling it and relaunching. No previous reports should leave the Mac. Run `bash native/scripts/test-crash-reports.sh` with synthetic files and a fake receiver. For release QA use a controlled failure with synthetic data and a test endpoint. Confirm background delivery after restart, one event across retries, and no new report from a disabled period. Compare the reported binary UUID with `dwarfdump --uuid` on the matching release debug symbols before looking up code offsets.
+
 ## Dashboard launch and reopen
 
 Run `bash native/scripts/test-dashboard-window.sh` on a Mac with an active desktop. The isolated test app verifies that one dashboard becomes visible and receives keyboard focus, with and without a Dock icon.

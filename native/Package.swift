@@ -26,9 +26,11 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.9.4"),
     ],
     targets: [
+        .target(name: "MicrophoneSupport"),
         .executableTarget(
             name: "OpenVoiceFlow",
             dependencies: [
+                "MicrophoneSupport",
                 .product(name: "WhisperKit", package: "WhisperKit"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],

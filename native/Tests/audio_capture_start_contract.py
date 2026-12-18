@@ -4,72 +4,13 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-source = (Path(__file__).resolve().parents[1] / "Sources/OpenVoiceFlow/AudioCapture.swift").read_text()
+native = Path(__file__).resolve().parents[1]
+source = (native / "Sources/OpenVoiceFlow/AudioCapture.swift").read_text()
 
-
-def member(signature):
-    start = source.index(signature)
-    opening = source.index("{", start)
-    depth = 0
-    for end in range(opening, len(source)):
-        if source[end] == "{":
-            depth += 1
-        elif source[end] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start : end + 1]
-    raise AssertionError(signature)
-
-
-fixture = r'''import Foundation
-struct Format { var sampleRate = 48_000.0; var channelCount = 1 }
-final class AVAudioConverter { init?(from: Format, to: Format) {} }
-final class Input {
-    var installed = false
-    var installs = 0
-    var removals = 0
-    var format = Format()
-    func outputFormat(forBus: Int) -> Format { format }
-    func installTap(onBus: Int, bufferSize: Int, format: Format, block: @escaping (Int, Int) -> Void) {
-        precondition(!installed, "retry installed a second tap without cleanup")
-        installed = true
-        installs += 1
-    }
-    func removeTap(onBus: Int) { precondition(installed); installed = false; removals += 1 }
-}
-final class Engine {
-    let inputNode = Input()
-    var fails = true
-    var stops = 0
-    func prepare() {}
-    func start() throws { if fails { throw NSError(domain: "synthetic startup", code: 1) } }
-    func stop() { stops += 1 }
-}
-final class Capture {
-    let engine = Engine()
-    let targetFormat = Format()
-    var samples: [Float] = []
-    let lock = NSLock()
-    var isRunning = false
-    func append(_ value: Int, converter: AVAudioConverter) {}
-    __PREVIEW__
-    __START__
-    __STOP__
-}
-@main struct Probe {
-    static func main() {
-        let capture = Capture()
-        do { try capture.start(); fatalError("startup should fail") }
-        catch { precondition((error as NSError).domain == "synthetic startup") }
-        precondition(!capture.engine.inputNode.installed, "throw must remove the installed tap")
-        capture.engine.inputNode.format.channelCount = 0
-        do { try capture.start(); fatalError("missing microphone should fail") } catch {}
-        precondition(capture.engine.inputNode.installs == 1)
-        capture.engine.inputNode.format = Format()
-        precondition(capture.stop().isEmpty, "stop after failed start is safe")
-        capture.engine.fails = false
-        do { try capture.start() } catch { fatalError("retry failed: \(error)") }
-        precondition(capture.engine.inputNode.installed && capture.engine.inputNode.installs == 2)
+fixture = r'''
+extension AudioCapture {
+    func checkPreview() {
+        let capture = self
         var cursor = 0
         capture.samples = Array(repeating: 0, count: 8_000)
         precondition(capture.preview(after: &cursor) == nil)
@@ -87,17 +28,46 @@ final class Capture {
         let full = capture.stop()
         precondition(full.count == 300 * 16_000 + 1 && full.first == 0 && full.last == -1)
         print("PASS: 5 minute take, 128000 preview frames, all 4800001 frames kept for final transcription")
-        precondition(!capture.engine.inputNode.installed && capture.engine.inputNode.removals == 2)
-        print("PASS: failed start unwinds tap; stop and retry remain safe")
     }
 }
-'''.replace("__START__", member("func start() throws")).replace("__STOP__", member("func stop() -> [Float]"))
 
-fixture = fixture.replace("__PREVIEW__", member("func preview(") + "\n" + member("func streamFrames("))
+@main struct Probe {
+    static func main() throws {
+        for failure in [MicFailure.missing, .install, .changed, .prepare, .start] {
+            var attempts = 0
+            let installs = TestInstalls(), removes = TestRemovals(), stops = TestStops()
+            let capture = AudioCapture { attempts += 1; return TestMicrophone(failure) }
+            do { try capture.start(); fatalError("persistent failure should fail") }
+            catch { precondition(attempts == 2 && capture.stop().isEmpty) }
+            let tapped = failure != .missing && failure != .install
+            precondition(TestInstalls() - installs == (failure == .missing ? 0 : 2))
+            precondition(TestRemovals() - removes == (tapped ? 2 : 0))
+            precondition(TestStops() - stops == (tapped ? 2 : 0))
+        }
+        var remaining: [MicFailure] = [.install, .remove, .none]
+        let capture = AudioCapture { TestMicrophone(remaining.removeFirst()) }
+        try capture.start()
+        try capture.start() // A repeat must never attach a second tap.
+        precondition(remaining.count == 1)
+        let stops = TestStops()
+        capture.checkPreview()
+        precondition(TestStops() == stops + 1)
+        try capture.start()
+        precondition(remaining.isEmpty && capture.stop().isEmpty)
+        print("PASS: Objective-C tap exception, fresh retry, route change, missing mic, prepare, start and teardown")
+    }
+}
+'''
 
 with TemporaryDirectory() as folder:
-    probe = Path(folder) / "CaptureProbe.swift"
-    probe.write_text(fixture)
-    executable = Path(folder) / "probe"
-    subprocess.run(["swiftc", "-parse-as-library", str(probe), "-o", str(executable)], check=True)
-    subprocess.run([str(executable)], check=True)
+    root = Path(folder)
+    probe = root / "CaptureProbe.swift"
+    probe.write_text(source + fixture)
+    executable = root / "probe"
+    subprocess.run(["bash", native / "scripts/build-microphone.sh", root / "mic.o"], check=True)
+    subprocess.run(["clang", "-fobjc-arc", "-fobjc-exceptions", "-fmodules", "-c",
+                    native / "Tests/MicrophoneFixture.m", "-o", root / "fake.o"], check=True)
+    subprocess.run(["swiftc", "-parse-as-library", "-I", native / "Sources/MicrophoneSupport/include",
+                    "-import-objc-header", native / "Tests/MicrophoneFixture.h",
+                    probe, root / "mic.o", root / "fake.o", "-o", executable], check=True)
+    subprocess.run([executable], check=True)

@@ -187,7 +187,8 @@ enum FakeHUDError { case microphone }
     mic = directory / "mic.o"
     subprocess.run(["bash", native / "scripts/build-microphone.sh", mic], check=True)
     compile_result = subprocess.run(
-        ["swiftc", "-I", native / "Sources/MicrophoneSupport/include", mic, "-parse-as-library", "-o", str(binary), str(path), *map(str, sources)],
+        ["swiftc", "-I", native / "Sources/MicrophoneSupport/include", mic, "-parse-as-library",
+         "-o", str(binary), str(path), *map(str, sources)],
         capture_output=True,
         text=True,
     )

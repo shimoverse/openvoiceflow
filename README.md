@@ -6,7 +6,11 @@ The native app offers an explicit **On-device (Apple)** rewrite choice on suppor
 
 AI Prompt rewrites a request, never intentionally answers it. Discord and exact native Claude/ChatGPT-Codex bundle identities use that mode; Slack, Notes, browsers and unknown apps default to Human. Settings and the menu provide manual per-app overrides. The menu names its captured app and bundle ID, discloses when it is the last active app before OpenVoiceFlow, and never treats an unidentified target as a global change. Browsers have **no website detection**: no URL, title, page body, selected text or conversation is read.
 
-### Automatic paste in 0.8.5
+### Microphone recovery and crash reports in 0.8.6
+
+Dictation retries once if macOS rejects the microphone connection. If it still fails, the app stays open and shows an error. Automatic crash reporting starts on for new installs and upgrades. You can turn it off separately under **Settings → Privacy + Updates → Send crash reports automatically**. [See what a report contains](PRIVACY.md).
+
+### Automatic paste since 0.8.5
 
 **Paste at cursor** defaults to on for new installs and upgrades with no saved choice. An explicit Off stays off. With automatic paste enabled, OpenVoiceFlow sends one ⌘V to the current field in the original app, even if macOS cannot identify the editor. Changing fields or windows within that app can redirect the paste, including to password fields. Avoid dictating secrets.
 
@@ -111,7 +115,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). The short version: pull requests 
 
 ## Privacy and security
 
-The one-page version: audio on-device by default, optional audio to Meta live or through OpenRouter after release with your own key, separate opt-in cloud text cleanup, keys in the Keychain; anonymous aggregate usage sharing on by default, one switch to turn off, never dictation text. Full statements: [PRIVACY.md](PRIVACY.md) · [SECURITY.md](SECURITY.md) · [threat model](THREAT_MODEL.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+The one-page version: audio on-device by default, optional audio to Meta live or through OpenRouter after release with your own key, separate opt-in cloud text cleanup, keys in the Keychain; aggregate usage sharing and technical crash reports are on by default with separate switches. Both exclude dictation text. Full statements: [PRIVACY.md](PRIVACY.md) · [SECURITY.md](SECURITY.md) · [threat model](THREAT_MODEL.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 

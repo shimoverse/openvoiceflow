@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.6] — 2026-12-17
+
+### Fixed
+- **Microphone startup.** Fixed a crash when macOS rejected the microphone connection at the start of dictation or a meeting. Dictation now retries once automatically. If the microphone is still unavailable, OpenVoiceFlow stays open and shows an error.
+
+### Added
+- **Automatic crash reports.** New installs and upgrades now send a short technical summary when a macOS crash report is available. Audio, dictated text, clipboard contents, file paths, device IDs and full logs stay out of the summary. Turn this off in **Settings → Privacy + Updates → Send crash reports automatically**. [Privacy details](PRIVACY.md)
+
 ## [0.8.5] — 2026-12-17
 
 ### Changed

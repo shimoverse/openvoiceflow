@@ -19,7 +19,8 @@ sources=("$native_dir/Sources/OpenVoiceFlow/MeetingRecorder.swift"
  "$native_dir/Sources/OpenVoiceFlow/DesignTokens.swift"
  "$native_dir/Sources/OpenVoiceFlow/MeetingsView.swift"
  "$native_dir/Tests/MeetingNotesUIFixture.swift")
-swiftc -O -parse-as-library -o "$bundle/Contents/MacOS/MeetingNotesUIFixture" "${sources[@]}" 2>&1 | tee "$artifacts/compile.log"
+bash "$native_dir/scripts/build-microphone.sh" "$artifacts/mic.o"
+swiftc -I "$native_dir/Sources/MicrophoneSupport/include" "$artifacts/mic.o" -O -parse-as-library -o "$bundle/Contents/MacOS/MeetingNotesUIFixture" "${sources[@]}" 2>&1 | tee "$artifacts/compile.log"
 echo "Fixture bundle: $bundle"
 if [[ -z "${CUA_DRIVER_SOCKET:-}" ]]; then
   export CUA_DRIVER_SOCKET="$artifacts/cua-driver.sock"

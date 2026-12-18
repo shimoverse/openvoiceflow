@@ -1,0 +1,4 @@
+module MicrophoneSupport {
+    header "MicrophoneSupport.h"
+    export *
+}

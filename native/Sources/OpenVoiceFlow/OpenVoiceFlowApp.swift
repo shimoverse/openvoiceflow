@@ -296,7 +296,7 @@ private struct MenuContent: View {
                     if controller.settings.whisperModel == model.id {
                         Label(model.label, systemImage: "checkmark")
                     } else {
-                        Text(model.label)
+                        Label(model.label, systemImage: LocalModel(rawValue: model.id)?.symbolName ?? "mic.fill")
                     }
                 }
             }

@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.7] — 2026-12-18
+
+### Changed
+- **Find your way around.** Color icons now identify the sidebar, Personalize tabs and speech engines. Settings groups dictation, paste, speech, cleanup and privacy into five tabs.
+- **Choose where to paste.** In **Settings → Paste & Clipboard → Paste into**, the old **Paste at cursor** switch is now **Current field** (previously on) or **Original field only** (previously off). Your choice carries over. Current field works across apps and can paste into password fields in the app where you started dictating.
+- **Less to read.** Expand long first dictations, performance details, supported languages and advanced paste options when you need them.
+
+### Fixed
+- **Parakeet live previews.** Compare models now shows that NVIDIA Parakeet V3 supports text previews while you speak.
+
 ## [0.8.6] — 2026-12-17
 
 ### Fixed

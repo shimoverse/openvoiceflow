@@ -308,10 +308,10 @@ struct OnboardingView: View {
     /// hint is visible from the start rather than after a failure.
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Three switches, then we're done.")
+            Text("Allow access for dictation")
                 .font(.system(size: 25, weight: .bold)).kerning(-0.625)  // −0.025em
                 .foregroundStyle(p.ink)
-            Text("macOS holds the keys, not me.")
+            Text("You can change these permissions in System Settings.")
                 .font(.system(size: 13)).foregroundStyle(p.ink2)
                 .padding(.top, 6)
 
@@ -325,7 +325,7 @@ struct OnboardingView: View {
             .overlay(RoundedRectangle(cornerRadius: DT.rCard).strokeBorder(p.hairline))
             .padding(.top, 18)
 
-            escapeHatch.padding(.top, 15)
+            if !allGranted { escapeHatch.padding(.top, 15) }
             Spacer()
         }
         .onAppear(perform: startWatchingPermissions)
@@ -394,8 +394,7 @@ struct OnboardingView: View {
         .animation(DT.arrive, value: showsDetail)
     }
 
-    /// Always visible — the user shouldn't have to fail before being told how to
-    /// recover. Targets whichever row is currently being asked for.
+    /// Help with the first outstanding permission before the user gets stuck.
     private var escapeHatch: some View {
         let target = Permission.onboardingOrder.first { !(granted[$0] ?? false) }
             ?? Permission.onboardingOrder[0]
@@ -777,14 +776,14 @@ private struct KnowMeDownloadStep: View {
     private typealias Engine = (id: String, name: String, size: String, benefit: String)
     private var engines: [Engine] {
         var options: [Engine] = [
-            ("large-v3-v20240930", "Whisper Turbo", LocalModel.turbo.size, "Live previews and 99 languages."),
-            ("medium", "Whisper Medium", LocalModel.medium.size, "More accurate than Small on some recordings."),
-            ("small", "Whisper Small", LocalModel.small.size, "Everyday dictation on any Mac."),
-            ("tiny", "Whisper Tiny", LocalModel.tiny.size, "Quick tests or limited storage.")
+            ("large-v3-v20240930", "Whisper Turbo", LocalModel.turbo.size, "99 languages · live previews"),
+            ("medium", "Whisper Medium", LocalModel.medium.size, "For words Small misses"),
+            ("small", "Whisper Small", LocalModel.small.size, "Everyday dictation"),
+            ("tiny", "Whisper Tiny", LocalModel.tiny.size, "Smallest download")
         ]
         if recommended == .parakeet {
             let model = LocalModel.parakeet
-            options.insert((model.id, model.name, model.size, "Fast, with live previews."), at: 0)
+            options.insert((model.id, model.name, model.size, "Fast · live previews"), at: 0)
         }
         // Resumed setup can have a model outside the first-run shortlist.
         // Keep that choice visible and never silently replace it.
@@ -798,9 +797,9 @@ private struct KnowMeDownloadStep: View {
 
     private var guidance: String {
         if recommended == .parakeet || controller.settings.whisperModel == LocalModel.parakeet.id {
-            return "Parakeet detects 25 languages. For Hindi or Hinglish, choose Whisper."
+            return "Parakeet detects 25 languages. Choose Whisper for Hindi or Hinglish."
         }
-        return "Whisper supports 99 languages, including Hindi. Compare more models in Settings."
+        return "Whisper supports 99 languages, including Hindi. More options in Settings."
     }
 
     // Progress updates redraw the picker frequently. Resolve language names once.
@@ -811,7 +810,7 @@ private struct KnowMeDownloadStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Choose your speech model.")
+            Text("Choose a speech engine")
                 .font(.system(size: 25, weight: .bold)).kerning(-0.625)
                 .foregroundStyle(p.ink)
             Text(guidance)
@@ -850,19 +849,20 @@ private struct KnowMeDownloadStep: View {
                 let hint = Self.modelHelp[engine.id] ?? engine.benefit
                 if index > 0 { Divider().overlay(p.hairline) }
                 Button { if selected != engine.id { choose(engine.id) } } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 9) {
                         Circle()
                             .strokeBorder(selected == engine.id ? p.accent : p.ink3, lineWidth: 1.5)
                             .background(Circle().fill(selected == engine.id ? p.accent : .clear).padding(3.5))
                             .frame(width: 15, height: 15)
+                        LocalModelIcon(model: LocalModel(rawValue: engine.id), size: 20)
                         Text(engine.name)
                             .font(.system(size: 13, weight: .semibold)).foregroundStyle(p.ink)
                         if engine.id == recommended.id {
-                            Text("RECOMMENDED")
-                                .font(.system(size: 9, weight: .bold)).kerning(0.5)
+                            Text("Recommended")
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(p.accent)
                                 .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Capsule().fill(p.accent.opacity(0.14)))
+                                .fixedSize()
                         }
                         Text(engine.benefit)
                             .font(.system(size: 12)).foregroundStyle(p.ink2)
@@ -870,13 +870,15 @@ private struct KnowMeDownloadStep: View {
                         Spacer()
                         Text(engine.size)
                             .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(p.ink3)
+                            .fixedSize()
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 7)
+                    .padding(.horizontal, 16).padding(.vertical, 5)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(hint)
                 .accessibilityLabel("\(engine.name), \(engine.size). \(engine.benefit)")
+                .accessibilityValue(engine.id == recommended.id ? "Recommended" : "")
                 .accessibilityHint(hint)
                 .accessibilityAddTraits(selected == engine.id ? .isSelected : [])
             }
@@ -888,7 +890,7 @@ private struct KnowMeDownloadStep: View {
     private var interviewCard: some View {
         VStack(alignment: .leading, spacing: 16) {
             KnowMeTextField(
-                label: "What should I call you?",
+                label: "Your name (optional)",
                 placeholder: "Alex Chen",
                 text: $name,
                 ink: p.ink, ink2: p.ink2,

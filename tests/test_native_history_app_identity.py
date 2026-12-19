@@ -142,6 +142,29 @@ def test_every_catalog_brand_fallback_is_packaged() -> None:
             assert "<svg" in svg.read_text(encoding="utf-8")
 
 
+def test_brand_marks_load_with_usable_dimensions_on_macos(tmp_path: Path) -> None:
+    """Word previously decoded as 486 x 1, invisible in a 30-point slot."""
+    compile_and_run_swift(
+        tmp_path,
+        [],
+        r"""
+import AppKit
+
+@main
+struct Runner {
+    static func main() throws {
+        let directory = URL(fileURLWithPath: "native/Resources/BrandIcons")
+        let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        for url in urls where ["svg", "png"].contains(url.pathExtension) {
+            guard let size = NSImage(contentsOf: url)?.size else { fatalError(url.lastPathComponent) }
+            precondition((0.5...2).contains(size.width / size.height), url.lastPathComponent)
+        }
+    }
+}
+""".replace("native/Resources/BrandIcons", str(ROOT / "native/Resources/BrandIcons")),
+    )
+
+
 def test_every_dashboard_app_name_uses_the_shared_identity_view() -> None:
     """Recent, History, usage, and Styles must not regress to text-only app names."""
     dashboard = (NATIVE_SOURCES / "DashboardView.swift").read_text(encoding="utf-8")

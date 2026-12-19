@@ -4,6 +4,14 @@ enum SpeechChoice: String, CaseIterable {
     case local = "On this Mac"
     case meta = "Meta Muse · Live"
     case router = "OpenRouter · After release"
+
+    var symbolName: String {
+        switch self {
+        case .local: return "laptopcomputer"
+        case .meta: return "waveform"
+        case .router: return "cloud"
+        }
+    }
 }
 
 struct SpeechSettings: View {
@@ -16,6 +24,10 @@ struct SpeechSettings: View {
     @State private var key = ""
     @State private var validation: Task<Void,Never>?
 
+    private let providerHelp = "Switching providers disconnects the previous one."
+    private let languageHelp = "Overrides the local language for dictation only. Try Tara to keep English words in Latin script."
+    private let formattingHelp = "Formats lists, paragraphs, spoken email addresses, dates and numbers on this Mac."
+
     private var choice: SpeechChoice {
         if muse.consent != nil { return .meta }
         if router.consent != nil { return .router }
@@ -24,20 +36,31 @@ struct SpeechSettings: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
-            Picker("Speech provider",selection: Binding(get:{ choice },set:{ next in
-                guard choice != next else { return }
-                validation?.cancel()
-                key = ""
-                muse.disable()
-                router.disable()
-                pending = next
-            })) {
-                ForEach(SpeechChoice.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.menu)
+            HStack {
+                Text("Speech provider")
+                Spacer()
+                Picker("Speech provider", selection: Binding(get:{ choice },set:{ next in
+                    guard choice != next else { return }
+                    validation?.cancel()
+                    key = ""
+                    muse.disable()
+                    router.disable()
+                    pending = next
+                })) {
+                    ForEach(SpeechChoice.allCases, id: \.self) { provider in
+                        Label(provider.rawValue, systemImage: provider.symbolName).tag(provider)
+                    }
+                }
+                .pickerStyle(.menu).labelsHidden().frame(width: 298)
+            }
+            .help(providerHelp)
+            .accessibilityHint(providerHelp)
             if isPrivate {
-                Text("Private dictation is on. Only the local speech engine will run.").foregroundStyle(.secondary)
+                Label("Private dictation is on. Only the local speech engine will run.", systemImage: "lock")
+                    .foregroundStyle(.secondary)
             } else if choice == .local {
-                Text("Local by default. Changing providers switches off the previous connection. Cloud dictation starts only after you enable it with your own key.")
+                Text("Cloud dictation starts only after you enable it with your own key.")
+                    .font(.caption).foregroundStyle(.secondary)
             } else if choice == .meta {
                 MuseSettingsView(muse:muse)
             } else {
@@ -64,17 +87,27 @@ struct SpeechSettings: View {
                 }
             }
             Divider()
-            Toggle("English + Hindi on this Mac",isOn: Binding(
-                get: { LocalModel.allowsMixed(localModel) && tools.mixed },
-                set: { tools.mixed = $0 }))
-                .disabled(!LocalModel.allowsMixed(localModel))
-            Text(!LocalModel.allowsMixed(localModel) ?
-                 "Choose Whisper Turbo, Qwen3-ASR or Tara to use both languages." :
-                 "Overrides the local language for dictation only. Try Tara to keep English words in Latin script.")
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle("Smart formatting",isOn:$tools.formatting)
-            Text("Format ordered lists, long paragraphs, spoken email addresses, dates and digit sequences locally. Off by default.")
-                .font(.caption).foregroundStyle(.secondary)
+            let allowsMixed = LocalModel.allowsMixed(localModel)
+            Toggle(isOn: Binding(
+                get: { allowsMixed && tools.mixed },
+                set: { tools.mixed = $0 })) {
+                    Text("English + Hindi on this Mac").frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .disabled(!allowsMixed)
+                .help(languageHelp)
+                .accessibilityHint(languageHelp)
+            if !allowsMixed {
+                Text("Choose Whisper Turbo, Qwen3-ASR or Tara to use both languages.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if tools.mixed {
+                Text("Overrides your local dictation language.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Toggle(isOn: $tools.formatting) {
+                Text("Smart formatting").frame(maxWidth: .infinity, alignment: .leading)
+            }
+                .help(formattingHelp)
+                .accessibilityHint(formattingHelp)
         }.toggleStyle(.switch).tint(DT.moss).font(.system(size:13))
             .padding(.horizontal,16).padding(.vertical,12)
             .onDisappear { key = ""; validation?.cancel(); if router.checking { router.disable() } }

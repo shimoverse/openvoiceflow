@@ -33,6 +33,26 @@ def run_swift(source):
 
 
 class OnboardingModelContracts(unittest.TestCase):
+    def test_engine_symbols_render_and_comparison_uses_the_live_preview_capability(self):
+        sources = ONBOARDING.parent
+        guide = (sources / "ModelGuide.swift").read_text()
+        icons = (sources / "LocalModelIcon.swift").read_text()
+        models = (sources / "LocalModel.swift").read_text()
+        tokens = (sources / "DesignTokens.swift").read_text()
+        run_swift("\n".join([models, tokens, icons, guide, """
+let whisper: [LocalModel] = [.tiny, .small, .medium, .large, .turbo]
+precondition(Set(whisper.map { $0.symbolName }).count == 1)
+let families: [LocalModel] = [.turbo, .parakeet, .qwen, .tara, .whistle]
+precondition(Set(families.map { $0.symbolName }).count == families.count)
+for model in LocalModel.allCases {
+    precondition(NSImage(systemSymbolName: model.symbolName, accessibilityDescription: nil) != nil)
+}
+"""]))
+        self.assertIn("LocalModelIcon(model:", ONBOARDING.read_text())
+        self.assertIn("LocalModelIcon(model: option", guide)
+        self.assertIn("selected.showsLivePreview", guide)
+        self.assertLess(guide.index("!selected.supports(language) {"), guide.index("DisclosureGroup"))
+
     def test_first_install_recommendation_and_live_preview(self):
         models = (ONBOARDING.parent / "LocalModel.swift").read_text()
         run_swift(models + """

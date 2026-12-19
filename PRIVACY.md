@@ -6,15 +6,18 @@ Off remains raw and makes no rewrite request. The optional Apple Foundation Mode
 
 Routing uses the app’s bundle identifier. The hotkey captures the app’s identity, process ID and clipboard change count. OpenVoiceFlow does not inspect the website, page, conversation, selected text or field contents to choose a destination. Manual mode names the captured app, including the last active app when OpenVoiceFlow is in front, and applies across that app’s windows and tabs.
 
-**Paste at cursor** defaults to on in 0.8.5 on Macs without a saved choice, including upgrades. Version 0.8.4 defaults to off. Saved choices carry over. With automatic paste on, OpenVoiceFlow sends one ⌘V to the current field in the original app without checking field metadata. Moving focus within that app can redirect the paste to another window or field, including password fields. The app can reject the command. Non-private dictation goes to local History and may appear in live previews or go to your selected cleanup provider. Avoid dictating secrets.
+**Settings → Paste & Clipboard → Paste into** applies across apps. OpenVoiceFlow keeps the old **Paste at cursor** choice. On maps to **Current field** and Off maps to **Original field only**. With no saved choice, the default changed from **Original field only** in 0.8.4 to **Current field** in 0.8.5.
 
-Turn off **Paste at cursor** to require the original editable field. In this mode and inside OpenVoiceFlow itself, Accessibility checks window and field identity, role, editability and enabled status at recording start, release and delivery. A changed, secure, read-only or unverifiable field blocks automatic paste in this mode. Turning off **Paste automatically** disables both automatic modes.
+- **Current field** sends one ⌘V to the current field in the original app without checking field metadata. Moving focus within that app can redirect the paste to another window or field, including password fields. The app can reject the command.
+- **Original field only** requires the original editable field. In this mode and inside OpenVoiceFlow itself, Accessibility checks window and field identity, role, editability and enabled status at recording start, release and delivery. A changed, secure, read-only or unverifiable field blocks automatic paste.
+
+Turning off **Paste automatically** stops automatic paste in either mode. Non-private dictation still goes to local History and may appear in live previews or go to your selected cleanup provider. Avoid dictating secrets.
 
 **Copy finished dictation to clipboard** is off by default for ordinary paste success and paste-disabled mode, independent of automatic paste. A legacy stored `true` cannot enable clipboard retention. Only the visible Settings toggle can do that. Since 0.8.2, an unverified editor never triggers automatic Copy when the setting is off. Use History or the optional Paste last dictation shortcut for recovery. The choice is stored locally with a separate opt-in marker. Ordinary settings saves preserve it. If an older build drops the marker, upgrading again resets automatic Copy to off. Any observed off choice, invalid consent, or conflicting preferences disables ordinary clipboard retention. Older builds may still copy for an unverified editor. When enabled, it attempts to leave the final raw transcript, accepted rewrite, or snippet expansion on the system clipboard after an eligible paste or when paste is disabled or blocked. A newer user copy, unreadable clipboard representation, failed write, cancelled take, or a Copy opt-out during processing can prevent ordinary clipboard retention. The app reports whether paste was dispatched and whether it copied. A dispatched ⌘V is not proof that another app inserted the text. Other apps and clipboard managers may retain copied text, including sensitive dictation. With ordinary Copy off, successful automatic paste still temporarily uses the clipboard and restores the previous contents if OpenVoiceFlow still owns its temporary write.
 
-**Paste last dictation** is an optional shortcut under Settings → Dictation. Choose ⌘⇧V, ⌃⌥V or Off (the default). While listening, OpenVoiceFlow handles the selected combination across apps. This can replace Paste Without Formatting. Ordinary ⌘V stays available. Click the desired field and press the shortcut to send the latest finished text again. The receiving app can refuse paste. No new transcription or cleanup request is made. A previously undelivered result counts once when sent. Repeating it creates no additional History entries. The shortcut uses only the current session result. Starting another take, editing or deleting the entry, clearing History or quitting makes the earlier result unavailable.
+**Paste last dictation** is an optional shortcut under **Settings → Paste & Clipboard**. Choose ⌘⇧V, ⌃⌥V or Off (the default). While listening, OpenVoiceFlow handles the selected combination across apps. This can replace Paste Without Formatting. Ordinary ⌘V stays available. Click the desired field and press the shortcut to send the latest finished text again. The receiving app can refuse paste. No new transcription or cleanup request is made. A previously undelivered result counts once when sent. Repeating it creates no additional History entries. The shortcut uses only the current session result. Starting another take, editing or deleting the entry, clearing History or quitting makes the earlier result unavailable.
 
-The shortcut uses the same focus checks and Paste at cursor preference as automatic paste. It temporarily uses the clipboard and restores it when possible, even with ordinary copying on. A newer copy wins. Clipboard managers may retain the text. For clipboard preservation during ordinary dictation too, keep Copy finished dictation to clipboard off.
+The shortcut uses your **Paste into** choice for the app and field active when you press it, even with **Paste automatically** off. It temporarily uses the clipboard and restores it when possible, even with ordinary copying on. A newer copy wins. Clipboard managers may retain the text. For clipboard preservation during ordinary dictation too, keep Copy finished dictation to clipboard off.
 
 **Live previews** use short, overlapping audio from the current recording. Parakeet and Whisper run previews locally. They can change as you speak. Only the final dictation is sent for paste. Turn off Show words as you speak to hide previews. Private dictation skips them.
 
@@ -52,7 +55,7 @@ See [LICENSING.md](LICENSING.md).
 - **Cleanup is Off by default.** Out of the box, OpenVoiceFlow pastes the raw on-device transcript with no rewrite request. You have to choose a provider yourself. Model downloads, signed updates, and opt-out aggregate usage sharing are separate network flows.
 - **Cloud cleanup is opt-in and bring-your-own-key.** If you choose **OpenRouter** or another cloud provider, the transcript text plus applicable personal context (see below) is sent under your own key. On supported Macs you can instead choose Apple's on-device model, run **Ollama** locally, or leave cleanup **Off**.
 - **No accounts or cloud sync.** OpenVoiceFlow has no sign-up and doesn't sync your settings or profile anywhere. It checks for updates through Sparkle (see §3).
-- **Since v0.5.7: an opt-out anonymous usage summary, on by default.** Word/time totals, which features you use, your country, and a display name you can change — powering an in-app leaderboard. Never audio, never dictated text, never your dictionary/snippets/profile content. Turn it off in Settings ▸ Privacy. See §7.
+- **Since v0.5.7: an opt-out anonymous usage summary, on by default.** Word/time totals, which features you use, your country, and a display name you can change — powering an in-app leaderboard. Never audio, never dictated text, never your dictionary/snippets/profile content. Turn it off in Settings ▸ Privacy + Updates. See §7.
 - **Your keys are in the Keychain; your data is on your disk.** API keys are stored in the macOS **Keychain**. Settings, history, and your personal context live locally in the app's **Application Support** folder.
 
 ---
@@ -83,7 +86,7 @@ Everything OpenVoiceFlow knows about you lives in one of the rows below.
 | **Snippets** | App Application Support folder | Voice triggers and their expansions. May contain signature blocks. | Empty until you add snippets | **No** — but expansions become part of dictated text and follow whatever path you've set for that text. |
 | **History / stats** | App Application Support folder | Recent dictations and aggregate counters | Local | **No.** Never sent anywhere. |
 | **Sparkle update check** | In transit to the appcast host | A request for the update feed to see if a newer signed build exists | On by default | **Yes** — an anonymous request for the update manifest. No PII, no key, no user ID. |
-| **Anonymous usage summary** | App Application Support folder (device ID + display name), synced to our leaderboard API | Total words, total time back, streak, feature-usage counts, a random device ID, a display name you choose | **On by default** since v0.5.7 — toggle in Settings ▸ Privacy | **Yes, if the toggle is on.** Never dictated text, snippets, dictionary, or profile content. Country is derived server-side from the request; no IP address is stored. |
+| **Anonymous usage summary** | App Application Support folder (device ID + display name), synced to our leaderboard API | Total words, total time back, streak, feature-usage counts, a random device ID, a display name you choose | **On by default** since v0.5.7 — toggle in Settings ▸ Privacy + Updates | **Yes, if the toggle is on.** Never dictated text, snippets, dictionary, or profile content. Country is derived server-side from the request; no IP address is stored. |
 
 ### Data flow for a single dictation
 
@@ -103,7 +106,7 @@ Everything OpenVoiceFlow knows about you lives in one of the rows below.
                                   (no call)      (local)         (cloud, BYO key)
                                                      │
                                                      ▼
-                                          cleaned text  ──►  paste at cursor
+                                          cleaned text  ──►  paste in destination app
 ```
 
 With local speech selected and cleanup off or local, no byte of your dictation crosses the machine boundary. Baseline network egress consists of the Sparkle update check and, while the privacy toggle remains on, the anonymous aggregate usage summary described in §7. Explicitly choosing Whistle (Beta) also downloads its executable and weights once; the model-download request contains no dictation audio or transcript. The Whistle CLI runs without network permission.
@@ -129,7 +132,7 @@ The third parties your install can talk to:
 - **Automatic crash reports** go to `openvoiceflow.com/api/analytics/crash`. Builds through 0.8.5 have no reporter. Starting with 0.8.6, **Send crash reports automatically** defaults to on for new installs and upgrades. Turn it off under Settings → Privacy + Updates. This cancels pending uploads and skips crashes from disabled periods, even after you turn it back on.
 - After launch and every 15 minutes while running, the app checks recent OpenVoiceFlow and LocalSpeech `.ips` files in your user DiagnosticReports folder. Only fatal reports from the current enabled period, at most seven days old, qualify. If macOS has no accessible report, nothing is sent. Offline submissions can retry during this period.
 - A summary contains the app or helper name, available software versions, binary build UUID, exception and signal categories, subsystem, up to 12 relative code offsets and a hash of a random per-crash ID for duplicate prevention. The server records receipt time. These records have no installation ID or leaderboard link. The daily cleanup removes records older than 30 days. The setting and recent delivery receipts live in local app preferences. Turning it off leaves Apple's reports on your Mac and does not retract summaries already sent.
-- **OpenVoiceFlow's usage and leaderboard API** (`openvoiceflow.com/api/...`) — **only if** "Share anonymous usage & leaderboard rank" is on (Settings ▸ Privacy, on by default since v0.5.7). Receives a device ID, a display name you choose, and aggregate counters — see §7 for the exact fields and how to turn it off.
+- **OpenVoiceFlow's usage and leaderboard API** (`openvoiceflow.com/api/...`) — **only if** "Share anonymous usage & leaderboard rank" is on (Settings ▸ Privacy + Updates, on by default since v0.5.7). Receives a device ID, a display name you choose, and aggregate counters — see §7 for the exact fields and how to turn it off.
 
 Both cloud dictation and cleanup are **Off by default**. If you select a cloud cleanup provider, it receives the transcript and applicable context separately from the speech engine. The aggregate usage summary never contains dictated content.
 
@@ -143,19 +146,21 @@ OpenVoiceFlow asks macOS for these privileges. You grant them in **System Settin
 - **Accessibility** — to send ⌘V and, when field verification is enabled, check focused-field metadata. Optional VS Code preparation uses this existing permission; it grants no new permission. Preparation reads only app identity and requests VS Code's accessibility tree, not screen or field contents.
 - **Input Monitoring** — to detect the global push-to-talk hotkey in every app.
 
-**Prepare VS Code accessibility** is an explicit opt-in, off for new and existing installs unless you enable it in Settings. It runs only while **Paste automatically** is also on and Accessibility permission is already granted. It requests preparation only for the frontmost stable VS Code app (`com.microsoft.VSCode`), at most once per process during an OpenVoiceFlow session. It adds no field-content or clipboard reads. VS Code may expose its accessibility tree to assistive software and use more resources until VS Code exits. Turning either setting off cancels queued preparation; an already-committed request may finish. OpenVoiceFlow never turns the tree off, because other assistive software may rely on it. Preparation only helps when field verification is enabled. It leaves the selected paste mode unchanged.
+**Prepare VS Code accessibility** is an explicit opt-in, off for new and existing installs unless you enable it under **Settings → Paste & Clipboard → Advanced paste options**. It runs only while **Paste automatically** is also on and Accessibility permission is already granted. It requests preparation only for the frontmost stable VS Code app (`com.microsoft.VSCode`), at most once per process during an OpenVoiceFlow session. It adds no field-content or clipboard reads. VS Code may expose its accessibility tree to assistive software and use more resources until VS Code exits. Turning either setting off cancels queued preparation; an already-committed request may finish. OpenVoiceFlow never turns the tree off, because other assistive software may rely on it. Preparation only helps with **Original field only**. It leaves the selected paste mode unchanged.
 
 ---
 
 ## 5. Defaults you can change
 
-Every privacy-relevant default is a toggle in the app's menu-bar settings. There is no CLI to configure.
+You can change these defaults in the app.
 
 | Setting | Default | What it controls |
 |---|---|---|
 | **Speech engine** | **On this Mac** | Fresh installs preselect Parakeet V3 for supported languages on Apple silicon with at least 6 GB free. Otherwise setup suggests Whisper Turbo or Small. You can also select full Large v3, Qwen, Tara or Whistle (Beta) on compatible Macs. Switching back to WhisperKit remains available. |
 | **Cleanup backend** | **Off** | Whether — and how — your transcript is cleaned up. Off = raw local transcript; Ollama = local model; OpenRouter (or OpenAI / Anthropic / Groq) = cloud cleanup with your key. |
 | **Auto-learn** | **off** | Reads the focused text field briefly post-paste to learn corrections. |
+| **Paste automatically** | **on** | Sends ⌘V in the original app when your dictation is ready. |
+| **Paste into** | **Current field** | The current field can include password fields. Choose **Original field only** to require the same verified editable field. |
 | **Paste last dictation** | **off** | Registers the selected shortcut while listening. It sends the latest session result with temporary clipboard use. The previous clipboard is restored when possible. |
 | **Copy finished dictation to clipboard** | **off** | Turn this on to leave the final dictation on the clipboard. When off, a missing or unverified field does not trigger automatic Copy. Use History for manual Copy. |
 | **OpenRouter speech** | **off** | Enable separately with your own OpenRouter key to send the full recording after release. |
@@ -184,7 +189,7 @@ Anything you've already sent to OpenRouter lives by that provider's retention po
 
 ## 7. App analytics & the website
 
-**In-app usage summary & leaderboard (since v0.5.7).** With "Share anonymous usage & leaderboard rank" on in Settings ▸ Privacy — **on by default** — the app periodically sends:
+**In-app usage summary & leaderboard (since v0.5.7).** With "Share anonymous usage & leaderboard rank" on in Settings ▸ Privacy + Updates — **on by default** — the app periodically sends:
 
 - A random device ID generated for this installation, and a display name you choose (shown to other users on the leaderboard). There is no account: installations remain separate even when they use the same nickname, so three computers produce three independent leaderboard rows.
 - Aggregate counters: total words dictated, total time back, streak, and which features are on (cleanup enabled, snippet/dictionary counts, whether you've completed Know Me) — counts only, never content.

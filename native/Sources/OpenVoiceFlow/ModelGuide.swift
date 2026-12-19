@@ -13,61 +13,37 @@ struct ModelGuide: View {
         selected.codes?.map(LocalModel.displayName).sorted() ?? whisperLanguages.map(\.1).sorted()
     }
 
+    // The preview and language rows already cover these capabilities.
+    private var recommendation: String {
+        switch selected {
+        case .parakeet: return "Recommended for fast dictation in English. Choose Whisper for Hindi or Hinglish."
+        case .turbo: return "A good choice for switching languages, including Hindi and Hinglish."
+        default: return selected.guidance
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Compare local speech models").font(.title2.bold())
-            Text("Compare languages before downloading. Models run on your Mac after setup.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text("Compare speech engines").font(.title2.bold())
+                Spacer()
+                Label("On this Mac", systemImage: "laptopcomputer")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             HStack(alignment: .top, spacing: 16) {
-                VStack(spacing: 2) {
-                    ForEach(LocalModel.allCases) { option in
-                        Button {
-                            selected = option
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(option.name).fontWeight(.medium)
-                                    Text(option.size).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if option.id == active {
-                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                                        .accessibilityLabel("Current model")
-                                }
-                            }
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.accentColor.opacity(option == selected ? 0.16 : 0)))
-                            .contentShape(Rectangle())
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(LocalModel.allCases) { option in
+                            modelRow(option)
                         }
-                        .buttonStyle(.plain)
-                        .help(option.guidance + " " + option.languages)
-                        .accessibilityAddTraits(option == selected ? .isSelected : [])
                     }
-                }.frame(width: 218)
+                }.frame(width: 252)
                 Divider()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(selected.name).font(.headline)
-                        Text(selected.guidance).fixedSize(horizontal: false, vertical: true)
-                        if selected.usesMLX {
-                            Label("Apple silicon · Text appears after release", systemImage: "cpu")
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                        Divider()
-                        Text(selected.languages).fontWeight(.semibold)
-                        Text(names.joined(separator: ", ")).lineSpacing(3).textSelection(.enabled)
-                        if selected.usesMLX {
-                            Text("Downloads model files from Hugging Face once. No API key needed.")
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                        if !selected.available {
-                            Text("Requires an Apple silicon Mac and the complete app download.").foregroundStyle(.secondary)
-                        } else if !selected.supports(language) {
-                            Text("Your language is \(LocalModel.displayName(language)). Choose a supported language in Settings first.")
-                                .foregroundStyle(.secondary)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 8)
+                    modelDetails
                 }
+                // Start each comparison at its summary with the language list folded.
+                .id(selected)
             }.frame(height: 418)
             Divider()
             HStack {
@@ -83,5 +59,71 @@ struct ModelGuide: View {
             }
         }
         .padding(22).frame(width: 656)
+    }
+
+    private func modelRow(_ option: LocalModel) -> some View {
+        Button {
+            selected = option
+        } label: {
+            HStack(spacing: 8) {
+                LocalModelIcon(model: option)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.name).fontWeight(.medium)
+                    Text(option.size).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if option.id == active {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        .accessibilityLabel("Current model")
+                }
+            }
+            .padding(.horizontal, 9).padding(.vertical, 6)
+            .background(Color.accentColor.opacity(option == selected ? 0.14 : 0),
+                        in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(option.guidance + " " + option.languages)
+        .accessibilityAddTraits(option == selected ? .isSelected : [])
+    }
+
+    private var modelDetails: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                LocalModelIcon(model: selected, size: 38)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(selected.name).font(.headline)
+                    Text(selected.showsLivePreview ? "Supports live previews" : "Text appears after release")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            Text(recommendation).fixedSize(horizontal: false, vertical: true)
+            if selected.usesMLX && selected.available {
+                Label("Apple silicon", systemImage: "cpu")
+                    .font(.callout).foregroundStyle(.secondary)
+                Label("One download from Hugging Face. No API key needed.", systemImage: "arrow.down.circle")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if !selected.available {
+                Label("Requires an Apple silicon Mac and the complete app download.", systemImage: "exclamationmark.triangle")
+            } else if !selected.supports(language) {
+                Label("Your language is \(LocalModel.displayName(language)). Choose a supported language in Settings first.",
+                      systemImage: "exclamationmark.triangle")
+            }
+            Divider()
+            DisclosureGroup {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 125), alignment: .leading)],
+                          alignment: .leading, spacing: 6) {
+                    ForEach(names, id: \.self) { name in
+                        Text(name)
+                    }
+                }
+                .font(.callout).textSelection(.enabled).padding(.top, 8)
+            } label: {
+                Text(selected.languages).fontWeight(.medium)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, 8).padding(.vertical, 5)
     }
 }

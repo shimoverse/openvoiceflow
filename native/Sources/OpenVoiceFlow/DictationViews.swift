@@ -49,7 +49,7 @@ struct CorrectionSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Local corrections").font(.headline)
-            Text("Save a correction here or when editing History. These rules apply on this Mac even with AI cleanup off.")
+            Text("These corrections work on this Mac even with AI cleanup off.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 TextField("Heard as", text: $heard)
@@ -76,35 +76,55 @@ struct CorrectionSettings: View {
 
 struct PerformanceCard: View {
     @ObservedObject var tools: DictationTools
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        VStack(alignment:.leading,spacing:10) {
+        let dark = scheme == .dark
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Dictation performance").font(.headline)
+                Label("Dictation performance", systemImage: "gauge.with.dots.needle.50percent")
+                    .font(.headline)
                 Spacer()
                 Text("This session").font(.caption).foregroundStyle(.secondary)
             }
             if let last = tools.metrics.last {
                 let waits = tools.metrics.map(\.waitMS).sorted()
                 let cost = tools.metrics.reduce(0.0) { $0 + $1.cost }
-                HStack(spacing:22) {
-                    stat("Last result", "\(last.waitMS) ms")
-                    stat("Median wait", "\(waits[waits.count / 2]) ms")
+                HStack(spacing: 24) {
+                    stat("Last wait", "\(last.waitMS) ms")
+                    if waits.count > 1 {
+                        stat("Median wait", "\(waits[waits.count / 2]) ms")
+                    }
                     stat("Last pace", "\(last.wpm) wpm")
-                    stat("Est. speech cost", String(format:"$%.4f",cost))
+                    if cost > 0 {
+                        stat("Est. speech cost", String(format: "$%.4f", cost))
+                    }
                 }
-                Text("\(last.provider)  ·  Speech \(last.speechMS) ms  ·  Cleanup \(max(0,last.waitMS-last.speechMS)) ms")
-                    .font(.callout)
-                Text("Release to text ready, before paste. Last \(waits.count) results. Speech estimates use $0.18/hour for successful Muse requests. Cleanup, retries and failed requests may have separate charges.")
-                    .font(.caption).foregroundStyle(.secondary)
+                DisclosureGroup("Time from release to text ready, before paste") {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("\(last.provider)  ·  Speech \(last.speechMS) ms  ·  Cleanup \(max(0, last.waitMS - last.speechMS)) ms")
+                        if waits.count > 1 {
+                            Text("Median of the last \(waits.count) results. Private dictations are excluded.")
+                        }
+                        if cost > 0 {
+                            Text("Speech estimates use $0.18/hour for successful Muse requests. Cleanup, retries and failed requests may have separate charges.")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                }
+                .font(.callout).foregroundStyle(.secondary)
             } else {
-                Text("Dictate to see how long speech recognition and cleanup take. Private dictations are excluded.")
+                Text("Dictate to see your wait time and pace. Private dictations are excluded.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-        }.padding(18).frame(maxWidth:.infinity,alignment:.leading)
-            .background(.quaternary,in:RoundedRectangle(cornerRadius:14))
+        }
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        .background(dark ? DT.cardDark : DT.cardLight, in: RoundedRectangle(cornerRadius: DT.rCard))
+        .overlay(RoundedRectangle(cornerRadius: DT.rCard).strokeBorder(Color.primary.opacity(0.08)))
     }
-    private func stat(_ title:String, _ value:String) -> some View {
-        VStack(alignment:.leading,spacing:4) {
+
+    private func stat(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.title3.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
         }

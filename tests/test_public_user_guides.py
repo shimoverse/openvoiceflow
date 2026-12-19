@@ -67,7 +67,8 @@ def test_guides_pin_released_source_and_state_network_privacy_boundary():
     # Backend default + downgrade privacy are executable native contracts in
     # settings_downgrade_contract.py (CI), not a stored-property spelling check.
     assert "var shareAnalytics: Bool = true" in settings
-    assert "Rewrite provider (explicit choice)" in ui
+    assert 'settingsRow("Rewrite provider")' in ui
+    assert "No text goes to a rewrite provider." in ui
     assert "controller.chooseBackend(b)" in ui
     assert 'baseURL = "http://localhost:11434"' in cleanup
     assert "snippet" in cleanup and "context" in cleanup

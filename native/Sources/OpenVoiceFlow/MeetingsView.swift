@@ -262,14 +262,6 @@ struct MeetingsView: View {
                 }
                 .padding(.horizontal, 8)
             }
-            if store.meetings.isEmpty {
-                Text("Nothing here yet. Record a conversation or import an audio file.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(18)
-                Spacer()
-            }
             Divider().padding(.horizontal, 16)
             Label("Stored locally on this Mac · no uploads", systemImage: "lock.shield")
                 .font(.system(size: 10))
@@ -300,9 +292,9 @@ struct MeetingsView: View {
             Image(systemName: "waveform.path")
                 .font(.system(size: 38, weight: .ultraLight))
                 .foregroundStyle(accent)
-            Text("Every conversation, in one place")
+            Text(store.meetings.isEmpty ? "No meetings yet" : "Select a meeting")
                 .font(.system(size: 20, weight: .medium, design: .rounded))
-            Text("Select a meeting to review the essentials, follow up, or listen again.")
+            Text(store.meetings.isEmpty ? "Record a meeting or import audio to get started." : "Review notes, follow up or listen again.")
                 .font(.system(size: 13))
                 .foregroundStyle(secondary)
                 .multilineTextAlignment(.center)

@@ -4,10 +4,8 @@ import SwiftUI
 
 /// The dashboard window — design phase 03 (design sources in git history).
 ///
-/// Fixed 212 pt sidebar (text + selection tint, no icons — by design) and a
-/// flexible content pane. Data-backed panes render the designed empty states
-/// until their stores exist; stats celebrate outcomes (words, time back),
-/// never engagement.
+/// A fixed sidebar and a flexible content pane. Stats celebrate outcomes
+/// (words and time back) rather than engagement.
 struct DashboardView: View {
     @ObservedObject var controller: AppController
     // Observe the stores directly so pane edits refresh live.
@@ -25,6 +23,7 @@ struct DashboardView: View {
     @ObservedObject private var crashReports = CrashReporter.shared
     @State private var pane: Pane = .home
     @State private var personalizeTab: PersonalizeTab = .dictionary
+    @State private var settingsTab: SettingsTab = .dictation
     @State private var guide: LocalModel?
     @State private var showInterview = false
     @State private var showFeedback = false
@@ -40,6 +39,7 @@ struct DashboardView: View {
     @State private var cloudModelDraft = ""
     @FocusState private var apiKeyFocused: Bool
     @AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = DestinationAccess.cursorPasteDefault
+    @State private var expandedFirstWords = false
     @State private var showDeleteHistory = false
     @State private var searchHistory = ""
     @State private var favoritesOnly = false
@@ -93,9 +93,18 @@ struct DashboardView: View {
         /// this single pane.
         case personalize = "Personalize"
         case settings = "Settings"
-        /// Not in the main sidebar loop — it gets its own row below Feedback,
-        /// same treatment as the Feedback button itself.
         case leaderboard = "Leaderboard"
+
+        var symbol: String {
+            switch self {
+            case .home: return "house.fill"
+            case .history: return "clock.arrow.circlepath"
+            case .meetings: return "person.2.fill"
+            case .personalize: return "slider.horizontal.3"
+            case .settings: return "gearshape.fill"
+            case .leaderboard: return "trophy.fill"
+            }
+        }
     }
 
     /// The destinations merged into the Personalize pane.
@@ -106,6 +115,15 @@ struct DashboardView: View {
         case knowMe = "Know Me"
 
         var id: String { rawValue }
+
+        var symbol: String {
+            switch self {
+            case .dictionary: return "book.closed"
+            case .snippets: return "text.quote"
+            case .styles: return "paintbrush"
+            case .knowMe: return "person.crop.circle"
+            }
+        }
 
         var caption: String {
             switch self {
@@ -124,6 +142,9 @@ struct DashboardView: View {
     private var hair: Color { dark ? .white.opacity(0.09) : .black.opacity(0.08) }
     private var fill: Color { dark ? .white.opacity(0.06) : .black.opacity(0.05) }
     private var accent: Color { DT.emberWave }
+    private var linkInk: Color { dark ? DT.emberDark : DT.emberLight }
+    private var blueInk: Color { dark ? Color(hex: 0x8EBAEC) : Color(hex: 0x456A95) }
+    private var violetInk: Color { dark ? Color(hex: 0xCFA8EB) : Color(hex: 0x795998) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -186,6 +207,7 @@ struct DashboardView: View {
             controller.showModelGuide = false
             showParakeetOffer = false
             showNews = false
+            settingsTab = .speech
             pane = .settings
             guide = LocalModel(rawValue: controller.settings.whisperModel) ?? .turbo
         }
@@ -311,6 +333,7 @@ struct DashboardView: View {
         showParakeetOffer = false
         discovery.markRead(.parakeet)
         controller.recordDiscovery(.offerAccepted)
+        settingsTab = .speech
         pane = .settings
         discoveryTarget = .parakeet
         controller.modelPreparation.choose(LocalModel.parakeet.id, controller: controller, fromOffer: true)
@@ -336,10 +359,12 @@ struct DashboardView: View {
             discoveryTarget = nil
         case .compare, .parakeet:
             controller.recordDiscovery(.modelsOpened)
+            settingsTab = .speech
             pane = .settings
             discoveryTarget = .compare
         case .paste:
             controller.recordDiscovery(.pasteOpened)
+            settingsTab = .paste
             pane = .settings
             discoveryTarget = .paste
         case .dictionary:
@@ -355,7 +380,27 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: sidebar (212 pt, dot + label rows)
+    // MARK: sidebar
+
+    private func sidebarTint(_ item: Pane) -> Color {
+        switch item {
+        case .home, .leaderboard: return linkInk
+        case .history: return blueInk
+        case .meetings: return dark ? DT.moss : DT.mossLight
+        case .personalize: return violetInk
+        case .settings: return ink2
+        }
+    }
+
+    private func sidebarTip(_ item: Pane) -> String? {
+        if item == .personalize, dictionary.entries.isEmpty, discovery.isUnread(.dictionary) {
+            return "Add names and tricky spellings to your Dictionary. See the bell for tips."
+        }
+        if item == .settings, controller.pasteShortcut == .off, discovery.isUnread(.paste) {
+            return "Choose a shortcut for Paste last dictation. See the bell for tips."
+        }
+        return nil
+    }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -368,97 +413,29 @@ struct DashboardView: View {
             .padding(.bottom, 14)
             .padding(.top, 34)  // room for traffic lights
 
-            ForEach(Pane.allCases.filter { $0 != .leaderboard }, id: \.self) { item in
-                Button { pane = item } label: {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(pane == item ? accent : .clear)
-                            .frame(width: 6, height: 6)
-                        Text(item.rawValue)
-                            .font(.system(size: 13, weight: pane == item ? .semibold : .regular))
-                            .foregroundStyle(ink)
-                        Spacer()
-                        if item == .personalize, dictionary.entries.isEmpty, discovery.isUnread(.dictionary) {
-                            Image(systemName: "lightbulb")
-                                .foregroundStyle(ink2)
-                                .help("Add names and tricky spellings to your Dictionary. See the bell for tips.")
-                        }
-                        if item == .settings, controller.pasteShortcut == .off, discovery.isUnread(.paste) {
-                            Image(systemName: "lightbulb")
-                                .foregroundStyle(ink2)
-                                .help("Choose a shortcut for Paste last dictation. See the bell for tips.")
-                        }
-                    }
-                    .padding(.vertical, 7)
-                    .padding(.horizontal, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(pane == item
-                                  ? (dark ? DT.emberDark.opacity(0.14) : DT.emberLight.opacity(0.10))
-                                  : .clear)
-                    )
+            ForEach(Pane.allCases, id: \.self) { item in
+                SidebarRow(title: item.rawValue, symbol: item.symbol, tint: sidebarTint(item),
+                           selected: pane == item, tip: sidebarTip(item)) {
+                    pane = item
                 }
-                .buttonStyle(.plain)
             }
 
-            Button {
+            Divider().padding(.horizontal, 10).padding(.vertical, 8)
+            SidebarRow(title: "Feedback", symbol: "bubble.left.and.bubble.right", tint: violetInk) {
                 usageCounters.record(.feedbackOpened)
                 showFeedback = true
-            } label: {
-                HStack(spacing: 8) {
-                    Circle().fill(.clear).frame(width: 6, height: 6)
-                    Text("Feedback")
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(ink)
-                    Spacer()
-                }
-                .padding(.vertical, 7)
-                .padding(.horizontal, 10)
             }
-            .buttonStyle(.plain)
             .sheet(isPresented: $showFeedback) {
                 FeedbackView(controller: controller, onDismiss: { showFeedback = false })
             }
 
-            Button {
+            SidebarRow(title: "Share", symbol: "square.and.arrow.up", tint: blueInk) {
                 usageCounters.record(.shareOpened)
                 showShare = true
-            } label: {
-                HStack(spacing: 8) {
-                    Circle().fill(.clear).frame(width: 6, height: 6)
-                    Text("Share")
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(ink)
-                    Spacer()
-                }
-                .padding(.vertical, 7)
-                .padding(.horizontal, 10)
             }
-            .buttonStyle(.plain)
             .sheet(isPresented: $showShare) {
                 ShareView(controller: controller, onDismiss: { showShare = false })
             }
-
-            Button { pane = .leaderboard } label: {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(pane == .leaderboard ? accent : .clear)
-                        .frame(width: 6, height: 6)
-                    Text("Leaderboard")
-                        .font(.system(size: 13, weight: pane == .leaderboard ? .semibold : .regular))
-                        .foregroundStyle(ink)
-                    Spacer()
-                }
-                .padding(.vertical, 7)
-                .padding(.horizontal, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(pane == .leaderboard
-                              ? (dark ? DT.emberDark.opacity(0.14) : DT.emberLight.opacity(0.10))
-                              : .clear)
-                )
-            }
-            .buttonStyle(.plain)
 
             Spacer()
 
@@ -631,17 +608,17 @@ struct DashboardView: View {
 
     private var localStorageWarning: String? {
         if history.historyWriteFailed || history.historyLoadFailed {
-            return "History couldn't be safely loaded or saved. Original files were kept; new takes may need recovery. Open Settings › Privacy › Reveal in Finder and don't delete the files."
+            return "History couldn't be safely loaded or saved. Original files were kept; new takes may need recovery. Open Settings › Privacy + Updates › Reveal in Finder and don't delete the files."
         }
         if controller.settings.settingsLoadFailed {
-            return "Preferences couldn't be read. Sharing is off and changes won't save until the local file is recovered. Keep the files in Settings › Privacy › Reveal in Finder."
+            return "Preferences couldn't be read. Sharing is off and changes won't save until the local file is recovered. Keep the files in Settings › Privacy + Updates › Reveal in Finder."
         }
         if analyticsIdentity.storageFailed || usageCounters.storageFailed {
-            return "Leaderboard identity or usage counters couldn't be saved. Sharing is paused; keep the original files in Settings › Privacy › Reveal in Finder."
+            return "Leaderboard identity or usage counters couldn't be saved. Sharing is paused; keep the original files in Settings › Privacy + Updates › Reveal in Finder."
         }
         if history.storageFailed || profileStore.storageFailed || dictionary.storageFailed
             || snippets.storageFailed || styleStore.storageFailed {
-            return "Some local data couldn't be read or saved. Usage totals or personalization may be incomplete; changes to affected files won't save. Keep the files in Settings › Privacy › Reveal in Finder."
+            return "Some local data couldn't be read or saved. Usage totals or personalization may be incomplete; changes to affected files won't save. Keep the files in Settings › Privacy + Updates › Reveal in Finder."
         }
         return nil
     }
@@ -669,10 +646,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Your menu bar is full, so macOS is hiding the waveform.")
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(ink)
-                Text("Dictation still works — the hotkey doesn't need the icon. To see it "
-                     + "again, hold ⌘ and drag other icons off the bar, or drag ours toward "
-                     + "the clock: rightmost icons are the last macOS hides. Apps can't "
-                     + "set their own priority; where you drop it is where it stays.")
+                Text("Your shortcut still works. Hold ⌘ and drag menu bar icons to make room for the waveform.")
                     .font(.system(size: 12)).foregroundStyle(ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -710,14 +684,14 @@ struct DashboardView: View {
 
             Rectangle().fill(hair).frame(height: 1)
             HStack(spacing: 16) {
-                footnote("\(history.totalWords.grouped) words")
+                footnote(history.totalWords == 1 ? "1 word" : "\(history.totalWords.grouped) words")
                 footnoteDot
-                footnote("\(history.entries.count.grouped) takes")
+                footnote(history.entries.count == 1 ? "1 take" : "\(history.entries.count.grouped) takes")
                 if history.streak > 0 {
                     footnoteDot
                     // Demoted on purpose: a streak card creates an obligation,
                     // and as a footnote it cannot visibly break.
-                    footnote("\(history.streak.grouped) days running")
+                    footnote(history.streak == 1 ? "1 day running" : "\(history.streak.grouped) days running")
                 }
             }
             .padding(.top, 15)
@@ -777,17 +751,31 @@ struct DashboardView: View {
             // Moss, the one non-ember accent on the pane.
             eyebrow("YOUR FIRST WORDS", color: dark ? DT.moss : DT.mossLight)
             if let first = history.firstEntry {
-                Text(first.text)
+                let words = Text(first.text)
                     .font(.system(size: 15, weight: .medium))
-                    .lineSpacing(7.5)  // line-height 1.5
+                    .lineSpacing(5)
                     .foregroundStyle(ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                if expandedFirstWords {
+                    words.fixedSize(horizontal: false, vertical: true).padding(.top, 12)
+                    Button("Show less") { expandedFirstWords = false }
+                        .buttonStyle(.plain).foregroundStyle(linkInk).padding(.top, 6)
+                } else {
+                    ViewThatFits(in: .vertical) {
+                        words.fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 6) {
+                            words.lineLimit(4)
+                            Button("Show more") { expandedFirstWords = true }
+                                .buttonStyle(.plain).foregroundStyle(linkInk)
+                        }
+                    }
+                    .frame(maxHeight: 130, alignment: .topLeading)
                     .padding(.top, 12)
+                }
                 Spacer()
                 Text("\(Self.stamp(first.timestamp)) · in \(first.app)")
                     .font(.system(size: 11.5)).foregroundStyle(ink3)
             } else {
-                Text("Your first dictation lands here — and stays.")
+                Text("Your first saved dictation will appear here.")
                     .font(.system(size: 13)).foregroundStyle(ink2)
                     .padding(.top, 12)
                 Spacer()
@@ -862,7 +850,7 @@ struct DashboardView: View {
                 Spacer()
                 Button("See all") { pane = .history }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11.5)).foregroundStyle(DT.emberLight)
+                    .font(.system(size: 11.5)).foregroundStyle(linkInk)
             }
             if history.historyLoadFailed || history.historyWriteFailed || history.storageFailed {
                 historyWarning.padding(.top, 12)
@@ -946,7 +934,7 @@ struct DashboardView: View {
                     VStack(spacing: 4) {
                         Text("\(value)")
                             .font(.system(size: 10.5, weight: today ? .semibold : .regular))
-                            .foregroundStyle(today ? DT.emberDark : ink3)
+                            .foregroundStyle(today ? linkInk : ink3)
                         UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 2,
                                                bottomTrailingRadius: 2, topTrailingRadius: 6)
                             .fill(today ? DT.emberWave : (dark ? .white.opacity(0.13) : .black.opacity(0.12)))
@@ -1000,10 +988,10 @@ struct DashboardView: View {
 
     private var historyWarning: some View {
         Text(history.historyWriteFailed
-             ? "History needs attention. New takes may not be saved. Open Settings › Privacy › Reveal in Finder; do not delete the history files."
+             ? "History needs attention. New takes may not be saved. Open Settings › Privacy + Updates › Reveal in Finder; do not delete the history files."
              : history.historyLoadFailed
-                ? "History couldn't be fully loaded. Existing files were left untouched; new takes are saved separately. Open Settings › Privacy › Reveal in Finder."
-                : "Usage totals or first words couldn't be loaded. The original files were kept; totals may be incomplete. Open Settings › Privacy › Reveal in Finder.")
+                ? "History couldn't be fully loaded. Existing files were left untouched; new takes are saved separately. Open Settings › Privacy + Updates › Reveal in Finder."
+                : "Usage totals or first words couldn't be loaded. The original files were kept; totals may be incomplete. Open Settings › Privacy + Updates › Reveal in Finder.")
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(DT.destructive)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1067,7 +1055,7 @@ struct DashboardView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Raw audio is discarded after transcription. Delete everything from Settings › Privacy.")
+                Text("Raw audio is discarded after transcription. Delete everything from Settings › Privacy + Updates.")
                     .font(.system(size: 11)).foregroundStyle(ink2).padding(.top, 6)
             }
         }
@@ -1098,9 +1086,9 @@ struct DashboardView: View {
             if !controller.settings.shareAnalytics {
                 emptyPanel(
                     title: "Sharing is off",
-                    body: "Turn on \u{201C}Share anonymous usage & leaderboard rank\u{201D} in Settings ▸ Privacy to join.",
+                    body: "Turn on \u{201C}Share anonymous usage & leaderboard rank\u{201D} in Settings ▸ Privacy + Updates to join.",
                     button: "Open Settings",
-                    action: { pane = .settings }
+                    action: { settingsTab = .privacy; pane = .settings }
                 )
             } else if (isRefreshingLeaderboard || analyticsClient.isLoadingLeaderboard)
                         && analyticsClient.leaderboard == nil {
@@ -1218,9 +1206,12 @@ struct DashboardView: View {
         HStack(spacing: 4) {
             ForEach(PersonalizeTab.allCases) { tab in
                 Button {
-                    withAnimation(DT.snap) { personalizeTab = tab }
+                    withAnimation(reduceMotion ? nil : DT.snap) { personalizeTab = tab }
                 } label: {
                     HStack(spacing: 6) {
+                        Image(systemName: tab.symbol)
+                            .foregroundStyle(personalizeTab == tab ? violetInk : ink2)
+                            .accessibilityHidden(true)
                         Text(tab.rawValue)
                             .font(.system(size: 12.5, weight: personalizeTab == tab ? .semibold : .regular))
                             .foregroundStyle(personalizeTab == tab ? ink : ink2)
@@ -1228,7 +1219,7 @@ struct DashboardView: View {
                             .font(.system(size: 10.5, weight: .bold))
                             .foregroundStyle(personalizeTab == tab ? .white : ink2)
                             .padding(.horizontal, 5.5).padding(.vertical, 1.5)
-                            .background(Capsule().fill(personalizeTab == tab ? DT.emberWave : fill))
+                            .background(Capsule().fill(personalizeTab == tab ? DT.emberLight : fill))
                     }
                     .padding(.vertical, 7).padding(.horizontal, 12)
                     .background(
@@ -1237,6 +1228,7 @@ struct DashboardView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(personalizeTab == tab ? .isSelected : [])
             }
             Spacer()
         }
@@ -1276,8 +1268,8 @@ struct DashboardView: View {
             usageCounters.record(.dictionaryEntryAdded)
         }
         if dictionary.entries.isEmpty {
-            emptyPanel(title: "No corrections yet",
-                       body: "Add a word above, or run the Know-Me interview to seed names and jargon automatically.",
+            emptyPanel(title: "No dictionary words yet",
+                       body: "Add a name or term you want cleanup to recognize.",
                        button: nil)
         } else {
             ForEach(dictionary.entries) { entry in
@@ -1310,7 +1302,7 @@ struct DashboardView: View {
         } else {
             ForEach(snippets.snippets) { snip in
                 HStack(alignment: .top, spacing: 12) {
-                    Text(snip.trigger).font(.system(size: 11, weight: .bold)).foregroundStyle(DT.emberLight)
+                    Text(snip.trigger).font(.system(size: 11, weight: .bold)).foregroundStyle(linkInk)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(RoundedRectangle(cornerRadius: 6).fill(fill))
                     Text(snip.expansion).font(.system(size: 12.5)).foregroundStyle(ink)
@@ -1386,7 +1378,7 @@ struct DashboardView: View {
                         }
                         .padding(.top, 4)
                     } else {
-                        Text("Run the interview and cleanup learns your name, your team's jargon, and how you like to sound.")
+                        Text("Add names, terms and tone preferences for cleanup.")
                             .font(.system(size: 12.5)).foregroundStyle(ink2)
                         Button("Run interview (2 min)") {
                             usageCounters.record(.knowMeInterviewStarted)
@@ -1401,15 +1393,18 @@ struct DashboardView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hair))
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("What it does").font(.system(size: 13, weight: .bold)).foregroundStyle(ink)
-                    Text("YOU SAID").font(.system(size: 11)).foregroundStyle(ink2)
-                    Text("\"um yeah so tell priya we should ship the hud thing on friday i think\"")
-                        .font(.system(size: 12.5)).italic().foregroundStyle(ink2)
-                    Text("IT TYPES").font(.system(size: 11)).foregroundStyle(ink2)
-                    Text("Priya — let's ship the HUD on Friday.")
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(ink)
-                    Text("The profile is a local prompt fragment. It never syncs, and \"None\" backend ignores it entirely.")
-                        .font(.system(size: 11)).foregroundStyle(ink2)
+                    Label("How your profile is used", systemImage: "person.text.rectangle")
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(ink)
+                    Text("Saved on this Mac. If you use cloud cleanup, your provider receives profile details with your text.")
+                        .font(.system(size: 12.5)).foregroundStyle(ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    DisclosureGroup("See an example") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("“um tell priya we should ship the hud on friday”").italic().foregroundStyle(ink2)
+                            Text("Priya, let’s ship the HUD on Friday.").fontWeight(.medium).foregroundStyle(ink)
+                        }
+                        .font(.system(size: 12.5)).padding(.top, 6)
+                    }
                 }
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1467,25 +1462,70 @@ struct DashboardView: View {
         ("ur", "Urdu"), ("uz", "Uzbek"), ("vi", "Vietnamese"), ("cy", "Welsh"),
         ("yi", "Yiddish"), ("yo", "Yoruba"),
     ]
-    /// Cleanup providers offered when cleanup is on (excludes `.none`).
+    /// Cleanup options, including raw dictation.
     static let cleanupProviders: [Backend] = [.none, .onDevice, .anthropic, .openai, .groq, .openrouter, .ollama]
+
+    private enum SettingsTab: String, CaseIterable {
+        case dictation = "Dictation"
+        case paste = "Paste & Clipboard"
+        case speech = "Speech"
+        case cleanup = "AI Cleanup"
+        case privacy = "Privacy + Updates"
+    }
 
     private var settingsPane: some View {
         VStack(alignment: .leading, spacing: 16) {
             paneTitle("Settings")
+            Picker("Settings section", selection: $settingsTab) {
+                ForEach(SettingsTab.allCases, id: \.self) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel("Settings section")
+
             if let warning = localStorageWarning { storageBanner(warning) }
+            switch settingsTab {
+            case .dictation: dictationSettings
+            case .paste: pasteCard
+            case .speech: speechSettings
+            case .cleanup: cleanupCard
+            case .privacy: privacySettings
+            }
+        }
+        .frame(maxWidth: 680, alignment: .leading)
+        .onAppear {
+            reloadAPIKeyDraft()
+            cloudModelDraft = controller.settings.cleanupModelOverride
+            permissionWatch = Permission.watch { statuses in
+                permissionStatus = statuses
+                // A revoked permission is also why the key listener would be
+                // down, so the moment the user grants it back, come back to
+                // life rather than waiting for a relaunch.
+                if !controller.isListening && !controller.isPaused {
+                    _ = controller.startListening()
+                }
+            }
+        }
+        .onDisappear {
+            permissionWatch?.cancel()
+            permissionWatch = nil
+        }
+    }
 
+    private var dictationSettings: some View {
+        VStack(alignment: .leading, spacing: 16) {
             permissionsCard
-
             settingsCard("DICTATION") {
                 settingsRow("Hotkey") {
-                    Picker("", selection: hotkeyBinding) {
+                    Picker("Hotkey", selection: hotkeyBinding) {
                         ForEach(Hotkey.allCases, id: \.self) { key in Text(key.displayName).tag(key) }
                     }
                     .labelsHidden().pickerStyle(.menu).frame(width: 190)
                 }
                 settingsRow("Max take length") {
-                    Picker("", selection: bind(\.maxRecordingSeconds)) {
+                    Picker("Max take length", selection: bind(\.maxRecordingSeconds)) {
                         Text("1 minute").tag(60.0)
                         Text("2 minutes").tag(120.0)
                         Text("5 minutes").tag(300.0)
@@ -1496,15 +1536,44 @@ struct DashboardView: View {
                 settingsToggle("Private dictation", isOn: Binding(
                     get: { controller.privateMode }, set: controller.setPrivateMode))
                     .disabled(controller.isRecording || controller.isWorking || controller.replaying)
-                Text("Dictate locally without cleanup, History, previews or recovery. Paste uses the clipboard briefly. Other apps can keep copies. Applies until switched off.")
-                    .font(.caption).foregroundStyle(ink2).padding(.horizontal,16).padding(.bottom,9)
+                settingsHint("Stays on this Mac. Skips cleanup, History, previews and recovery. Other apps can keep clipboard copies.")
+                if controller.privateMode && !controller.settings.autoPaste {
+                    settingsHint("To use private dictation, turn on Paste automatically in Paste & Clipboard.", warning: true)
+                }
+                settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript))
                 settingsToggle("Sounds", isOn: bind(\.soundFeedback))
+            }
+
+            settingsCard("GENERAL") {
+                settingsToggle("Start when you log in", isOn: launchAtLoginBinding)
+                settingsToggle("Show in Dock", isOn: showInDockBinding)
+            }
+        }
+    }
+
+    private var pasteCard: some View {
+        let canPaste = controller.settings.autoPaste || controller.pasteShortcut != .off
+        return VStack(alignment: .leading, spacing: 16) {
+            settingsCard("PASTE") {
                 settingsToggle("Paste automatically", isOn: bind(\.autoPaste))
-                settingsToggle("Paste at cursor", isOn: $pasteAtCursor)
-                    .disabled(!controller.settings.autoPaste)
-                Text("On by default. Sends ⌘V to the current field in the same app, including password fields and editors macOS can’t identify. Turn off to require the original editable field. Non-private dictation goes to History and may go to your selected cleanup provider.")
-                    .font(.caption).foregroundStyle(ink2)
-                    .padding(.horizontal, 16).padding(.bottom, 9)
+                if controller.privateMode && !controller.settings.autoPaste {
+                    settingsHint("Private dictation needs automatic paste.", warning: true)
+                }
+                settingsRow("Paste into") {
+                    Picker("Paste into", selection: $pasteAtCursor) {
+                        Text("Current field").tag(true)
+                        Text("Original field only").tag(false)
+                    }
+                    .labelsHidden().pickerStyle(.menu).frame(width: 190)
+                    .disabled(!canPaste)
+                }
+                if canPaste {
+                    settingsHint(pasteAtCursor
+                        ? "Pastes where you’re typing in the same app, including password fields."
+                        : "Skips changed fields, password fields and editors macOS can’t verify.")
+                } else {
+                    settingsHint("Turn on automatic paste or choose a shortcut below to use this setting.")
+                }
                 settingsRow("Paste last dictation") {
                     Picker("Paste last dictation", selection: Binding(
                         get: { controller.pasteShortcut }, set: controller.setPasteShortcut)) {
@@ -1513,26 +1582,33 @@ struct DashboardView: View {
                     .labelsHidden().pickerStyle(.menu).frame(width: 140)
                 }
                 .id(DiscoveryItem.paste)
-                Text("Press the shortcut in any app to paste your latest dictation again. ⌘V stays unchanged. ⌘⇧V replaces Paste Without Formatting in some apps while listening. Choose Off to release the shortcut.")
-                    .font(.caption).foregroundStyle(ink2)
-                    .padding(.horizontal, 16).padding(.bottom, 9)
                 if let warning = controller.shortcutWarning {
-                    Text(warning).font(.caption).foregroundStyle(DT.destructive)
-                        .padding(.horizontal, 16).padding(.bottom, 9)
+                    settingsHint(warning, warning: true)
+                } else if controller.pasteShortcut == .commandShiftV {
+                    settingsHint("⌘⇧V replaces Paste Without Formatting in some apps while listening. Choose Off to release it.")
+                } else {
+                    settingsHint("Use the shortcut in any app to paste your latest non-private dictation. ⌘V stays unchanged.")
                 }
-                settingsToggle("Prepare VS Code accessibility", isOn: bind(\.prepareVSCodeAccessibility))
-                Text("Off by default. Prepares VS Code accessibility for automatic paste when Paste automatically is on. Requires existing Accessibility permission; grants no new permission. May increase VS Code resource use until VS Code exits. Turning this off stops pending preparation, but leaves its accessibility tree enabled for other assistive software.")
-                    .font(.caption).foregroundStyle(ink2)
-                    .padding(.horizontal, 16).padding(.bottom, 9)
-                settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
-                Text("Off by default. Paste briefly uses the clipboard and restores your previous copy unless you copy something else. ChatGPT / Codex uses it for two seconds. Clipboard managers can retain text. If paste fails, use History → Copy. Private dictation skips History and never keeps a copy.")
-                    .font(.caption).foregroundStyle(ink2)
-                    .padding(.horizontal, 16).padding(.bottom, 9)
-                settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript))
-                settingsToggle("Start when you log in", isOn: launchAtLoginBinding)
-                settingsToggle("Show in Dock", isOn: showInDockBinding)
             }
 
+            settingsCard("CLIPBOARD") {
+                settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
+                settingsHint("Paste restores your previous copy unless you copy something else or turn Copy on. Clipboard managers can retain text.")
+                settingsDisclosure("Advanced paste options") {
+                    Text("Copy is off by default. Paste briefly uses the clipboard, for two seconds in ChatGPT and Codex. Private dictation never keeps a copy.")
+                    Text("Non-private dictation goes to History and may go to your cleanup provider. If a paste fails, use History → Copy.")
+                    Divider()
+                    settingsToggle("Prepare VS Code accessibility", isOn: bind(\.prepareVSCodeAccessibility))
+                        .padding(.horizontal, -16)
+                    Text("Off by default. Helps verify the original field in VS Code for automatic paste when Paste automatically is on. Requires existing Accessibility permission and grants no new permission.")
+                    Text("May increase VS Code resource use until VS Code exits. Turning this off stops pending preparation but leaves accessibility enabled for other assistive software.")
+                }
+            }
+        }
+    }
+
+    private var speechSettings: some View {
+        VStack(alignment: .leading, spacing: 16) {
             settingsCard("LIVE DICTATION") {
                 SpeechSettings(muse:controller.muse, router:controller.router, tools:controller.tools,
                                localModel:controller.settings.whisperModel, isPrivate:controller.privateMode)
@@ -1540,36 +1616,43 @@ struct DashboardView: View {
             }
 
             settingsCard("TRANSCRIPTION — ON THIS MAC") {
-                if controller.muse.consent != nil || controller.router.consent != nil {
-                    Text("Cloud speech is enabled. For local dictation, select On this Mac under Speech provider.")
+                if !controller.privateMode && (controller.muse.consent != nil || controller.router.consent != nil) {
+                    Text("For local dictation, set Speech provider to On this Mac.")
                         .font(.callout).foregroundStyle(ink2).padding(.horizontal, 16).padding(.top, 8)
                 }
-                settingsRow("Speech engine") {
+                HStack(spacing: 10) {
+                    let activeModel = LocalModel(rawValue: controller.settings.whisperModel)
+                    LocalModelIcon(model: activeModel, size: 32)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Speech engine").fontWeight(.medium).foregroundStyle(ink)
+                        if let option = activeModel {
+                            let preview = option.showsLivePreview ? "Live preview" : "Text after release"
+                            let detail = option.usesMLX || option == .whistle ? "Apple Silicon" : "\(Self.languages.count) languages"
+                            Text(detail + " · " + preview).font(.caption).foregroundStyle(ink2)
+                                .help(option.guidance)
+                        }
+                    }
+                    Spacer(minLength: 4)
                     Button("Compare models") { guide = LocalModel(rawValue: controller.settings.whisperModel) ?? .turbo }
-                        .buttonStyle(.plain).foregroundStyle(DT.emberLight)
+                        .buttonStyle(.plain).foregroundStyle(linkInk)
                         .help("See recommendations, download sizes and every supported language.")
                     Picker("Local model", selection: whisperModelBinding) {
                         ForEach(whisperModelOptions, id: \.0) { item in
-                            Text(item.1).tag(item.0)
-                                .disabled(LocalModel(rawValue: item.0)?.available == false)
+                            let model = LocalModel(rawValue: item.0)
+                            Label(item.1, systemImage: model?.symbolName ?? "mic.fill")
+                                .tag(item.0)
+                                .disabled(model?.available == false)
                         }
                     }
-                    .labelsHidden().pickerStyle(.menu).frame(width: 265)
+                    .labelsHidden().pickerStyle(.menu).frame(width: 298)
                 }
+                .font(.system(size: 13))
+                .padding(.horizontal, 16).padding(.vertical, 12)
                 .sheet(item: $guide) { model in
                     ModelGuide(active: controller.settings.whisperModel, language: controller.settings.language,
                                whisperLanguages: Self.languages, selected: model) {
                         modelPreparation.choose($0.id, controller: controller)
                     }
-                }
-                if let option = LocalModel(rawValue: controller.settings.whisperModel) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(option.guidance)
-                        Text(option.languages + (option == .parakeet ? " · Apple Silicon · Live preview" : option.usesMLX ? " · Apple Silicon · Text after release" : ""))
-                            .help((option.codes?.map(LocalModel.displayName) ?? Self.languages.map(\.1)).sorted().joined(separator: ", "))
-                    }
-                    .font(.callout).foregroundStyle(ink2).fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 8)
                 }
                 if let message = modelPreparation.message {
                     settingsRow("Model status") {
@@ -1589,7 +1672,7 @@ struct DashboardView: View {
                                     modelPreparation.choose(controller.settings.whisperModel, controller: controller)
                                 }
                             }
-                            .buttonStyle(.plain).foregroundStyle(DT.emberLight)
+                            .buttonStyle(.plain).foregroundStyle(linkInk)
                         }
                     }
                     if let detail = modelPreparation.errorDetail {
@@ -1610,154 +1693,146 @@ struct DashboardView: View {
                 }
             }
             .id(DiscoveryItem.parakeet)
-
-            cleanupCard
-
-            settingsCard("PRIVACY + UPDATES") {
-                settingsRow("Your data") {
-                    HStack(spacing: 14) {
-                        Button("Reveal in Finder") { _ = NSWorkspace.shared.open(AppSupport.dir) }
-                            .buttonStyle(.plain).foregroundStyle(DT.emberLight)
-                        Button("Delete history…") { showDeleteHistory = true }
-                            .buttonStyle(.plain).foregroundStyle(DT.destructive)
-                            .disabled(history.historyLoadFailed || history.historyWriteFailed || history.storageFailed)
-                    }
-                    .font(.system(size: 12))
-                }
-                settingsToggle("Show what was typed in the HUD", isOn: bind(\.echoInsertedText))
-                settingsToggle("Send crash reports automatically", isOn: Binding(
-                    get: { crashReports.enabled && !controller.settings.settingsLoadFailed },
-                    set: { crashReports.setEnabled($0) }
-                ))
-                .disabled(controller.settings.settingsLoadFailed)
-                Text("Helps fix app and speech helper crashes. Sends versions, error codes and code locations. Audio, text, full logs and device IDs stay out of reports.")
-                    .font(.caption).foregroundStyle(ink2)
-                    .padding(.horizontal, 16).padding(.bottom, 9)
-                settingsToggle("Share anonymous usage & leaderboard rank", isOn: shareAnalyticsBinding)
-                    .alert("Sharing preference not saved", isPresented: $analyticsPersistenceError) {
-                        Button("OK", role: .cancel) {}
-                    } message: {
-                        Text("Sharing is off for this session, but the change may not survive a restart. Free up disk space or restore write access, then try again.")
-                    }
-                if !controller.settings.shareAnalytics {
-                    Text("When backing up this Mac's app data, also keep OpenVoiceFlow-analytics-opt-out beside the OpenVoiceFlow folder if it exists. Older app versions do not recognize that privacy choice.")
-                        .font(.caption).foregroundStyle(ink2)
-                        .padding(.horizontal, 16).padding(.bottom, 5)
-                    Button("Show backup location") { _ = NSWorkspace.shared.open(AppSupport.dir.deletingLastPathComponent()) }
-                        .buttonStyle(.plain).foregroundStyle(DT.emberLight)
-                        .padding(.horizontal, 16).padding(.bottom, 9)
-                }
-                if controller.settings.shareAnalytics {
-                    settingsRow("Leaderboard name") {
-                        TextField("Display name", text: $leaderboardNameDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 200)
-                            .focused($leaderboardNameFocused)
-                            .onSubmit { commitLeaderboardName() }
-                            .onChange(of: leaderboardNameFocused) { wasFocused, isFocused in
-                                if wasFocused && !isFocused { commitLeaderboardName() }
-                            }
-                    }
-                    if let error = leaderboardNameValidationError ?? analyticsClient.syncError {
-                        settingsRow("Leaderboard status") {
-                            HStack(spacing: 10) {
-                                Text(error).foregroundStyle(DT.destructive)
-                                Button("Try again") { syncAndRefreshLeaderboard() }
-                                    .buttonStyle(.plain).foregroundStyle(DT.emberLight)
-                            }
-                            .font(.system(size: 11))
-                            .frame(maxWidth: 330, alignment: .trailing)
-                        }
-                    }
-                }
-                settingsRow("Delete my leaderboard data") {
-                    Button(analyticsClient.isDeleting ? "Deleting…" : "Delete…") {
-                        showDeleteLeaderboard = true
-                    }
-                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(DT.destructive)
-                    .disabled(analyticsClient.isDeleting)
-                    .confirmationDialog("Delete my leaderboard data?", isPresented: $showDeleteLeaderboard, titleVisibility: .visible) {
-                        Button("Delete leaderboard data", role: .destructive) {
-                            Task { await analyticsClient.deleteMyData(controller: controller) }
-                        }
-                        Button("Cancel", role: .cancel) {}
-                    } message: {
-                        Text("This removes your leaderboard entry and resets usage counters. Your dictation history stays on this Mac. Turn off sharing to stay off the leaderboard.")
-                    }
-                }
-                if let message = analyticsClient.deletionMessage {
-                    Text(message)
-                        .font(.caption).foregroundStyle(ink2)
-                        .padding(.horizontal, 16).padding(.bottom, 9)
-                        .accessibilityLabel("Leaderboard deletion: \(message)")
-                }
-                settingsToggle("Automatic updates", isOn: autoUpdateBinding)
-                settingsRow("You're on v\(updater.appVersion)") {
-                    HStack(spacing: 14) {
-                        // Reaching the release notes shouldn't require running
-                        // an update check first — on a current build Sparkle
-                        // buries them behind the "You're up to date" alert.
-                        // Anchored at the running version, so the page opens on
-                        // "what am I actually on" rather than the newest entry.
-                        Button("Version history") {
-                            usageCounters.record(.versionHistoryOpened)
-                            NSWorkspace.shared.open(ReleaseNotes.url(forVersion: updater.appVersion))
-                        }
-                        .buttonStyle(.plain).foregroundStyle(ink2)
-                        Button(updater.progress == nil ? "Check for updates now" : "Show update details") {
-                            if updater.progress == nil { usageCounters.record(.updateChecked) }
-                            updater.checkForUpdates()
-                        }
-                        .buttonStyle(.plain).foregroundStyle(DT.emberLight)
-                        .disabled(updater.progress == nil && !updater.canCheckForUpdates)
-                    }
-                    .font(.system(size: 12))
-                }
-            }
-        }
-        .frame(maxWidth: 620, alignment: .leading)
-        .onAppear {
-            reloadAPIKeyDraft()
-            cloudModelDraft = controller.settings.cleanupModelOverride
-            permissionWatch = Permission.watch { statuses in
-                permissionStatus = statuses
-                // A revoked permission is also why the key listener would be
-                // down, so the moment the user grants it back, come back to
-                // life rather than waiting for a relaunch.
-                if !controller.isListening && !controller.isPaused {
-                    _ = controller.startListening()
-                }
-            }
-        }
-        .onDisappear {
-            permissionWatch?.cancel()
-            permissionWatch = nil
         }
     }
 
-    /// Permissions lived only behind the menu bar's "Setup & Permissions…"
-    /// until 0.5.1; Settings is where people actually look when something
-    /// stops working, so the three grants are visible here too.
-    private var permissionsCard: some View {
-        settingsCard("PERMISSIONS") {
-            ForEach(Permission.allCases, id: \.self) { permission in
-                settingsRow("\(permission.title) — \(permission.why)") {
-                    switch permissionStatus[permission] ?? permission.status {
-                    case .granted:
-                        HStack(spacing: 6) {
-                            Circle().fill(dark ? DT.moss : DT.mossLight).frame(width: 6, height: 6)
-                            Text("Granted").foregroundStyle(ink2)
+    private var privacySettings: some View {
+        settingsCard("PRIVACY + UPDATES") {
+            settingsRow("Your data") {
+                HStack(spacing: 14) {
+                    Button("Reveal in Finder") { _ = NSWorkspace.shared.open(AppSupport.dir) }
+                        .buttonStyle(.plain).foregroundStyle(linkInk)
+                    Button("Delete history…") { showDeleteHistory = true }
+                        .buttonStyle(.plain).foregroundStyle(DT.destructive)
+                        .disabled(history.historyLoadFailed || history.historyWriteFailed || history.storageFailed)
+                }
+                .font(.system(size: 12))
+            }
+            settingsToggle("Show what was typed in the HUD", isOn: bind(\.echoInsertedText))
+            settingsToggle("Send crash reports automatically", isOn: Binding(
+                get: { crashReports.enabled && !controller.settings.settingsLoadFailed },
+                set: { crashReports.setEnabled($0) }
+            ))
+            .disabled(controller.settings.settingsLoadFailed)
+            Text("Helps fix app and speech helper crashes. Sends versions, error codes and code locations. Audio, text, full logs and device IDs stay out of reports.")
+                .font(.caption).foregroundStyle(ink2)
+                .padding(.horizontal, 16).padding(.bottom, 9)
+            settingsToggle("Share anonymous usage & leaderboard rank", isOn: shareAnalyticsBinding)
+                .alert("Sharing preference not saved", isPresented: $analyticsPersistenceError) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("Sharing is off for this session, but the change may not survive a restart. Free up disk space or restore write access, then try again.")
+                }
+            if !controller.settings.shareAnalytics {
+                settingsDisclosure("Back up your privacy choice") {
+                    Text("Keep OpenVoiceFlow-analytics-opt-out beside the OpenVoiceFlow folder if it exists. Older versions don’t recognize this choice.")
+                    Button("Show backup location") { _ = NSWorkspace.shared.open(AppSupport.dir.deletingLastPathComponent()) }
+                        .buttonStyle(.plain).foregroundStyle(linkInk)
+                }
+            }
+            if controller.settings.shareAnalytics {
+                settingsRow("Leaderboard name") {
+                    TextField("Display name", text: $leaderboardNameDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 200)
+                        .focused($leaderboardNameFocused)
+                        .onSubmit { commitLeaderboardName() }
+                        .onChange(of: leaderboardNameFocused) { wasFocused, isFocused in
+                            if wasFocused && !isFocused { commitLeaderboardName() }
                         }
-                        .font(.system(size: 12))
-                    case .undetermined:
-                        Button("Grant…") { permission.request() }
-                            .buttonStyle(.plain).foregroundStyle(DT.emberLight)
-                            .font(.system(size: 12))
-                    case .denied:
-                        Button("Open System Settings") { NSWorkspace.shared.open(permission.settingsURL) }
-                            .buttonStyle(.plain).foregroundStyle(DT.emberLight)
-                            .font(.system(size: 12))
+                }
+                if let error = leaderboardNameValidationError ?? analyticsClient.syncError {
+                    settingsRow("Leaderboard status") {
+                        HStack(spacing: 10) {
+                            Text(error).foregroundStyle(DT.destructive)
+                            Button("Try again") { syncAndRefreshLeaderboard() }
+                                .buttonStyle(.plain).foregroundStyle(linkInk)
+                        }
+                        .font(.system(size: 11))
+                        .frame(maxWidth: 330, alignment: .trailing)
                     }
+                }
+            }
+            settingsRow("Delete my leaderboard data") {
+                Button(analyticsClient.isDeleting ? "Deleting…" : "Delete…") {
+                    showDeleteLeaderboard = true
+                }
+                .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(DT.destructive)
+                .disabled(analyticsClient.isDeleting)
+                .confirmationDialog("Delete my leaderboard data?", isPresented: $showDeleteLeaderboard, titleVisibility: .visible) {
+                    Button("Delete leaderboard data", role: .destructive) {
+                        Task { await analyticsClient.deleteMyData(controller: controller) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This removes your leaderboard entry and resets usage counters. Your dictation history stays on this Mac. Turn off sharing to stay off the leaderboard.")
+                }
+            }
+            if let message = analyticsClient.deletionMessage {
+                Text(message)
+                    .font(.caption).foregroundStyle(ink2)
+                    .padding(.horizontal, 16).padding(.bottom, 9)
+                    .accessibilityLabel("Leaderboard deletion: \(message)")
+            }
+            settingsToggle("Automatic updates", isOn: autoUpdateBinding)
+            settingsRow("You're on v\(updater.appVersion)") {
+                HStack(spacing: 14) {
+                    // Reaching the release notes shouldn't require running
+                    // an update check first — on a current build Sparkle
+                    // buries them behind the "You're up to date" alert.
+                    // Anchored at the running version, so the page opens on
+                    // "what am I actually on" rather than the newest entry.
+                    Button("Version history") {
+                        usageCounters.record(.versionHistoryOpened)
+                        NSWorkspace.shared.open(ReleaseNotes.url(forVersion: updater.appVersion))
+                    }
+                    .buttonStyle(.plain).foregroundStyle(ink2)
+                    Button(updater.progress == nil ? "Check for updates now" : "Show update details") {
+                        if updater.progress == nil { usageCounters.record(.updateChecked) }
+                        updater.checkForUpdates()
+                    }
+                    .buttonStyle(.plain).foregroundStyle(linkInk)
+                    .disabled(updater.progress == nil && !updater.canCheckForUpdates)
+                }
+                .font(.system(size: 12))
+            }
+        }
+    }
+
+    // Keep the action visible for every missing grant, including after revocation.
+    @ViewBuilder private var permissionsCard: some View {
+        if Permission.allCases.allSatisfy({ (permissionStatus[$0] ?? $0.status) == .granted }) {
+            DisclosureGroup {
+                permissionRows
+            } label: {
+                Label("All permissions granted", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(dark ? DT.moss : DT.mossLight)
+            }
+            .padding(14)
+            .background(cardBackground)
+        } else {
+            settingsCard("PERMISSIONS") { permissionRows }
+        }
+    }
+
+    private var permissionRows: some View {
+        ForEach(Permission.allCases, id: \.self) { permission in
+            settingsRow("\(permission.title) — \(permission.why)") {
+                switch permissionStatus[permission] ?? permission.status {
+                case .granted:
+                    HStack(spacing: 6) {
+                        Circle().fill(dark ? DT.moss : DT.mossLight).frame(width: 6, height: 6)
+                        Text("Granted").foregroundStyle(ink2)
+                    }
+                    .font(.system(size: 12))
+                case .undetermined:
+                    Button("Grant…") { permission.request() }
+                        .buttonStyle(.plain).foregroundStyle(linkInk)
+                        .font(.system(size: 12))
+                case .denied:
+                    Button("Open System Settings") { NSWorkspace.shared.open(permission.settingsURL) }
+                        .buttonStyle(.plain).foregroundStyle(linkInk)
+                        .font(.system(size: 12))
                 }
             }
         }
@@ -1767,34 +1842,39 @@ struct DashboardView: View {
 
     @ViewBuilder private var cleanupCard: some View {
         settingsCard("AI CLEANUP") {
-            settingsRow("Rewrite provider (explicit choice)") {
+            settingsRow("Rewrite provider") {
                 Picker("Provider", selection: backendBinding) {
                     ForEach(Self.cleanupProviders, id: \.self) { Text(providerLabel($0)).tag($0) }
-                }.frame(width: 220)
+                }.labelsHidden().frame(width: 220)
             }
-            settingsRow("Default rewrite mode") {
-                Picker("Mode", selection: bind(\.rewriteMode)) {
-                    ForEach(RewriteMode.allCases, id: \.self) { Text($0.label).tag($0) }
-                }.disabled(controller.settings.backend == .none)
-            }
-            DisclosureGroup("Per-app mode overrides") {
-                ForEach([("Discord", "com.hnc.Discord"), ("Slack", "com.tinyspeck.slackmacgap"),
-                         ("Notes", "com.apple.Notes"), ("Safari", "com.apple.Safari"),
-                         ("Chrome", "com.google.Chrome"), ("Brave", "com.brave.Browser"),
-                         ("Claude", "com.anthropic.claudefordesktop"), ("ChatGPT / Codex", "com.openai.codex")], id: \.1) { app in
-                    settingsRow(app.0) {
-                        Picker(app.0, selection: Binding(get: { controller.settings.appRewriteModes[app.1] ?? .automatic },
-                            set: { controller.setRewriteMode($0, for: app.1) })) {
-                            ForEach(RewriteMode.allCases, id: \.self) { Text($0.label).tag($0) }
-                        }.labelsHidden().frame(width: 180)
-                    }
+            if controller.settings.backend != .none {
+                settingsRow("Default rewrite mode") {
+                    Picker("Mode", selection: bind(\.rewriteMode)) {
+                        ForEach(RewriteMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }.labelsHidden().frame(width: 180)
                 }
-            }.disabled(controller.settings.backend == .none)
-            Text("Browsers use Human by default. Choose AI Prompt from the menu for the target app; no website or page content is inspected.")
-                .font(.caption).foregroundStyle(ink2)
-            Text(NativeRewrite.available ? "Apple on-device rewrite is available (opt-in)." : "Apple on-device rewrite unavailable on this Mac. Off remains raw.")
-                .font(.caption).foregroundStyle(ink2)
+                DisclosureGroup("Per-app mode overrides") {
+                    ForEach([("Discord", "com.hnc.Discord"), ("Slack", "com.tinyspeck.slackmacgap"),
+                             ("Notes", "com.apple.Notes"), ("Safari", "com.apple.Safari"),
+                             ("Chrome", "com.google.Chrome"), ("Brave", "com.brave.Browser"),
+                             ("Claude", "com.anthropic.claudefordesktop"), ("ChatGPT / Codex", "com.openai.codex")], id: \.1) { app in
+                        settingsRow(app.0) {
+                            Picker(app.0, selection: Binding(get: { controller.settings.appRewriteModes[app.1] ?? .automatic },
+                                set: { controller.setRewriteMode($0, for: app.1) })) {
+                                ForEach(RewriteMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                            }.labelsHidden().frame(width: 180)
+                        }
+                    }
+                    Text("Browsers default to Human. Choose AI Prompt from the app menu. No website or page content is inspected.")
+                        .font(.caption).foregroundStyle(ink2)
+                }
+                .padding(.horizontal, 16).padding(.bottom, 12)
+            }
+            if configuredRewriteBackend == .onDevice && !NativeRewrite.available {
+                settingsHint("Apple on-device rewrite is unavailable on this Mac.")
+            }
             if configuredRewriteBackend.needsAPIKey {
+                settingsHint("Cloud cleanup sends your text and personalization details to this provider.")
                 settingsRow("API key") {
                     HStack(spacing: 8) {
                         SecureField("Paste your key", text: $apiKeyDraft)
@@ -1810,7 +1890,7 @@ struct DashboardView: View {
                                 if !focused && apiKeyDraft != loadedAPIKey { submitCloudKey() }
                             }
                             .onSubmit { submitCloudKey() }
-                        Button("Check & enable") { submitCloudKey() }
+                        Button("Check & enable") { submitCloudKey() }.fixedSize()
                             .disabled(controller.cloudChecking || controller.isRecording || controller.isWorking ||
                                       apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
@@ -1824,41 +1904,36 @@ struct DashboardView: View {
                             .disabled(controller.isRecording || controller.isWorking)
                             .onSubmit { submitCloudModel() }
                         if controller.settings.backend == configuredRewriteBackend {
-                            Button("Check model") { submitCloudModel() }
+                            Button("Check model") { submitCloudModel() }.fixedSize()
                                 .disabled(controller.cloudChecking || controller.isRecording || controller.isWorking ||
                                           cloudModelDraft == controller.settings.cleanupModelOverride)
                         }
                     }
                 }
                 if controller.isRecording || controller.isWorking {
-                    Text("Finish this dictation before checking a new key or model.")
-                        .font(.caption).foregroundStyle(ink2)
+                    settingsHint("Finish this dictation before checking a new key or model.")
                 }
                 if controller.settings.pausedCloudBackend != nil {
-                    Text("AI cleanup is off until this key and model check succeeds. Raw dictation still works.")
-                        .font(.caption).foregroundStyle(ink2)
+                    settingsHint("AI cleanup is off until this key and model check succeeds. Raw dictation still works.")
                     if let code = controller.settings.pausedCloudReason,
                        let reason = RewriteFailure(rawValue: code) {
                         let issue = RewriteRecoveryIssue(backend: configuredRewriteBackend, reason: reason, paused: true)
-                        Text("\(issue.title). \(issue.guidance)")
-                            .font(.caption).foregroundStyle(ink2)
+                        settingsHint("\(issue.title). \(issue.guidance)")
                     }
                 }
                 if let status = controller.cloudStatusMessage {
-                    Text(status).font(.caption).foregroundStyle(ink2)
+                    settingsHint(status)
                 }
-                Text("Leaving the key field, pressing Return, or clicking Check can send a small test request that may use API credits. No dictated words are sent. A model change takes effect only after a successful check.")
-                    .font(.caption).foregroundStyle(ink2)
+                settingsHint("Leaving the key field, pressing Return or clicking Check may consume API credits. Tests send no dictation. Model changes apply after a successful check.")
                 if !loadedAPIKey.isEmpty {
-                    Text("To remove the saved key, clear this field and press Return or leave it.")
-                        .font(.caption).foregroundStyle(ink2)
+                    settingsHint("To remove the saved key, clear this field and press Return or leave it.")
                 }
             } else if configuredRewriteBackend == .ollama {
                 settingsRow("Endpoint") {
                     Text("localhost:11434 · fully local").foregroundStyle(ink2)
                 }
             } else if configuredRewriteBackend == .none {
-                settingsRow("Raw transcript — rewriting off") { EmptyView() }
+                settingsHint("With cleanup off, you get the raw transcript. No text goes to a rewrite provider.")
             }
         }
     }
@@ -2060,6 +2135,25 @@ struct DashboardView: View {
         )
     }
 
+    private func settingsHint(_ text: String, warning: Bool = false) -> some View {
+        Text(text)
+            .font(.callout).foregroundStyle(warning ? (dark ? DT.warnAmber : DT.destructive) : ink2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.bottom, 10)
+    }
+
+    private func settingsDisclosure(_ title: String, @ViewBuilder content: @escaping () -> some View) -> some View {
+        DisclosureGroup(title) {
+            VStack(alignment: .leading, spacing: 8) { content() }
+                .font(.callout).foregroundStyle(ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
     private func settingsCard(_ header: String, @ViewBuilder rows: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(header)
@@ -2118,6 +2212,52 @@ struct DashboardView: View {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(hair, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
         )
+    }
+}
+
+private struct SidebarRow: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    var selected = false
+    var tip: String?
+    let action: () -> Void
+
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        let ink = dark ? DT.inkDark : DT.inkLight
+        let selection = dark ? DT.emberDark.opacity(0.15) : DT.emberLight.opacity(0.11)
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 20)
+                    .foregroundStyle(tint)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(ink)
+                Spacer(minLength: 0)
+                if let tip {
+                    Image(systemName: "lightbulb")
+                        .foregroundStyle(dark ? DT.ink2Dark : DT.ink2Light)
+                        .help(tip)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(selected ? selection : ink.opacity(hovering ? 0.06 : 0),
+                        in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint(tip ?? "")
     }
 }
 
@@ -2420,7 +2560,7 @@ private struct HistoryRow: View {
                 Label(isCopied ? "Copied" : "Copy",
                       systemImage: isCopied ? "checkmark" : "doc.on.doc")
             }
-            .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(DT.emberLight)
+            .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(dark ? DT.emberDark : DT.emberLight)
             .animation(.easeOut(duration: 0.15), value: isCopied)
         }
         .padding(.vertical, 10)

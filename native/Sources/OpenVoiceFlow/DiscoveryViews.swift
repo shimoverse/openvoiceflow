@@ -8,7 +8,7 @@ struct ParakeetOfferView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Try NVIDIA Parakeet V3 for faster dictation", systemImage: "waveform")
+            Label { Text("Try NVIDIA Parakeet V3 for faster dictation") } icon: { LocalModelIcon(model: .parakeet) }
                 .font(.title2.bold())
             Text("Parakeet was over 4× faster than Whisper Large v3 Turbo in our English test. Speed varies by Mac.")
             Text("Parakeet automatically detects 25 languages including English. Both models show live previews. Keep Whisper for 99 languages, Hindi or Hinglish.")
@@ -23,7 +23,7 @@ struct ParakeetOfferView: View {
             Label("About \(LocalModel.parakeet.size) to download. Whisper stays active until Parakeet is ready. Switch back anytime in Settings.", systemImage: "internaldrive")
                 .font(.callout).foregroundStyle(.secondary)
             if !canSwitch {
-                Text("Switching is unavailable right now. You can try later in Settings → Compare models.")
+                Text("Switching is unavailable right now. You can try later in Settings → Speech → Compare models.")
                     .font(.callout)
             }
             HStack {

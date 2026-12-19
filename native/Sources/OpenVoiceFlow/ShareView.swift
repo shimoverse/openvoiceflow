@@ -6,7 +6,7 @@ import SwiftUI
 /// The link is this device's own leaderboard identity turned into a URL (see
 /// ReferralStore.swift): reusing that anonymous ID rather than standing up an
 /// account system. Sharing it, and seeing whether it converts, both ride the
-/// same Settings ▸ Privacy ▸ "Share anonymous usage & leaderboard rank"
+/// same Settings ▸ Privacy + Updates ▸ "Share anonymous usage & leaderboard rank"
 /// toggle as the leaderboard — off, this pane asks you to turn it on instead
 /// of quietly working around it.
 struct ShareView: View {
@@ -68,7 +68,7 @@ struct ShareView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Sharing is off")
                 .font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
-            Text("Turn on \u{201C}Share anonymous usage & leaderboard rank\u{201D} in Settings ▸ Privacy to get a link and see who it brings in.")
+            Text("Turn on \u{201C}Share anonymous usage & leaderboard rank\u{201D} in Settings ▸ Privacy + Updates to get a link and see who it brings in.")
                 .font(.system(size: 13)).foregroundStyle(ink2)
         }
         .padding(16)

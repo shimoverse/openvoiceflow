@@ -37,6 +37,7 @@ members = "\n".join(
     member(s)
     for s in [
         "@ViewBuilder private var cleanupCard:",
+        "private func settingsHint(",
         "private var configuredRewriteBackend:",
         "private func submitCloudKey(",
         "private func submitCloudModel(",
@@ -89,6 +90,8 @@ struct SettingsProbe: View {
     @State private var cloudModelDraft = ""
     @FocusState private var apiKeyFocused: Bool
     let usageCounters = FixtureCounters()
+    let dark = false
+    enum DT { static let destructive = Color.red, warnAmber = Color.orange }
     var ink2: Color { .secondary }
     __PROVIDERS__
     var body: some View { cleanupCard.padding(20).frame(width: 650) }

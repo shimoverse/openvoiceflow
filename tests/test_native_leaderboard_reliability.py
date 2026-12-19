@@ -143,6 +143,40 @@ def test_opening_leaderboard_republishes_saved_totals_before_fetching() -> None:
     )
 
 
+def test_rank_and_time_keep_their_width_inside_the_highlight() -> None:
+    """#264 used to break after #26, and both ends touched the tint."""
+    dashboard = (NATIVE_SOURCES / "DashboardView.swift").read_text(encoding="utf-8")
+    row = dashboard.split("private func leaderboardRow(", 1)[1].split("private static func medal", 1)[0]
+    rank, rest = row.split("Text(name)", 1)
+    assert ".fixedSize()" in rank
+    assert ".frame(minWidth: BoardLayout.rankColumn" in rank
+    assert ".lineLimit(1)" in rest.split("if isYou", 1)[0]
+    time = rest.split("Text(Self.hoursMinutes(minutes)", 1)[1]
+    inset = time.index(".padding(.horizontal, BoardLayout.inset)")
+    assert time.index(".fixedSize()") < inset < time.index(".background(")
+    assert "BoardLayout.rankColumn" in _masked_tail_source(dashboard)
+
+
+def test_first_rank_waits_for_a_visible_successful_visit() -> None:
+    """Loading, missing ranks, failures and background fetches must not spend the welcome."""
+    dashboard = (NATIVE_SOURCES / "DashboardView.swift").read_text(encoding="utf-8")
+    refresh = dashboard.split("private func refreshLeaderboard() async", 1)[1].split(
+        "private func commitLeaderboardName", 1
+    )[0]
+    decision = refresh.split("await analyticsClient.fetchLeaderboard", 1)[1].split("showRankWelcome = true", 1)[0]
+    for condition in ("!Task.isCancelled", "pane == .leaderboard", "controller.settings.shareAnalytics",
+                      "!hasWelcomedLeaderboardRank", "analyticsClient.leaderboardError == nil",
+                      "analyticsClient.syncError == nil", "you.rank > 0"):
+        assert condition in decision
+    assert '@AppStorage("hasWelcomedLeaderboardRank")' in dashboard
+    pane = dashboard.split("private var leaderboardPane:", 1)[1].split("private func rankWelcome(", 1)[0]
+    welcome = pane.split("rankWelcome(you.rank)", 1)[1].split("leaderboardCard(board)", 1)[0]
+    assert "guard state == .key, !hasWelcomedLeaderboardRank" in welcome
+    motion = welcome.index("if !reduceMotion { confettiStartedAt = Date() }")
+    assert welcome.index("hasWelcomedLeaderboardRank = true") < motion
+    assert "showRankWelcome = false" in pane.split(".onDisappear", 1)[1]
+
+
 def _masked_tail_source(dashboard: str, *, code_only: bool = False) -> str:
     """The body of MaskedBoardTail, optionally with comments stripped."""
     body = dashboard.split("private struct MaskedBoardTail: View", 1)[1].split(

@@ -50,6 +50,8 @@ struct DashboardView: View {
     @State private var leaderboardNameDraft: String
     @State private var leaderboardNameValidationError: String?
     @State private var isRefreshingLeaderboard = false
+    @AppStorage("hasWelcomedLeaderboardRank") private var hasWelcomedLeaderboardRank = false
+    @State private var showRankWelcome = false
     @State private var analyticsPersistenceError = false
     @StateObject private var copyFeedback = HistoryCopyFeedback()
     @FocusState private var leaderboardNameFocused: Bool
@@ -60,12 +62,12 @@ struct DashboardView: View {
     @State private var permissionWatch: Task<Void, Never>?
     /// Checked when Home appears; drives the squeezed-out-icon banner.
     @State private var menuBarIconVisible = true
-    /// The satisfaction card (CsatView) in the bottom-right corner, and the
-    /// window-wide confetti a five-star pick triggers. Eligibility is decided
+    /// The satisfaction card (CsatView) in the bottom-right corner. Eligibility is decided
     /// on window appearance or app reactivation — see CsatPrompt.
     @State private var showCsat = false
     @State private var csatImpressionRecorded = false
     @State private var confettiStartedAt: Date?
+    @Environment(\.controlActiveState) private var windowState
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -177,8 +179,12 @@ struct DashboardView: View {
             }
         }
         .overlay {
-            if let confettiStartedAt {
+            if let confettiStartedAt, !reduceMotion {
                 ConfettiBurst(startedAt: confettiStartedAt)
+                    .task(id: confettiStartedAt) {
+                        try? await Task.sleep(for: .seconds(ConfettiBurst.duration))
+                        if !Task.isCancelled { self.confettiStartedAt = nil }
+                    }
             }
         }
         .sheet(isPresented: $showParakeetOffer) {
@@ -200,7 +206,6 @@ struct DashboardView: View {
             // Celebration is not worth a motion trigger.
             guard !reduceMotion else { return }
             confettiStartedAt = Date()
-            DispatchQueue.main.asyncAfter(deadline: .now() + ConfettiBurst.duration) { confettiStartedAt = nil }
         }
         .onChange(of: controller.showModelGuide, initial: true) { _, requested in
             guard requested else { return }
@@ -1082,7 +1087,7 @@ struct DashboardView: View {
 
     @ViewBuilder private var leaderboardPane: some View {
         VStack(alignment: .leading, spacing: 14) {
-            paneTitle("Leaderboard", "Ranked by time back. Your name is the one you set in Settings.")
+            paneTitle("Leaderboard", "Ranked by time back. Change your name in Settings.")
             if !controller.settings.shareAnalytics {
                 emptyPanel(
                     title: "Sharing is off",
@@ -1107,6 +1112,14 @@ struct DashboardView: View {
                     }
                 )
             } else if let board = analyticsClient.leaderboard {
+                if showRankWelcome, let you = board.you {
+                    rankWelcome(you.rank)
+                        .onChange(of: windowState, initial: true) { _, state in
+                            guard state == .key, !hasWelcomedLeaderboardRank else { return }
+                            hasWelcomedLeaderboardRank = true
+                            if !reduceMotion { confettiStartedAt = Date() }
+                        }
+                }
                 leaderboardCard(board)
             } else {
                 emptyPanel(
@@ -1120,6 +1133,49 @@ struct DashboardView: View {
             guard controller.settings.shareAnalytics else { return }
             await refreshLeaderboard()
         }
+        .onDisappear {
+            if showRankWelcome { confettiStartedAt = nil }
+            showRankWelcome = false
+        }
+    }
+
+    private func rankWelcome(_ rank: Int) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "trophy.fill")
+                .font(.system(size: 20))
+                .foregroundStyle(linkInk)
+                .frame(width: 42, height: 42)
+                .background(linkInk.opacity(0.12), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("You’re #\(rank.formatted())!")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                Text(rank == 1 ? "You’re setting the pace. Keep dictating!" : "Keep climbing, one dictation at a time.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(ink)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer()
+            Button {
+                showRankWelcome = false
+                confettiStartedAt = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .foregroundStyle(ink2)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss celebration")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(
+            LinearGradient(colors: [linkInk.opacity(0.12), linkInk.opacity(0.03)],
+                           startPoint: .leading, endPoint: .trailing),
+            in: RoundedRectangle(cornerRadius: DT.rCard)
+        )
     }
 
     @ViewBuilder private func leaderboardCard(_ board: LeaderboardResponse) -> some View {
@@ -1127,7 +1183,7 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(revealed.enumerated()), id: \.offset) { i, row in
                 if i > 0 {
-                    Rectangle().fill(hair).frame(height: 1)
+                    Rectangle().fill(hair).frame(height: 1).padding(.horizontal, BoardLayout.inset)
                 }
                 leaderboardRow(rank: row.rank, name: row.displayName, minutes: row.minutesSaved,
                                 isYou: board.you?.inTop == true && board.you?.rank == row.rank
@@ -1138,17 +1194,15 @@ struct DashboardView: View {
                             hair: hair,
                             tint: maskTint)
             if let you = board.you, !you.inTop {
-                Rectangle().fill(hair).frame(height: 1)
                 HStack {
                     Text("···").font(.system(size: 13, weight: .bold)).foregroundStyle(ink3)
                     Spacer()
                 }
-                .padding(.vertical, 6).padding(.horizontal, 4)
-                Rectangle().fill(hair).frame(height: 1)
+                .padding(.vertical, 6).padding(.horizontal, BoardLayout.inset + 4)
                 leaderboardRow(rank: you.rank, name: you.displayName, minutes: you.minutesSaved, isYou: true)
             }
         }
-        .padding(.horizontal, 20).padding(.vertical, 8)
+        .padding(10)
         .background(cardBackground)
     }
 
@@ -1157,26 +1211,35 @@ struct DashboardView: View {
 
     private func leaderboardRow(rank: Int, name: String, minutes: Int, isYou: Bool) -> some View {
         HStack(spacing: 12) {
-            Text(Self.medal(for: rank) ?? "#\(rank)")
+            Text(Self.medal(for: rank) ?? "#\(rank.formatted())")
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(rank <= 3 ? DT.emberWave : ink2)
-                .frame(width: 34, alignment: .leading)
+                .monospacedDigit()
+                .foregroundStyle(isYou ? linkInk : ink2)
+                .fixedSize()
+                .frame(minWidth: BoardLayout.rankColumn, alignment: .leading)
             Text(name)
                 .font(.system(size: 13, weight: isYou ? .bold : .regular))
                 .foregroundStyle(ink)
+                .lineLimit(1)
+                .help(name)
             if isYou {
                 Text("YOU")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(DT.emberWave)
+                    .foregroundStyle(linkInk)
                     .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(DT.emberWave.opacity(0.12)))
+                    .background(card, in: RoundedRectangle(cornerRadius: 5))
+                    .fixedSize()
             }
-            Spacer()
+            Spacer(minLength: 0)
             Text(Self.hoursMinutes(minutes) + " back")
-                .font(.system(size: 12.5, weight: .medium)).foregroundStyle(ink2)
+                .font(.system(size: 12.5, weight: isYou ? .semibold : .medium))
+                .foregroundStyle(isYou ? ink : ink2)
+                .fixedSize()
         }
+        .padding(.horizontal, BoardLayout.inset)
         .padding(.vertical, 11)
-        .background(isYou ? (dark ? DT.emberDark.opacity(0.10) : DT.emberLight.opacity(0.08)) : .clear)
+        .background(linkInk.opacity(isYou ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.vertical, isYou ? 3 : 0)
     }
 
     private static func medal(for rank: Int) -> String? {
@@ -2098,7 +2161,15 @@ struct DashboardView: View {
         isRefreshingLeaderboard = true
         defer { isRefreshingLeaderboard = false }
         _ = await analyticsClient.syncNow(controller: controller)
+        guard !Task.isCancelled, controller.settings.shareAnalytics else { return }
         await analyticsClient.fetchLeaderboard(deviceId: analyticsIdentity.identity.deviceId)
+        // Only a fresh, visible result qualifies. A cached row, a failed load
+        // or a visit before the first rank must leave the welcome available.
+        guard !Task.isCancelled, pane == .leaderboard, controller.settings.shareAnalytics,
+              !hasWelcomedLeaderboardRank, analyticsClient.leaderboardError == nil,
+              analyticsClient.syncError == nil, let you = analyticsClient.leaderboard?.you,
+              you.rank > 0 else { return }
+        showRankWelcome = true
     }
 
     private func commitLeaderboardName() {
@@ -2335,6 +2406,12 @@ private struct EmptyWave: View {
     }
 }
 
+private enum BoardLayout {
+    static let inset: CGFloat = 12
+    // A minimum so even a longer rank can expand without wrapping.
+    static let rankColumn: CGFloat = 48
+}
+
 /// The part of the leaderboard that stays anonymous.
 ///
 /// Each row is three redaction bars — no rank, no name, no total — under a
@@ -2361,8 +2438,6 @@ private struct MaskedBoardTail: View {
     private static let nameWidths: [CGFloat] = [104, 78, 122, 88, 68, 112, 94]
 
     private static let barHeight: CGFloat = 9
-    /// Matches the rank column in `leaderboardRow`.
-    private static let rankColumn: CGFloat = 34
 
     @ViewBuilder var body: some View {
         if count > 0 {
@@ -2387,6 +2462,7 @@ private struct MaskedBoardTail: View {
                 row(index: i, t: t)
             }
         }
+        .padding(.horizontal, BoardLayout.inset)
         // One announcement for the whole tail. Seven identical "anonymous
         // entry" rows would be noise, and the count is not the point.
         .accessibilityElement(children: .ignore)
@@ -2404,7 +2480,7 @@ private struct MaskedBoardTail: View {
         let stagger = Double(index) * 0.42
         return HStack(spacing: 12) {
             bar(width: 18, t: t - stagger)
-                .frame(width: Self.rankColumn, alignment: .leading)
+                .frame(width: BoardLayout.rankColumn, alignment: .leading)
             bar(width: Self.nameWidths[index % Self.nameWidths.count], t: t - stagger - 0.18)
             Spacer(minLength: 12)
             bar(width: 52, t: t - stagger - 0.34)

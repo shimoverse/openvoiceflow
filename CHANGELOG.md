@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.8] — 2026-12-19
+
+### Added
+- **Celebrate your rank.** The first time you see your rank on the leaderboard, a trophy and a burst of confetti welcome you. With Reduce Motion on, you’ll see the same welcome without the confetti.
+
+### Fixed
+- **Easier to read at a glance.** Longer ranks stay on one line. Your highlighted row now has space on both sides of your rank, name and time back.
+
 ## [0.8.7] — 2026-12-18
 
 ### Changed

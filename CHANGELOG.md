@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.9] — 2026-12-19
+
+### Added
+- **See every supported language.** Open **Settings → Speech** to see an alphabetical list below your current speech engine. The list changes when you switch models. Parakeet detects its 25 languages automatically. For other models, use the language menu to choose one.
+
 ## [0.8.8] — 2026-12-19
 
 ### Added

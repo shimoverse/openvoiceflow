@@ -1690,8 +1690,8 @@ struct DashboardView: View {
                         Text("Speech engine").fontWeight(.medium).foregroundStyle(ink)
                         if let option = activeModel {
                             let preview = option.showsLivePreview ? "Live preview" : "Text after release"
-                            let detail = option.usesMLX || option == .whistle ? "Apple Silicon" : "\(Self.languages.count) languages"
-                            Text(detail + " · " + preview).font(.caption).foregroundStyle(ink2)
+                            let detail = option.usesMLX || option == .whistle ? "Apple Silicon · " + preview : preview
+                            Text(detail).font(.caption).foregroundStyle(ink2)
                                 .help(option.guidance)
                         }
                     }
@@ -1713,7 +1713,7 @@ struct DashboardView: View {
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .sheet(item: $guide) { model in
                     ModelGuide(active: controller.settings.whisperModel, language: controller.settings.language,
-                               whisperLanguages: Self.languages, selected: model) {
+                               supportedLanguages: Self.supportedLanguages, selected: model) {
                         modelPreparation.choose($0.id, controller: controller)
                     }
                 }
@@ -1744,15 +1744,23 @@ struct DashboardView: View {
                         }
                     }
                 }
-                settingsRow("Language") {
-                    if controller.settings.whisperModel == LocalModel.parakeet.id {
-                        Text("Automatic · 25 languages").foregroundStyle(ink2)
+                let modelID = controller.settings.whisperModel
+                let supported = Self.supportedLanguages(for: modelID)
+                settingsRow(supported.count == 1 ? "Language" : "\(supported.count) supported languages") {
+                    if modelID == LocalModel.parakeet.id {
+                        Text("Automatic detection").foregroundStyle(ink2)
                     } else {
+                        let choices = Self.languageOptions(supported, including: controller.settings.language)
                         Picker("Language", selection: bind(\.language)) {
-                            ForEach(languageOptions, id: \.0) { Text($0.1).tag($0.0) }
+                            ForEach(choices, id: \.0) { Text($0.1).tag($0.0) }
                         }
-                        .labelsHidden().pickerStyle(.menu).frame(width: 170)
+                        .labelsHidden().pickerStyle(.menu).frame(width: 298, alignment: .trailing)
                     }
+                }
+                if supported.count > 1 {
+                    ModelLanguageGrid(languages: supported)
+                        .foregroundStyle(ink2)
+                        .padding(.horizontal, 16).padding(.bottom, 16)
                 }
             }
             .id(DiscoveryItem.parakeet)
@@ -2041,20 +2049,23 @@ struct DashboardView: View {
         if !opts.contains(where: { $0.0 == current }) { opts.insert((current, current), at: 0) }
         return opts
     }
-    private var languageOptions: [(String, String)] {
-        var opts = controller.settings.whisperModel == WhistleEngine.modelID
-            ? Self.languages.filter { WhistleEngine.supports(language: $0.0) }
-            : Self.languages
-        if let choice = LocalModel(rawValue: controller.settings.whisperModel), choice.usesMLX,
-           let codes = choice.codes {
-            opts = codes.map { ($0, LocalModel.displayName($0)) }.sorted { $0.1 < $1.1 }
+
+    // The catalog never includes the picker's placeholder for an unsupported saved choice.
+    static func supportedLanguages(for modelID: String) -> [(String, String)] {
+        if modelID == WhistleEngine.modelID {
+            return Self.languages.filter { WhistleEngine.supports(language: $0.0) }
         }
-        let current = controller.settings.language
-        if !opts.contains(where: { $0.0 == current }) {
-            let label = Self.languages.first(where: { $0.0 == current })?.1 ?? current
-            opts.insert((current, "\(label) (unsupported — choose another)"), at: 0)
+        if let codes = LocalModel(rawValue: modelID)?.codes {
+            return codes.map { ($0, LocalModel.displayName($0)) }.sorted { $0.1 < $1.1 }
         }
-        return opts
+        if modelID.hasSuffix(".en") { return Self.languages.filter { $0.0 == "en" } }
+        return Self.languages
+    }
+
+    static func languageOptions(_ supported: [(String, String)], including current: String) -> [(String, String)] {
+        guard !supported.contains(where: { $0.0 == current }) else { return supported }
+        let label = Self.languages.first(where: { $0.0 == current })?.1 ?? LocalModel.displayName(current)
+        return [(current, "\(label) (unsupported)")] + supported
     }
 
     private func reloadAPIKeyDraft() {

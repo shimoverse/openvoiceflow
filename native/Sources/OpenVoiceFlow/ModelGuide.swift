@@ -5,13 +5,9 @@ struct ModelGuide: View {
     @Environment(\.dismiss) private var dismiss
     let active: String
     let language: String
-    let whisperLanguages: [(String, String)]
+    let supportedLanguages: (String) -> [(String, String)]
     @State var selected: LocalModel
     let activate: (LocalModel) -> Void
-
-    private var names: [String] {
-        selected.codes?.map(LocalModel.displayName).sorted() ?? whisperLanguages.map(\.1).sorted()
-    }
 
     // The preview and language rows already cover these capabilities.
     private var recommendation: String {
@@ -112,18 +108,28 @@ struct ModelGuide: View {
             }
             Divider()
             DisclosureGroup {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 125), alignment: .leading)],
-                          alignment: .leading, spacing: 6) {
-                    ForEach(names, id: \.self) { name in
-                        Text(name)
-                    }
-                }
-                .font(.callout).textSelection(.enabled).padding(.top, 8)
+                ModelLanguageGrid(languages: supportedLanguages(selected.id))
+                    .padding(.top, 8)
             } label: {
                 Text(selected.languages).fontWeight(.medium)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.trailing, 8).padding(.vertical, 5)
+    }
+}
+
+/// Keep the list alphabetical even when the picker puts English first.
+struct ModelLanguageGrid: View {
+    let languages: [(String, String)]
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), alignment: .leading)],
+                  alignment: .leading, spacing: 6) {
+            ForEach(languages.sorted { $0.1 < $1.1 }, id: \.0) { language in
+                Text(language.1)
+            }
+        }
+        .font(.callout).textSelection(.enabled)
     }
 }

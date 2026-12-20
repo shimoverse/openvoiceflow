@@ -24,12 +24,12 @@ release.
 
 | Version | Supported          | Notes                                                       |
 |---------|--------------------|-------------------------------------------------------------|
-| 0.5.x   | ✅ Yes             | Current native line. Fixes ship as in-app updates.          |
-| 0.4.x   | ❌ No              | Superseded native line. Update in-app to 0.5.x.             |
+| 0.8.x   | ✅ Yes             | Current native line. Fixes ship as in-app updates.          |
+| 0.4–0.7.x | ❌ No              | Superseded native line. Update in-app to 0.8.x.             |
 | 0.3.x   | ❌ No              | EOL — the legacy Python CLI line.                           |
 | ≤ 0.2.x | ❌ No              | Frozen.                                                     |
 
-Only 0.5.x is supported. We do not backport.
+Only 0.8.x is supported. We do not backport.
 
 ---
 
@@ -58,7 +58,7 @@ email (with PGP key) will be published here if one is established.
 
 The more of this we have, the faster we can act:
 
-- Affected version (`openvoiceflow --version`).
+- Affected version (Dashboard → Settings).
 - macOS version and chip (Apple Silicon vs. Intel).
 - A clear description of the issue and the impact you believe it has.
 - Steps to reproduce, or a proof-of-concept.
@@ -127,53 +127,13 @@ If you're not sure, send it anyway and we'll route it.
 
 ---
 
-## Threat model
+## Native app permissions and data
 
-A short pointer, not a full document. The full version lives at
-[`THREAT_MODEL.md`](THREAT_MODEL.md).
+Microphone captures speech. Input Monitoring detects the hotkey. Accessibility sends paste and, when enabled, checks whether the original editable field still matches. **Current field** can paste into a password field in the same app. **Original field only** requires verification. Corrections come from edits you approve in History.
 
-OpenVoiceFlow holds three strong privileges on the user's Mac:
+Speech runs locally by default. Meta Muse and OpenRouter speech can receive audio if explicitly enabled. Cloud cleanup is a separate choice that sends transcript text and relevant personal context. Finished ordinary dictations are saved in local History even when paste fails. Private dictation skips History and recovery. Clipboard managers and destination apps can retain text.
 
-1. **Microphone access** — to capture audio for whisper.cpp.
-2. **Accessibility API** — to paste cleaned text at the cursor and (when enabled) to
-   read the focused text field for ~30 seconds after a paste so the auto-learner can
-   notice user corrections.
-3. **Apple Events** — to detect the frontmost app for per-app context.
-
-Together those mean a compromise of OpenVoiceFlow is roughly equivalent to a
-compromise of the user's interactive desktop session. The threat model documents how
-we limit blast radius (local-only audio, default-off transcript logging, default-off
-auto-learner, mode-600 config files, no dictation content in the Mac app's opt-out usage
-sharing) and what we explicitly don't
-defend against (a malicious operator who already has shell access as the user; a user
-who configures a hostile `llm_prompt`; supply-chain compromise of a chosen LLM
-provider).
-
----
-
-## Data minimization defaults
-
-A v0.3.0 fresh install ships with:
-
-- `log_transcripts: false` — no daily JSONL/MD transcript logs are written.
-- `auto_learn: false` — the Accessibility-API correction watcher is dormant until you
-  opt in via the Know Me interview.
-- `~/.openvoiceflow/*.json` — written with mode `600` (owner read/write only).
-- **No telemetry.** No usage pings, no crash reports, no install beacons. This applies to the
-  Python CLI described in this section. The native Mac app *does* share anonymous aggregate
-  usage counters. Builds with automatic crash reporting also send limited technical summaries.
-  Both controls default on. See `PRIVACY.md` §3 and §7 for details and how to turn each off.
-- `update_check: true` — the only outbound request we make on your behalf, hitting
-  `https://api.github.com/repos/shimoverse/openvoiceflow/releases/latest` once per
-  launch. Set `update_check: false` in `~/.openvoiceflow/config.json` to disable.
-
-Everything else — sending cleaned transcripts to a cloud LLM, indexing daily logs with
-`--search`, etc. — is opt-in or follows from a configuration choice the user made.
-
-The README's "Privacy at a glance" panel is the authoritative summary; this section
-exists so a security reviewer doesn't have to take a marketing page at face value.
-
----
+Aggregate usage sharing and limited technical crash reports start on, with separate controls in **Settings → Privacy + Updates**. See [native data flows, permissions and defaults](PRIVACY.md). The [legacy threat model](THREAT_MODEL.md) applies to the retired Python app.
 
 ## CVE history
 
@@ -187,8 +147,4 @@ GitHub Security Advisory on the repo.
 ## Notes for reviewers
 
 - The project is licensed under the GNU Affero General Public License v3.0; the maintainer is Shimoverse Studios (see `LICENSE`, `NOTICE`, and `LICENSING.md`).
-- The repo lives at `github.com/shimoverse/openvoiceflow` today and may move to a
-  personal account before public release. URLs in this file will be updated if so.
-- This document is part of the v0.3 readiness bundle. Pair reading:
-  [`PRIVACY.md`](PRIVACY.md), [`THREAT_MODEL.md`](THREAT_MODEL.md),
-  [`COMPLIANCE.md`](COMPLIANCE.md).
+- See [current privacy defaults](PRIVACY.md) and [compliance notes](COMPLIANCE.md).

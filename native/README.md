@@ -40,7 +40,9 @@ signed, notarized, stapled release pipeline — and why each step exists — rea
 | `Transcriber.swift`, `LocalSpeechProgress.swift` | WhisperKit lifecycle, model downloads, stable local sentences and live previews |
 | `MuseDictation.swift`, `MuseStream.swift`, `MuseSettingsView.swift` | Per-Mac opt-in, separate Keychain entry and one real-time speech connection per press |
 | `MeetingRecorder.swift`, `MeetingStore.swift`, `MeetingSummarizer.swift` | private CAF meeting capture/pause, disk library, bounded local note generation |
-| `CleanupProvider.swift` | optional LLM cleanup (5 backends, one protocol) |
+| `LocalModel.swift`, `LocalSpeechEngine.swift` | Local model recommendations and the Apple silicon helper for Parakeet, Qwen and Tara |
+| `DictationTools.swift`, `DictationViews.swift` | Session timing, smart formatting and approved corrections |
+| `CleanupProvider.swift` | Optional local and cloud text rewriting |
 | `Paster.swift` | ⌘V synthesis with clipboard restore |
 | `HUDController.swift` | floating waveform HUD |
 | `DashboardView.swift` | dashboard window (history, stats, dictionary, snippets, styles, settings) |
@@ -59,9 +61,11 @@ Design provenance for the UI lives in git history (phase-06 redesign);
 
 Meetings keep generated notes separate from editable personal notes. Stop drains
 the entire transcript before bounded-window note generation and a topic title;
-manual titles are preserved. On macOS 26 with an available on-device Apple model,
-notes are concise model summaries; elsewhere they are labeled extractive
-transcript excerpts, not generative summaries. Failures retain audio/transcript
+manual titles are preserved. On macOS 26 with Apple Intelligence available, a local model can group
+sentences from the transcript. Other Macs use deterministic grouping.
+Both paths retain source wording. See the [meeting notes contract](docs/meeting-notes-product-contract.md).
+
+Failures retain audio/transcript
 and offer retry. Paused audio is not written or counted in the saved duration;
 Stop also works while paused. Recording consent can be dismissed only on Start
 and reopened or reset in Meetings; macOS microphone permission is unchanged.

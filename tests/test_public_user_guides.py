@@ -9,14 +9,15 @@ from tests.test_markdown_links import markdown_targets
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 SPOKES = (
+    "choose-speech-model.md",
     "troubleshoot-dictation.md",
     "choose-cleanup.md",
     "verify-offline.md",
     "local-transcription-and-cleanup.md",
 )
 PAGES = (DOCS / "README.md", *(DOCS / name for name in SPOKES))
-RELEASE = "native-v0.6.7"
-PINNED_SHA = "7feb064ad0d1839d5a0f4dbe03aa9d871dbdc876"
+RELEASE = "native-v0.8.8"
+PINNED_SHA = "50354f54b8cc0765d0153c838ac8a0012798a27c"
 
 
 def _anchors(path):
@@ -76,7 +77,7 @@ def test_guides_pin_released_source_and_state_network_privacy_boundary():
 
     for page in PAGES:
         text = page.read_text(encoding="utf-8")
-        assert RELEASE in text and "November 30, 2026" in text
+        assert RELEASE in text and "December 19, 2026" in text
         assert "../PRIVACY.md" in text
         for url in re.findall(r"https://github.com/shimoverse/openvoiceflow/blob/([^/]+)/native/Sources/", text):
             assert url == PINNED_SHA, f"{page}: cite immutable released source"
@@ -92,3 +93,17 @@ def test_guides_pin_released_source_and_state_network_privacy_boundary():
     troubleshoot = (DOCS / "troubleshoot-dictation.md").read_text(encoding="utf-8")
     assert "**History**" in troubleshoot and "**Copy**" in troubleshoot
     assert "Review results" not in troubleshoot
+
+
+def test_speech_and_recovery_guides_explain_current_choices():
+    models = (DOCS / "choose-speech-model.md").read_text(encoding="utf-8")
+    for name in ("NVIDIA Parakeet V3", "Whisper Small", "Qwen3-ASR 1.7B", "Trelis Tara",
+                 "Apple silicon", "6 GB", "25 languages", "before paste", "synthetic English"):
+        assert name in models
+    for name in ("verify-offline.md", "local-transcription-and-cleanup.md"):
+        guide = (DOCS / name).read_text(encoding="utf-8")
+        for term in ("On this Mac", "Meta Muse", "OpenRouter", "crash"):
+            assert term in guide
+    recovery = (DOCS / "troubleshoot-dictation.md").read_text(encoding="utf-8")
+    for term in ("Current field", "Original field only", "password", "Private dictation"):
+        assert term in recovery

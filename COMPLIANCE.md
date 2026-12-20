@@ -26,7 +26,7 @@ OpenVoiceFlow is a free and open source, single-developer macOS dictation tool u
 - **Source available for audit.** The source is public on GitHub: <https://github.com/shimoverse/openvoiceflow>. Any use follows the repository license (AGPL-3.0); a distributed or network-offered modified version must publish complete corresponding source under the same license and retain the required attribution.
 - **Transparent.** Build scripts, install scripts, and CI workflows are in-tree. The small analytics/leaderboard API is explicitly disclosed in `PRIVACY.md` §7; it never receives audio or dictated text.
 - **BYOK.** You bring your own key for whichever LLM provider you choose; the contract is between you and that provider.
-- **Local-first transcription.** By default, WhisperKit processes audio on this Mac. Enabling Meta live dictation sends hotkey audio directly to Meta with your own API key. OpenRouter speech sends the full recording after release. Select On this Mac for local-only transcription.
+- **Local-first transcription.** By default, a local model such as NVIDIA Parakeet V3 or Whisper processes audio on this Mac. Enabling Meta live dictation sends hotkey audio directly to Meta with your own API key. OpenRouter speech sends the full recording after release. Select On this Mac for local-only transcription.
 - **User-owned content, on user-owned hardware.** Profile, dictionary, snippets, history, and optional logs live in the app's Application Support folder. We do not sync, mirror, or back up that content. If anonymous usage sharing is enabled (the default since v0.5.7), the app sends only the aggregate counters and pseudonymous fields listed in `PRIVACY.md` §7; never audio, dictated text, dictionary, snippets, or profile content.
 
 ---
@@ -52,7 +52,7 @@ If you need a Data Processing Addendum, sign one **with the LLM provider you cho
 - OpenRouter: <https://openrouter.ai/terms>
 - Groq: contact Groq for their current DPA.
 
-If your situation makes any external processor unacceptable (legal, contractual, or policy reasons), use the **Ollama** backend or leave cleanup **Off** — both keep transcripts on the Mac. To eliminate the app's other routine runtime egress, also disable anonymous usage sharing and automatic update checks in Settings. Initial model download and app installation still require their documented network sources.
+To keep speech and cleanup local, choose **On this Mac** and leave cleanup **Off** or use a verified local model. Review usage sharing, automatic crash reports and update checks separately in **Settings → Privacy + Updates**. Initial model downloads require a connection. Check the destination app and clipboard managers as well.
 
 ---
 
@@ -81,10 +81,9 @@ OpenVoiceFlow can work for low-stakes BYOK-tolerant teams. It is **not** a manag
 
 - **Decide whether the LLM-backend data flow is acceptable** under your DLP, data-residency, and acceptable-use policies. Different employees may pick different backends; the deployment is only as restrictive as the locked configuration.
 - **Keep both cloud speech options off and consider Ollama-only deployments** to keep transcripts on-device. This eliminates the cloud LLM as a sub-processor entirely.
-- **Pre-stage `whisper-cpp` and the model file** via your MDM (Jamf, Mosyle) or a `brew bundle` so the bootstrap doesn't pull from external networks at first launch on a managed Mac.
-- **Ship a managed config** by writing `~/.openvoiceflow/config.json` during provisioning. For lock-down, pin: `update_check: false`, `log_transcripts: false`, `auto_learn: false`, `llm_backend: "ollama"`. (See [`PRIVACY.md`](PRIVACY.md) for the full config-key list.)
-- **Note that the current v0.3.6 hosted DMGs are Developer ID signed, Apple-notarized, and stapled.** MDM-aware orgs may still want to wrap the install differently (re-sign with an internal Developer ID, ship as a signed `.pkg`, or build from source in-house).
-- **There is no enterprise key-management story.** Each employee's API keys land in their own `~/.openvoiceflow/config.json` (mode 600). No central rotation, no SSO, no SCIM.
+- **Prepare the native speech model** during onboarding. The legacy Python configuration and `whisper-cpp` setup do not configure the native app.
+- **Review local History and clipboard handling** before deployment. Private dictation skips History and recovery. The destination can still retain pasted text.
+- **Review API key management.** The native app stores keys in each user’s macOS Keychain. There is no central rotation, SSO or SCIM.
 
 If any of the above is a deal-breaker, OpenVoiceFlow is not the right fit and you should choose a vendor with a real procurement contract.
 
@@ -94,7 +93,7 @@ If any of the above is a deal-breaker, OpenVoiceFlow is not the right fit and yo
 
 There is **no central dictation-content or admin-audit service**. The analytics/leaderboard API receives aggregate counters and pseudonymous fields when sharing is enabled, but it does not receive per-dictation content or provide organizational access reports or admin audit trails.
 
-Per-machine, when `log_transcripts: true` is set by the user, daily transcript logs are written to `~/.openvoiceflow/logs/YYYY-MM-DD.{md,jsonl}` as **local plaintext files (mode 600)**. They live on the user's Mac and can be inspected, exported, or deleted by the user (or by an admin with filesystem access on a managed Mac).
+The native app saves finished non-private dictations in local History. The separate technical crash reporting service described in [the privacy policy](PRIVACY.md) excludes transcripts and audio.
 
 ---
 
@@ -104,7 +103,7 @@ We do not centrally retain audio, dictated text, profile content, dictionary ent
 
 - Configuration, profile, dictionary, snippets, stats, and logs **exist until the user deletes them**.
 - We do not sync, mirror, or back up any of these files. You delete a file, it's gone.
-- Each LLM provider has its own retention policy for the transcripts you send through them. Read theirs.
+- Each speech or cleanup provider has its own retention policy for audio or text you send. Read theirs.
 
 ---
 

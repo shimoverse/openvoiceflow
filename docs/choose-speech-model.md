@@ -4,6 +4,8 @@ For fast English dictation on Apple silicon, start with **NVIDIA Parakeet V3**. 
 
 ## Set up or switch
 
+In version 0.8.9, **Settings → Speech** lists every supported language below your current speech engine. Parakeet detects the language automatically. For other models, choose a language from the menu. Use **Compare models** to check a different model before downloading it.
+
 1. Open **Settings → Speech → Live dictation** and select **On this Mac**. You don’t need an API key for local speech.
 2. In **Settings → Speech → Compare models**, select a model, expand its languages and choose **Use model**. Wait for the download to finish before going offline.
 3. To see a draft, enable **Settings → Dictation → Show words as you speak**. Hold your shortcut in a new note and release it after a sentence. Only the final result goes to paste. Private dictation skips previews and History.

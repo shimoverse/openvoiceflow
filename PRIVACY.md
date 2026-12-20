@@ -49,7 +49,7 @@ See [LICENSING.md](LICENSING.md).
 ## 1. TL;DR
 
 - **Audio stays on your Mac by default.** New installs preselect NVIDIA Parakeet V3 on compatible Apple silicon Macs and Whisper on other Macs. An update keeps the existing choice. If you explicitly select **Whistle (Beta)** in Settings, the app separately downloads Cactus's executable and model, then passes audio through a local FIFO to the executable in a network-denied macOS sandbox. Parakeet, Qwen and Tara use a bundled local worker and in-memory pipes. Local recognition does not upload audio. Audio can remain briefly in memory for the app's Retry action; it is not saved as a recording.
-- **Private dictation** is optional and runs only local recognition. It skips cleanup, History, corrections, usage reporting for that take, session metrics, Retry and Paste last dictation. It requires automatic paste. Delivery can temporarily use the system clipboard. Clipboard managers and the destination may keep a copy. No private result is available for recovery if delivery fails.
+- **Private dictation** is optional and runs only local recognition. It skips cleanup, History, corrections, usage and dictation-error reporting for that take, session metrics, Retry and Paste last dictation. It requires automatic paste. Delivery can temporarily use the system clipboard. Clipboard managers and the destination may keep a copy. No private result is available for recovery if delivery fails.
 - **OpenRouter speech is optional and off by default.** Check your own speech key without audio to enable sending the complete recording to OpenRouter after release. This includes speech in password fields. Avoid dictating secrets. The speech key and consent are separate from text cleanup. Switching providers turns off the old connection. Switching cannot recall audio already sent.
 - **Live dictation with Meta is optional and off by default.** Choosing **Check key and enable Meta** sends your key to Meta for an audio-free check. After success, the key is stored in Keychain and this Mac remembers your consent. Microphone audio streams directly to Meta while the hotkey is held, including for short or cancelled takes and in password fields. Avoid dictating secrets. Turning it off stops further streaming but cannot recall audio already sent. You can remove the saved key separately.
 - **Cleanup is Off by default.** Out of the box, OpenVoiceFlow pastes the raw on-device transcript with no rewrite request. You have to choose a provider yourself. Model downloads, signed updates, and opt-out aggregate usage sharing are separate network flows.
@@ -94,13 +94,13 @@ Everything OpenVoiceFlow knows about you lives in one of the rows below.
 2. **Text.** Local features include exact snippets, approved corrections and optional Smart formatting. Rewriting defaults to Off. Apple’s on-device model and local Ollama run on your Mac. Cloud cleanup sends the transcript and applicable profile, dictionary and snippet context to the selected provider.
 3. **Delivery.** Finished non-private dictations go to local History. Automatic paste temporarily uses the clipboard. The destination app and clipboard managers can retain text. Private dictation requires automatic paste, keeps speech local and skips cleanup, History and recovery.
 
-Downloads, Sparkle update checks, anonymous usage sharing and technical crash reports are separate network activities described below.
+Downloads, Sparkle update checks, anonymous usage sharing, technical crash and dictation reports are separate network activities described below.
 
 ---
 
 ## 3. Sub-processors — who else sees your data
 
-Our usage and crash reporting services receive the limited data described below. If you enable a cloud speech or cleanup provider, the app sends requests directly to that provider under its terms.
+Our usage and diagnostic reporting services receive the limited data described below. If you enable a cloud speech or cleanup provider, the app sends requests directly to that provider under its terms.
 
 The third parties your install can talk to:
 
@@ -117,6 +117,10 @@ The third parties your install can talk to:
 - **Automatic crash reports** go to `openvoiceflow.com/api/analytics/crash`. Builds through 0.8.5 have no reporter. Starting with 0.8.6, **Send crash reports automatically** defaults to on for new installs and upgrades. Turn it off under Settings → Privacy + Updates. This cancels pending uploads and skips crashes from disabled periods, even after you turn it back on.
 - After launch and every 15 minutes while running, the app checks recent OpenVoiceFlow and LocalSpeech `.ips` files in your user DiagnosticReports folder. Only fatal reports from the current enabled period, at most seven days old, qualify. If macOS has no accessible report, nothing is sent. Offline submissions can retry during this period.
 - A summary contains the app or helper name, available software versions, binary build UUID, exception and signal categories, subsystem, up to 12 relative code offsets and a hash of a random per-crash ID for duplicate prevention. The server records receipt time. These records have no installation ID or leaderboard link. The daily cleanup removes records older than 30 days. The setting and recent delivery receipts live in local app preferences. Turning it off leaves Apple's reports on your Mac and does not retract summaries already sent.
+- **Automatic dictation error reports (since 0.8.10)** go to `openvoiceflow.com/api/analytics/diagnostics`. **Send dictation error reports automatically** in Settings → Privacy + Updates starts on for new installs and upgrades unless the existing crash or usage sharing choice is off. The switch is independent afterward. Private dictation is excluded. Turning it off cancels pending uploads and clears the offline queue. No automatic reports are created while it is off.
+- Reports describe detectable microphone, speech recognition, cleanup, paste and History errors. They contain app version/build, macOS version, architecture, fixed stage/outcome categories, a recognized destination app category or “other,” selected speech model category, speech/cleanup provider category, durations and paste/copy settings. No raw errors, app or window titles, sites, field values, audio, transcripts, clipboard data, keys, file paths or device/leaderboard identifiers are included. A random report ID prevents duplicates. A paste command being sent does not establish that the destination inserted it. Unusually slow recognition is reported as still running.
+- Up to 12 recent non-private technical steps are held in memory for the explicit Report a problem form. For failures, a bounded technical sequence from the current take can be sent automatically. Repeated equal failure categories are suppressed for a minute. Up to 30 pending automatic reports can be kept in local preferences and retried for seven days. Private dictation clears the session diagnostic list and pauses automatic uploads. Server records are retained for 30 days.
+- **Manual problem reports** are submitted directly from History → Report a problem or Feedback → Bug. You can include a description, optional reply email and optional recent technical details, including a paste dispatched result. The form sends these only when you press Send and shows a receipt when accepted. Avoid entering sensitive content in the description. The server retains these reports for 30 days, separately from leaderboard data. Other Feedback categories open your email app.
 - **OpenVoiceFlow's usage and leaderboard API** (`openvoiceflow.com/api/...`) — **only if** "Share anonymous usage & leaderboard rank" is on (Settings ▸ Privacy + Updates, on by default since v0.5.7). Receives a device ID, a display name you choose, and aggregate counters — see §7 for the exact fields and how to turn it off.
 
 Both cloud dictation and cleanup are **Off by default**. If you select a cloud cleanup provider, it receives the transcript and applicable context separately from the speech engine. The aggregate usage summary never contains dictated content.
@@ -153,16 +157,17 @@ You can change these defaults in the app.
 | **Prepare VS Code accessibility** | **off** | With automatic paste and existing Accessibility permission, prepare VS Code's accessibility tree. Resource use may remain higher until VS Code exits; turning this off stops queued preparation, not an already-enabled tree. |
 | **Smart formatting** | off | Formats lists, dates, spoken email addresses and digits locally. |
 | **Send crash reports automatically** | on | Since 0.8.6, sends limited technical summaries as described in §3. |
+| **Send dictation error reports automatically** | on, unless crash or usage sharing was off at first setup | Since 0.8.10, sends content-free technical reports described in §3. |
 | **Update check (Sparkle)** | on | Checks the signed appcast for a newer build. |
 
-Because both cloud speech options and cleanup ship **Off**, a fresh install sends no dictation content over the network. Baseline requests include Sparkle update checks and, when enabled, crash summaries (§3) and aggregate usage (§7). Choosing Whistle (Beta) in Settings adds a one-time executable/model download request; it never carries audio or transcript. If you enable a cloud cleanup provider, transcript text and context are sent to that provider under your own key.
+Because both cloud speech options and cleanup ship **Off**, a fresh install sends no dictation content over the network. Baseline requests include Sparkle update checks and, when enabled, crash and dictation error summaries (§3) and aggregate usage (§7). Choosing Whistle (Beta) in Settings adds a one-time executable/model download request; it never carries audio or transcript. If you enable a cloud cleanup provider, transcript text and context are sent to that provider under your own key.
 
 ---
 
 ## 6. What the app doesn't do
 
 - **Usage sharing never includes dictation audio or text.** Optional Meta live dictation or OpenRouter speech can send microphone audio off the Mac. Cleanup processes text locally unless you explicitly enable a cloud cleanup provider; in that case the provider receives transcript and context as described in §3. The anonymous usage summary (§7) contains aggregate counts only.
-- **No raw crash logs.** Summaries exclude audio, dictation, clipboard contents, file paths, error messages, memory contents, usernames and device IDs.
+- **No raw crash or dictation logs.** Automatic summaries exclude audio, dictation, clipboard contents, file paths, error messages, memory contents, usernames and device IDs.
 - **No shared keys.** OpenVoiceFlow ships with no embedded API keys. You bring your own, and it lives in your Keychain.
 - **No cloud sync of settings or profile.** Those stay local regardless of the usage-sharing toggle.
 - **No accounts.** There is no sign-up, no login, no email collected. The usage summary's device ID identifies one app installation, not a person; installations are never merged by nickname.

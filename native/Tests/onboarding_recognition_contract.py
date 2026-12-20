@@ -75,10 +75,10 @@ fixture = fixture.replace(
         let id:UUID; var destination=DictationDestination(appName:"Synthetic browser"); let settings:FixtureSettings
         var mode=RewriteMode.humanProse; var style=FixtureStyle.default; var context=""
     }
-    var take:Take?
     final class LiveProbe {
         var message:String?
         var result:String?
+        func hasActiveStream(for id:UUID) -> Bool { result != nil }
         func finalText(for id:UUID) async -> String? { result }
     }
     struct FullDecode {
@@ -160,7 +160,7 @@ struct ContextStore { let promptFragment="" }
 struct SnippetStore { func match(_ raw:String)->String? { nil } }
 struct FixtureLog { func error(_ text:String) {} }
 enum WhistleError:Error { case unsupportedLanguage }
-enum RewriteFailure { case off, insufficientCredits, unavailable, suspiciousOutput, timeout, cancelled; var pausesCloud:Bool { self == .insufficientCredits } }
+enum RewriteFailure: String { case off, insufficientCredits, unavailable, suspiciousOutput, timeout, cancelled; var pausesCloud:Bool { self == .insufficientCredits } }
 struct RewriteOutcome { let text:String; let reason:RewriteFailure? }
 enum CleanupFactory { static func make(_ settings:FixtureSettings)->Int { 0 } }
 enum RewriteEngine {

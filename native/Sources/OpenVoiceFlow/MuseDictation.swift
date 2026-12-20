@@ -110,6 +110,7 @@ import Foundation
     }
 
     func finish(sampleCount: Int) { active?.stream.finish(sampleCount: sampleCount) }
+    func hasActiveStream(for id: UUID) -> Bool { active?.id == id }
 
     /// An empty or interrupted stream cannot supply final text. In particular,
     /// never submit the last partial to cleanup, paste or History.

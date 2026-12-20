@@ -15,6 +15,10 @@ enum DeliveryStatus: Equatable {
     }
 }
 
+enum PasteFailureDetail: String {
+    case superseded, clipboardChanged, clipboardSnapshotFailed, clipboardWriteFailed, pasteEventFailed
+}
+
 /// Owns the final serialized transaction; tests inject clipboard/focus boundaries.
 @MainActor final class SafeDelivery {
     private(set) var busy = false
@@ -31,10 +35,11 @@ enum DeliveryStatus: Equatable {
                  clipboardVersion: () -> Int, prepare: () -> Int?, dispatch: () -> Bool,
                  restore: () -> Void, wait: () async -> Void,
                  keepOnClipboard: Bool = false, shouldKeep: () -> Bool = { true },
-                 onCopy: () -> Void = {}) async -> DeliveryStatus {
-        guard !busy, current() else { return .copyAvailable }
+                 onCopy: () -> Void = {},
+                 onFailure: (PasteFailureDetail) -> Void = { _ in }) async -> DeliveryStatus {
+        guard !busy, current() else { onFailure(.superseded); return .copyAvailable }
         if let failure = targetStatus() { return failure }
-        guard clipboardVersion() == expectedClipboard else { return .copyAvailable }
+        guard clipboardVersion() == expectedClipboard else { onFailure(.clipboardChanged); return .copyAvailable }
         busy = true
         defer {
             busy = false
@@ -49,9 +54,11 @@ enum DeliveryStatus: Equatable {
                 if current() && keepOnClipboard && shouldKeep() { onCopy() }
                 else { restore() }
             }
+            if failure == nil { onFailure(current() ? .clipboardChanged : .superseded) }
             return failure ?? .targetChanged
         }
         guard dispatch() else {
+            onFailure(.pasteEventFailed)
             if clipboardVersion() == ownership {
                 if keepOnClipboard && shouldKeep() && current() { onCopy() }
                 else { restore() }
@@ -196,6 +203,7 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                         keepOnClipboard: Bool = false, shouldKeep: () -> Bool = { true },
                         onCopy: () -> Void = {},
                         onWait: (_ countAsDelivered: Bool) -> Void = { _ in },
+                        onFailure: (PasteFailureDetail) -> Void = { _ in },
                         sendCommandV: (() -> Bool)? = nil,
                         wait: (() async -> Void)? = nil) async -> DeliveryStatus {
         let clipboard = clipboard ?? temporaryClipboard
@@ -209,15 +217,17 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         let status = await delivery.deliver(expectedClipboard: expected, current: isCurrent,
             targetStatus: { target.deliveryFailure(using: access).map(DeliveryStatus.init) }, clipboardVersion: { clipboard.changeCount },
             prepare: {
-                guard let snapshot = clipboard.snapshot() else { return nil }
+                guard let snapshot = clipboard.snapshot() else { onFailure(.clipboardSnapshotFailed); return nil }
                 saved = snapshot
                 // Lazy pasteboard providers can block while another process copies.
                 // Abort BEFORE replacing a newer value, not only before Cmd-V.
-                guard isCurrent(), clipboard.changeCount == expected else { return nil }
+                guard isCurrent() else { onFailure(.superseded); return nil }
+                guard clipboard.changeCount == expected else { onFailure(.clipboardChanged); return nil }
                 let write = target.isCodex && !keepOnClipboard
                     ? clipboard.offerTemporaryText(text) : clipboard.replace(with: text)
                 didProvideText = write.didProvideText
                 guard write.written else {
+                    onFailure(.clipboardWriteFailed)
                     if clipboard.changeCount == write.ownership { clipboard.restore(saved) }
                     return nil
                 }
@@ -236,7 +246,7 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                     // Cancellation must never shorten a busy editor's read window.
                     await Task.detached { try? await Task.sleep(until: deadline, clock: .continuous) }.value
                 }
-            }, keepOnClipboard: keepOnClipboard, shouldKeep: shouldKeep, onCopy: onCopy)
+            }, keepOnClipboard: keepOnClipboard, shouldKeep: shouldKeep, onCopy: onCopy, onFailure: onFailure)
         if status == .pasteDispatched, didProvideText?() == false { return .pasteUnconfirmed }
         return status
     }

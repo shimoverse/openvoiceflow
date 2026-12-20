@@ -1,22 +1,20 @@
 import AppKit
 import SwiftUI
 
-/// "Send Feedback" — a short form presented from the sidebar, below Settings.
-///
-/// OpenVoiceFlow ships no telemetry and no backend (see privacy-architecture
-/// docs), so there is nowhere to POST a submission to. Feedback goes out the
-/// same door the docs already point people to — a `mailto:` to
-/// contact@openvoiceflow.com — opened only when the user taps Send. Nothing is
-/// gathered passively or on a timer.
-///
-/// What rides along is a small, aggregate usage snapshot (word/time totals,
-/// streak, first-use date, last 7 days) so a report arrives with context.
-/// It never includes dictation text, snippets, dictionary entries, or the
-/// Know-Me profile — only counters already shown on the dashboard.
+/// Bug reports go directly to the private support service. Other feedback
+/// continues through the user's email app. Only deliberately entered text and
+/// the optional fixed technical diagnostics accompany a bug submission.
 struct FeedbackView: View {
     @ObservedObject var controller: AppController
     let onDismiss: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var diagnostics = DictationDiagnostics.shared
+
+    init(controller: AppController, onDismiss: @escaping () -> Void, reportProblem: Bool = false) {
+        self.controller = controller
+        self.onDismiss = onDismiss
+        _category = State(initialValue: reportProblem ? .bug : .idea)
+    }
 
     enum Category: String, CaseIterable, Identifiable {
         case bug = "Something's broken"
@@ -42,29 +40,44 @@ struct FeedbackView: View {
     @State private var message = ""
     @State private var contact = ""
     @State private var handoffFailed = false
+    @State private var includeDiagnostics = true
+    @State private var sendingReport = false
+    @State private var submitted = false
+    @State private var reportFailed = false
+    @State private var pendingReport: DiagnosticReport?
 
     private var dark: Bool { scheme == .dark }
     private var ink: Color { dark ? DT.inkDark : DT.inkLight }
     private var ink2: Color { dark ? DT.ink2Dark : DT.ink2Light }
     private var fill: Color { dark ? .white.opacity(0.06) : .black.opacity(0.05) }
 
-    private var canSend: Bool { !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var reportLengthValid: Bool {
+        message.utf8.count <= 8000 && contact.utf8.count <= 254 &&
+            !message.contains("\0") && !contact.contains("\0")
+    }
+
+    private var canSend: Bool {
+        !sendingReport && !submitted && (category != .bug || reportLengthValid) && (!message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+            (category == .bug && includeDiagnostics && !controller.privateMode && !diagnostics.recent.isEmpty))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Send feedback").font(.system(size: 20, weight: .bold)).foregroundStyle(ink)
+                Text(category == .bug ? "Report a problem" : "Send feedback").font(.system(size: 20, weight: .bold)).foregroundStyle(ink)
                 Spacer()
-                Button("Cancel") { onDismiss() }.buttonStyle(.plain).foregroundStyle(ink2)
+                Button(submitted ? "Done" : "Cancel") { onDismiss() }.buttonStyle(.plain).foregroundStyle(ink2)
+                    .disabled(sendingReport)
             }
 
             Picker("", selection: $category) {
                 ForEach(Category.allCases) { Text($0.shortLabel).tag($0) }
             }
-            .labelsHidden().pickerStyle(.segmented)
+            .labelsHidden().pickerStyle(.segmented).disabled(sendingReport || submitted)
 
             TextEditor(text: $message)
                 .font(.system(size: 13))
+                .disabled(sendingReport || submitted)
                 .scrollContentBackground(.hidden)
                 .padding(8)
                 .frame(height: 130)
@@ -81,6 +94,27 @@ struct FeedbackView: View {
             TextField("Email (optional)", text: $contact)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 13))
+                .disabled(sendingReport || submitted)
+
+            if category == .bug && !submitted {
+                Toggle("Include recent technical diagnostics", isOn: $includeDiagnostics)
+                    .disabled(controller.privateMode || diagnostics.recent.isEmpty || sendingReport)
+                Text(controller.privateMode ? "Private dictation has no diagnostic history." :
+                    "Includes app and macOS versions, error categories, timings, settings and supported app names. No audio, transcripts or clipboard contents.")
+                    .font(.caption).foregroundStyle(ink2)
+                if !reportLengthValid {
+                    Text("Please shorten the description or email address.").font(.caption).foregroundStyle(DT.errorAccent)
+                }
+                if reportFailed {
+                    Text("Couldn’t send your report. Your draft is still here. Try again or copy your message.")
+                        .font(.caption).foregroundStyle(DT.errorAccent)
+                    Button("Copy message") { _ = Paster.copy(message) }.buttonStyle(.plain)
+                }
+            }
+            if submitted {
+                Text("Report received. Thank you for helping improve OpenVoiceFlow.")
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(ink)
+            }
 
             if handoffFailed {
                 Text("Couldn’t open your email app. Your draft is still here; try again or copy it.")
@@ -95,16 +129,49 @@ struct FeedbackView: View {
 
             HStack {
                 Spacer()
-                Button("Send") { send() }
+                if submitted {
+                    Button("Done") { onDismiss() }.buttonStyle(.borderedProminent).tint(DT.emberWave)
+                } else {
+                    if sendingReport { ProgressView().controlSize(.small) }
+                    Button(sendingReport ? "Sending…" : "Send") {
+                        if category == .bug { submitProblem() } else { send() }
+                    }
                     .buttonStyle(.borderedProminent).tint(DT.emberWave)
                     .disabled(!canSend)
+                }
             }
         }
         .padding(24)
-        .frame(width: 480, height: 380)
+        .frame(width: 480, height: category == .bug ? 480 : 380)
+        .onChange(of: message) { _, _ in pendingReport = nil; reportFailed = false }
+        .onChange(of: contact) { _, _ in pendingReport = nil; reportFailed = false }
+        .onChange(of: includeDiagnostics) { _, _ in pendingReport = nil; reportFailed = false }
+        .onChange(of: category) { _, _ in pendingReport = nil; reportFailed = false }
+        .onChange(of: controller.privateMode) { _, _ in pendingReport = nil }
+        .interactiveDismissDisabled(sendingReport || reportFailed)
         .background(SheetOutsideClickDismissal(onOutsideClick: {
-            if !handoffFailed { onDismiss() }
+            if !handoffFailed && !sendingReport && !reportFailed { onDismiss() }
         }))
+    }
+
+    private func submitProblem() {
+        guard canSend else { return }
+        let cleanMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reply = contact.trimmingCharacters(in: .whitespacesAndNewlines)
+        let events = includeDiagnostics && !controller.privateMode ? diagnostics.recent : []
+        let report = pendingReport ?? DiagnosticReport(kind: .manual, events: events,
+            message: cleanMessage.isEmpty ? nil : cleanMessage, email: reply.isEmpty ? nil : reply)
+        pendingReport = report
+        sendingReport = true
+        reportFailed = false
+        Task {
+            let accepted = await diagnostics.submit(report)
+            sendingReport = false
+            if accepted {
+                controller.usageCounters.record(.feedbackSent)
+                submitted = true
+            } else { reportFailed = true }
+        }
     }
 
     private func send() {

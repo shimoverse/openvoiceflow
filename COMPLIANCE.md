@@ -52,7 +52,7 @@ If you need a Data Processing Addendum, sign one **with the LLM provider you cho
 - OpenRouter: <https://openrouter.ai/terms>
 - Groq: contact Groq for their current DPA.
 
-To keep speech and cleanup local, choose **On this Mac** and leave cleanup **Off** or use a verified local model. Review usage sharing, automatic crash reports and update checks separately in **Settings → Privacy + Updates**. Initial model downloads require a connection. Check the destination app and clipboard managers as well.
+To keep speech and cleanup local, choose **On this Mac** and leave cleanup **Off** or use a verified local model. Review usage sharing, automatic crash and dictation error reports, and update checks separately in **Settings → Privacy + Updates**. Initial model downloads require a connection. Check the destination app and clipboard managers as well.
 
 ---
 
@@ -93,7 +93,7 @@ If any of the above is a deal-breaker, OpenVoiceFlow is not the right fit and yo
 
 There is **no central dictation-content or admin-audit service**. The analytics/leaderboard API receives aggregate counters and pseudonymous fields when sharing is enabled, but it does not receive per-dictation content or provide organizational access reports or admin audit trails.
 
-The native app saves finished non-private dictations in local History. The separate technical crash reporting service described in [the privacy policy](PRIVACY.md) excludes transcripts and audio.
+The native app saves finished non-private dictations in local History. The separate technical crash and automatic dictation error reporting services described in [the privacy policy](PRIVACY.md) excludes transcripts and audio.
 
 ---
 

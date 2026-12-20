@@ -17,7 +17,9 @@ publish their complete source under the same license. See
 
 ## Found a bug?
 
-Open a GitHub Issue: <https://github.com/shimoverse/openvoiceflow/issues/new>.
+In OpenVoiceFlow 0.8.10 or newer, use **History → Report a problem**, or select **Bug** in Feedback. Add a description and optional reply email, and choose whether to include recent technical diagnostics. You will see a receipt when the report reaches us.
+
+You can also open a GitHub Issue: <https://github.com/shimoverse/openvoiceflow/issues/new>.
 
 Include:
 - Your macOS version (`sw_vers -productVersion`)

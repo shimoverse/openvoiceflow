@@ -303,6 +303,8 @@ Draft().check()
         callback = callback[callback.index("{"):]
         run_swift('''import Foundation
 var handoffFailed = true
+var sendingReport = false
+var reportFailed = false
 var dismissals = 0
 func onDismiss() { dismissals += 1 }
 let outsideClick: () -> Void = ''' + callback + '''

@@ -104,7 +104,10 @@ enum FakeHUDState {
 }
 enum FakeHUDError { case microphone }
 
+enum DiagnosticStage { case capture }
+enum DiagnosticReason { case microphoneUnavailable, noAudio, ok }
 @MainActor final class AppController {
+    func reportDiagnostic(_ stage: DiagnosticStage, _ reason: DiagnosticReason, duration: Double = 0) {}
     var isListening = true
     var isRecording = false
     var isWorking = false

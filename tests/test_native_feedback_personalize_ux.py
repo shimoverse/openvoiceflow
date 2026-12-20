@@ -26,8 +26,8 @@ def test_feedback_uses_a_centered_native_modal() -> None:
     dashboard = source("DashboardView.swift")
     feedback = source("FeedbackView.swift")
 
-    assert ".sheet(isPresented: $showFeedback)" in dashboard
-    assert ".popover(isPresented: $showFeedback)" not in dashboard
+    assert ".sheet(item: $feedbackRoute)" in dashboard
+    assert ".popover(item: $feedbackRoute)" not in dashboard
     assert "private var feedbackOverlay" not in dashboard
     assert "FeedbackView(controller: controller, onDismiss:" in dashboard
     assert "let onDismiss: () -> Void" in feedback
@@ -39,7 +39,7 @@ def test_feedback_sheet_dismisses_when_the_user_clicks_outside_it() -> None:
 
     # Ordinary parent clicks still dismiss. A failed mail handoff must preserve the draft.
     assert ".background(SheetOutsideClickDismissal(onOutsideClick: {" in feedback
-    assert "if !handoffFailed { onDismiss() }" in feedback
+    assert "if !handoffFailed && !sendingReport && !reportFailed { onDismiss() }" in feedback
     assert "NSEvent.addLocalMonitorForEvents" in dismissal
     assert ".leftMouseDown, .rightMouseDown, .otherMouseDown" in dismissal
     assert "let parentWindow = sheetWindow.sheetParent" in dismissal

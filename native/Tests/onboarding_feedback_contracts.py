@@ -53,6 +53,40 @@ for model in LocalModel.allCases {
         self.assertIn("selected.showsLivePreview", guide)
         self.assertLess(guide.index("!selected.supports(language) {"), guide.index("DisclosureGroup"))
 
+    def test_speech_settings_show_only_languages_supported_by_the_active_model(self):
+        sources = ONBOARDING.parent
+        dashboard = (sources / "DashboardView.swift").read_text()
+        guide = (sources / "ModelGuide.swift").read_text()
+        catalog = dashboard.split("    static let languages:", 1)[1].split("    ]", 1)[0]
+        run_swift("\n".join([
+            (sources / "LocalModel.swift").read_text(),
+            (sources / "WhistleEngine.swift").read_text(),
+            "struct Dashboard {",
+            "static let languages:" + catalog + "]",
+            extract_block(dashboard, "static func supportedLanguages("),
+            extract_block(dashboard, "static func languageOptions("),
+            r"""
+}
+for model in LocalModel.allCases {
+    let list = Dashboard.supportedLanguages(for: model.id)
+    let codes = Set(list.map(\.0))
+    precondition(codes.count == list.count && Set(list.map(\.1)).count == list.count)
+    precondition(list.allSatisfy { !$0.1.isEmpty && $0.0 != $0.1 })
+    if let expected = model.codes {
+        precondition(codes == Set(expected))
+    } else {
+        precondition(list.count == 99 && codes.contains("hi") && !codes.contains("yue"))
+    }
+    let options = Dashboard.languageOptions(list, including: "yue")
+    precondition(options.count == list.count + (codes.contains("yue") ? 0 : 1))
+    precondition(options.first { $0.0 == "yue" }?.1 ==
+        (model == .qwen ? "Cantonese" : "Cantonese (unsupported)"))
+}
+precondition(Dashboard.supportedLanguages(for: "base.en").map(\.1) == ["English"])
+"""]))
+        self.assertIn("ModelLanguageGrid(languages: supported)", dashboard)
+        self.assertIn("ModelLanguageGrid(languages: supportedLanguages(selected.id))", guide)
+
     def test_first_install_recommendation_and_live_preview(self):
         models = (ONBOARDING.parent / "LocalModel.swift").read_text()
         run_swift(models + """

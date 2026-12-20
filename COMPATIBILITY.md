@@ -1,5 +1,11 @@
 # Compatibility
 
+The [current native app](https://openvoiceflow.com/download.html) runs on macOS 14 or later. One universal installer supports Apple silicon and Intel. Parakeet V3, Qwen, Tara and Whistle require Apple silicon. For Intel, start with Whisper Small. [Compare models and languages](docs/choose-speech-model.md).
+
+## Legacy Python app (through 0.3.6)
+
+The remaining requirements describe the retired Python app. The native app downloads its speech models during setup and does not require a Python installation.
+
 This page lists what we test on, what we expect to work, and what we don't support. OpenVoiceFlow is an OSS project with no dedicated QA team, so "tested" means "exercised by maintainers on a real machine"; "expected to work" means "no known reason it wouldn't, but we haven't run it ourselves."
 
 Source of truth for the version constraints: [`pyproject.toml`](pyproject.toml).

@@ -1,12 +1,64 @@
 ![OpenVoiceFlow](native/assets/readme-banner.png)
 
-## Context-aware rewriting (native v0.6.7)
+# OpenVoiceFlow
 
-The native app offers an explicit **On-device (Apple)** rewrite choice on supported macOS 26+ systems with Apple Intelligence available. macOS 14 remains supported; unavailable models leave the prior provider unchanged. Existing **Off** stays Off, labelled “Raw transcript — rewriting off”; there is no automatic cloud/local migration or model download.
+**Blazingly fast Mac dictation with NVIDIA Parakeet V3 on Apple silicon.** Hold a key, watch your words appear as you speak, then release to paste. OpenVoiceFlow is free and open source. Speech stays on your Mac by default.
+
+[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)](https://openvoiceflow.com/download.html)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/shimoverse/openvoiceflow?filter=native-v*&label=release)](https://github.com/shimoverse/openvoiceflow/releases)
+
+In [our M3 Pro test](docs/choose-speech-model.md#how-we-measured-parakeet), Parakeet transcribed **7 seconds of synthetic English speech in 89 ms** (median of 11 runs with the model loaded). That measures transcription alone. Open **Home → Dictation performance** for your own wait from key release to text ready, including cleanup.
+
+[Choose a speech model](docs/choose-speech-model.md) · [What’s new](CHANGELOG.md) · [Fix a missed paste](docs/troubleshoot-dictation.md)
+
+## Install
+
+**[Download the DMG](https://openvoiceflow.com/download.html)** — one universal build for Apple Silicon and Intel, Developer-ID signed and Apple-notarized. Drag it to Applications, open it, and a one-minute setup walks you through permissions and a speech-engine choice.
+
+Requires macOS 14 (Sonoma) or newer. On macOS 12–13, the download page offers a retained legacy build.
+
+## What it does
+
+- **Push-to-talk dictation** — hold your chosen key (default: `fn`), speak, release. By default the app sends ⌘V to the current field in the same app. Choose **Original field only** for stricter checks. If paste fails, use **History** or the optional Paste last dictation shortcut.
+- **Local speech models** — eligible new Apple silicon installs start with Parakeet (25 languages, 2.5 GB download, 6 GB free for setup). Intel starts with Whisper Small. Updates keep your model. Compare Whisper, Parakeet, Qwen, Tara and Whistle in **Settings → Speech → Compare models**. [See languages and live previews](docs/choose-speech-model.md).
+- **Private dictation** — Settings → Dictation keeps the take local and skips cleanup, History, usage and recovery. Use with automatic paste on. Your destination and clipboard managers can still retain text.
+- **History and corrections** — search, favorite, edit or delete individual results. Approve a suggested correction to use that spelling locally in future dictations. Manage rules in Personalize → Dictionary.
+- **Dictation performance** — Home shows how long speech recognition and cleanup took after release, words per minute and estimated speech charges for up to 100 recent results this session.
+- **What’s new** in the dashboard bell shows release notes and tips for Paste last dictation, Dictionary and Performance. Open an item to mark it read or clear the count with **Mark all as read**.
+- **Settings → Speech → Live dictation** — choose **On this Mac** (default), **Meta Muse · Live** or **OpenRouter · After release**. Optionally enable **English + Hindi** for multilingual Whisper, Qwen or Tara and **Smart formatting** for lists, paragraphs, email addresses, dates and digits.
+- **Optional OpenRouter speech** — select OpenRouter, enter your own [OpenRouter key](https://openrouter.ai/keys) and choose **Check key and enable OpenRouter**. This sends the whole recording to [Muse via OpenRouter](https://openrouter.ai/meta/muse-voice-transcribe-1.0/) after release. Charges may apply. Speech access is separate from cleanup. Avoid dictating secrets with either cloud provider.
+- **Optional Meta live dictation** — in Settings → Speech → Live dictation, enter your [Meta Model API key](https://dev.meta.ai/) and choose **Check key and enable Meta**. This streams hotkey audio to Meta, including in password fields. [Usage charges](https://dev.meta.ai/docs/pricing-rate-limits) apply. Prefer English and Hindi or let Meta detect languages. Turn it off to use local speech recognition. Meetings and Retry stay local.
+- **Live previews** — Parakeet and Whisper can show words while you speak. Qwen and Tara show the result after release. Private dictation skips previews.
+- **Meetings** — record your microphone with participants’ permission or import audio. Pause and resume, review source-based notes and play the recording locally. [How meeting notes work](https://openvoiceflow.com/docs/dashboard.html).
+- **Leaderboard** — see your rank and time saved, with a one-time welcome on your first rank. Reduce Motion skips the confetti.
+- **Optional text rewriting** — Off by default (raw transcript). Explicitly select an on-device Apple model where available, local Ollama, or a cloud provider: OpenRouter, OpenAI, Anthropic, or Groq. Keys live in the macOS Keychain. A selected cloud API receives transcript *text* and relevant personal context, never microphone audio.
+- **Personal dictionary, snippets, per-app styles** — teach it names and jargon once; spoken shortcuts expand to full text; casual in Slack, formal in Mail.
+- **Auto-updates** — signed Sparkle updates from [openvoiceflow.com](https://openvoiceflow.com), verified with an EdDSA key pinned in the app.
+
+No account or consumer subscription — see [the mission](https://openvoiceflow.com/#mission). Anonymous aggregate usage sharing is on by default and takes one switch to turn off; it never includes dictation text (see [PRIVACY.md](PRIVACY.md) §7).
+
+## Guides & comparisons
+
+[Native macOS user guides](docs/README.md) — troubleshoot permissions and paste, choose a cleanup mode, verify offline dictation, and understand the speech and cleanup privacy settings. These GitHub guides complement the website articles below.
+
+Setup guides and product comparisons live on the OpenVoiceFlow website:
+
+- [Free Wispr Flow alternative for Mac](https://openvoiceflow.com/blog/wispr-flow-alternative.html) — free plans, offline use, and privacy tradeoffs.
+- [Offline dictation on Mac](https://openvoiceflow.com/blog/offline-dictation-mac.html) — model setup, local cleanup, and what still needs the internet.
+- [Mac dictation software compared](https://openvoiceflow.com/blog/best-dictation-software-mac.html) — options, pricing models, and local versus cloud transcription.
+
+[Browse all articles →](https://openvoiceflow.com/blog/)
+
+## Dictation settings and recovery
+
+### Context-aware rewriting
+
+The native app offers an explicit **On-device (Apple)** rewrite choice on supported macOS 26+ systems with Apple Intelligence available. macOS 14 remains supported; unavailable models leave the prior provider unchanged. Existing **Off** stays Off, labelled “Raw transcript — rewriting off”; changing the rewrite setting does not download a speech model.
 
 AI Prompt rewrites a request, never intentionally answers it. Discord and exact native Claude/ChatGPT-Codex bundle identities use that mode; Slack, Notes, browsers and unknown apps default to Human. Settings and the menu provide manual per-app overrides. The menu names its captured app and bundle ID, discloses when it is the last active app before OpenVoiceFlow, and never treats an unidentified target as a global change. Browsers have **no website detection**: no URL, title, page body, selected text or conversation is read.
 
-### Microphone recovery and crash reports in 0.8.6
+### Microphone recovery and crash reports
 
 Dictation retries once if macOS rejects the microphone connection. If it still fails, the app stays open and shows an error. Automatic crash reporting starts on for new installs and upgrades. You can turn it off separately under **Settings → Privacy + Updates → Send crash reports automatically**. [See what a report contains](PRIVACY.md).
 
@@ -25,60 +77,15 @@ If an app refuses the paste, use **History → Copy**. Finished non-private dict
 
 **Copy finished dictation to clipboard** is off by default. Paste briefly uses the clipboard, then restores your previous copy unless you copied something newer. The shortcut always attempts to restore it. OpenVoiceFlow waits 250 ms, or **two seconds for ChatGPT / Codex on Mac**, before restoring it. During that wait, pressing ⌘V elsewhere may paste the dictation. Clipboard managers can keep a copy. Sending ⌘V does not confirm insertion. Check the field before trying again.
 
-Rewriting has a bounded deadline, typed raw fallback, and conservative output checks. These reduce risk; they do not prove semantic equivalence. The local model remains **experimental**—especially with spoken corrections—and is not the default. Cloud/Ollama remain explicit choices; quality depends on the chosen model and has not been independently verified for every provider. See the [release notes](CHANGELOG.md) and [device checks](native/DEVICE_CHECKS.md) for the verification boundary.
+### Checking rewrites
+
+If rewriting times out or looks unreliable, the app falls back to the raw transcript. Review important text, especially spoken corrections. Apple’s local rewrite option is experimental. See the [release notes](CHANGELOG.md) and [device checks](native/DEVICE_CHECKS.md).
 
 Run `bash native/scripts/test-rewrite-contracts.sh` and `bash native/scripts/test-delivery-contracts.sh`. See `native/DEVICE_CHECKS.md` for uncompleted device/release gates.
 
-
-# OpenVoiceFlow
-
-**Free and open source voice dictation for macOS. Hold a key, talk, release — polished text lands in whatever app you're in. Your audio stays on this Mac by default.**
-
-[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)](https://openvoiceflow.com/download.html)
-[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/shimoverse/openvoiceflow?filter=native-v*&label=release)](https://github.com/shimoverse/openvoiceflow/releases)
-
-People speak at roughly 150 words a minute and type at roughly 40. OpenVoiceFlow exists because closing that gap shouldn't cost $144 a year or require streaming your voice to someone's cloud. We think voice input should eventually be a default feature of every operating system; until it is, this is our contribution — and contributions are welcome.
-
-## Install
-
-**[Download the DMG](https://openvoiceflow.com/download.html)** — one universal build for Apple Silicon and Intel, Developer-ID signed and Apple-notarized. Drag it to Applications, open it, and a one-minute setup walks you through permissions and a speech-engine choice.
-
-Requires macOS 14 (Sonoma) or newer. On macOS 12–13, the download page offers a retained legacy build.
-
-## What it does
-
-- **Push-to-talk dictation** — hold your chosen key (default: `fn`), speak, release. By default the app sends ⌘V to the current field in the same app. Choose **Original field only** for stricter checks. If paste fails, use **History** or the optional Paste last dictation shortcut.
-- **On-device transcription** starts with NVIDIA Parakeet V3 on new Apple silicon installs with a supported language and at least 6 GB free. Updates keep your model. Eligible Whisper users can try Parakeet in one click. Whisper stays active until Parakeet is ready. In **Settings → Speech → Compare models**, see languages, sizes and recommendations before downloading. Choose Whisper Large v3 Turbo for live previews or 99 languages, full Large v3 for another accuracy option, NVIDIA Parakeet V3 for fast English, Qwen3-ASR 1.7B for 30 languages, or Trelis Tara for Hindi and Hinglish. The last three require Apple silicon. Parakeet now shows live previews. Qwen and Tara show text after release. Parakeet detects 25 European languages automatically and does not cover Hindi.
-- **Private dictation** — Settings → Dictation keeps the take local and skips cleanup, History, usage and recovery. Use with automatic paste on. Your destination and clipboard managers can still retain text.
-- **History and corrections** — search, favorite, edit or delete individual results. Approve a suggested correction to use that spelling locally in future dictations. Manage rules in Personalize → Dictionary.
-- **Dictation performance** — Home shows how long speech recognition and cleanup took after release, words per minute and estimated speech charges for up to 100 recent results this session.
-- **What’s new** in the dashboard bell shows release notes and tips for Paste last dictation, Dictionary and Performance. Open an item to mark it read or clear the count with **Mark all as read**.
-- **Live dictation settings** — choose **On this Mac** (default), **Meta Muse · Live** or **OpenRouter · After release**. Optionally enable **English + Hindi** for multilingual Whisper, Qwen or Tara and **Smart formatting** for lists, paragraphs, email addresses, dates and digits.
-- **Optional OpenRouter speech** — select OpenRouter, enter your own [OpenRouter key](https://openrouter.ai/keys) and choose **Check key and enable OpenRouter**. This sends the whole recording to [Muse via OpenRouter](https://openrouter.ai/meta/muse-voice-transcribe-1.0/) after release. Charges may apply. Speech access is separate from cleanup. Avoid dictating secrets with either cloud provider.
-- **Optional Meta live dictation** — in Settings → Speech → Live dictation, enter your [Meta Model API key](https://dev.meta.ai/) and choose **Check key and enable Meta**. This streams hotkey audio to Meta, including in password fields. [Usage charges](https://dev.meta.ai/docs/pricing-rate-limits) apply. Prefer English and Hindi or let Meta detect languages. Turn it off to use local speech recognition. Meetings and Retry stay local.
-- **Live feedback** — your words appear in the HUD as you speak, so you know it hears you.
-- **Optional text rewriting** — Off by default (raw transcript). Explicitly select an on-device Apple model where available, local Ollama, or a cloud provider: OpenRouter, OpenAI, Anthropic, or Groq. Keys live in the macOS Keychain. A selected cloud API receives transcript *text* and relevant personal context, never microphone audio.
-- **Personal dictionary, snippets, per-app styles** — teach it names and jargon once; spoken shortcuts expand to full text; casual in Slack, formal in Mail.
-- **Auto-updates** — signed Sparkle updates from [openvoiceflow.com](https://openvoiceflow.com), verified with an EdDSA key pinned in the app.
-
-No account or consumer subscription — see [the mission](https://openvoiceflow.com/#mission). Anonymous aggregate usage sharing is on by default and takes one switch to turn off; it never includes dictation text (see [PRIVACY.md](PRIVACY.md) §7).
-
-## Guides & comparisons
-
-[Native macOS user guides](docs/README.md) — troubleshoot permissions and paste, choose a cleanup mode, verify offline dictation, and understand the local-audio/cloud-text boundary. These GitHub guides complement the website articles below.
-
-Setup guides and product comparisons live on the OpenVoiceFlow website:
-
-- [Free Wispr Flow alternative for Mac](https://openvoiceflow.com/blog/wispr-flow-alternative.html) — free plans, offline use, and privacy tradeoffs.
-- [Offline dictation on Mac](https://openvoiceflow.com/blog/offline-dictation-mac.html) — model setup, local cleanup, and what still needs the internet.
-- [Mac dictation software compared](https://openvoiceflow.com/blog/best-dictation-software-mac.html) — options, pricing models, and local versus cloud transcription.
-
-[Browse all articles →](https://openvoiceflow.com/blog/)
-
 ## Build from source
 
-You need a Mac on macOS 14+ with Xcode 16.4+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+You need a Mac on macOS 14+ with [Xcode 26.5 with the Metal Toolchain](native/README.md) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```bash
 git clone https://github.com/shimoverse/openvoiceflow.git
@@ -99,8 +106,8 @@ The SwiftUI app lives in `native/Sources/OpenVoiceFlow/`. A separate Apple silic
 | Hotkey | `HotkeyEngine.swift` | CGEvent tap; one key watched, everything else passes through |
 | Live dictation | `MuseDictation.swift`, `MuseStream.swift` | Explicit consent, per-take streaming and local fallback |
 | Audio | `AudioCapture.swift` | 16 kHz mono capture, level metering |
-| Transcription | `Transcriber.swift` | WhisperKit lifecycle, model download, live partials |
-| Cleanup | `CleanupProvider.swift` | the five backends behind one protocol |
+| Local transcription | `Transcriber.swift`, `LocalSpeechEngine.swift`, `LocalModel.swift` | WhisperKit, model choices and the Apple silicon speech helper |
+| Cleanup | `CleanupProvider.swift` | local and cloud text rewrite providers |
 | Paste | `Paster.swift` | ⌘V synthesis with clipboard restore |
 | HUD | `HUDController.swift` | the floating waveform pill |
 | Dashboard | `DashboardView.swift` | history, stats, dictionary, snippets, styles, settings |

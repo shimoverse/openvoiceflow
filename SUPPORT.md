@@ -8,6 +8,13 @@ organizational use. Distributed derivatives and modified network versions must
 publish their complete source under the same license. See
 [LICENSING.md](LICENSING.md).
 
+## Get unstuck
+
+- [Pick a model and check dictation speed](docs/choose-speech-model.md)
+- [Recover a missed paste or troubleshoot the microphone](docs/troubleshoot-dictation.md)
+- [Check local speech and offline setup](docs/verify-offline.md)
+- [Finish an update or restart](https://openvoiceflow.com/docs/updates.html)
+
 ## Found a bug?
 
 Open a GitHub Issue: <https://github.com/shimoverse/openvoiceflow/issues/new>.

@@ -21,8 +21,7 @@ contact@openvoiceflow.com — we like knowing where the work travels.
 
 ## Working on the native app (the usual case)
 
-You need a Mac on macOS 14+, Xcode 16.4+ (WhisperKit 0.18 needs Swift tools
-6.1), and XcodeGen:
+You need a Mac on macOS 14+, [Xcode 26.5 with the Metal Toolchain](native/README.md), and XcodeGen:
 
 ```bash
 brew install xcodegen

@@ -1,4 +1,6 @@
-# OpenVoiceFlow — Threat Model
+# OpenVoiceFlow — Threat Model (legacy Python app)
+
+For the current native app, see [permissions and data](SECURITY.md#native-app-permissions-and-data) and [dictation data flows](PRIVACY.md).
 
 > **Audience:** security reviewers, contributors, and curious users who want to know what this tool *does* and *doesn't* try to defend against.
 >

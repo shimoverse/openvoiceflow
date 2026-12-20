@@ -21,12 +21,17 @@ struct DashboardView: View {
     // background check finishes.
     @ObservedObject private var updater = UpdaterController.shared
     @ObservedObject private var crashReports = CrashReporter.shared
+    @ObservedObject private var diagnostics = DictationDiagnostics.shared
     @State private var pane: Pane = .home
     @State private var personalizeTab: PersonalizeTab = .dictionary
     @State private var settingsTab: SettingsTab = .dictation
     @State private var guide: LocalModel?
     @State private var showInterview = false
-    @State private var showFeedback = false
+    private enum FeedbackRoute: String, Identifiable {
+        case feedback, problem
+        var id: String { rawValue }
+    }
+    @State private var feedbackRoute: FeedbackRoute?
     @State private var showShare = false
     @StateObject private var discovery = DiscoveryState()
     @State private var showNews = false
@@ -277,7 +282,7 @@ struct DashboardView: View {
               NSApp.keyWindow?.title == "OpenVoiceFlow",
               NSApp.keyWindow?.attachedSheet == nil, NSApp.modalWindow == nil,
               !showParakeetOffer, !offeredThisActivation, !showNews, guide == nil,
-              !showInterview, !showFeedback, !showShare, !showDeleteHistory,
+              !showInterview, feedbackRoute == nil, !showShare, !showDeleteHistory,
               editingEntry == nil, deletingEntry == nil, !showDeleteLeaderboard,
               !analyticsPersistenceError, !controller.showModelGuide,
               controller.settings.didOnboard, !controller.settings.settingsLoadFailed,
@@ -428,10 +433,10 @@ struct DashboardView: View {
             Divider().padding(.horizontal, 10).padding(.vertical, 8)
             SidebarRow(title: "Feedback", symbol: "bubble.left.and.bubble.right", tint: violetInk) {
                 usageCounters.record(.feedbackOpened)
-                showFeedback = true
+                feedbackRoute = .feedback
             }
-            .sheet(isPresented: $showFeedback) {
-                FeedbackView(controller: controller, onDismiss: { showFeedback = false })
+            .sheet(item: $feedbackRoute) { route in
+                FeedbackView(controller: controller, onDismiss: { feedbackRoute = nil }, reportProblem: route == .problem)
             }
 
             SidebarRow(title: "Share", symbol: "square.and.arrow.up", tint: blueInk) {
@@ -1009,6 +1014,10 @@ struct DashboardView: View {
             HStack {
                 TextField("Search words or apps", text: $searchHistory).textFieldStyle(.roundedBorder)
                 Toggle("Favorites", isOn: $favoritesOnly).toggleStyle(.button)
+                Button("Report a problem") {
+                    usageCounters.record(.feedbackOpened)
+                    feedbackRoute = .problem
+                }
             }
             .sheet(item: $editingEntry) { entry in
                 HistoryEditor(entry: entry) { text, rule in
@@ -1786,6 +1795,14 @@ struct DashboardView: View {
             ))
             .disabled(controller.settings.settingsLoadFailed)
             Text("Helps fix app and speech helper crashes. Sends versions, error codes and code locations. Audio, text, full logs and device IDs stay out of reports.")
+                .font(.caption).foregroundStyle(ink2)
+                .padding(.horizontal, 16).padding(.bottom, 9)
+            settingsToggle("Send dictation error reports automatically", isOn: Binding(
+                get: { diagnostics.enabled && !controller.settings.settingsLoadFailed },
+                set: { diagnostics.setEnabled($0) }
+            ))
+            .disabled(controller.settings.settingsLoadFailed)
+            Text("Helps fix microphone, transcription, cleanup, paste and History errors. Sends technical details only. Private dictation is excluded.")
                 .font(.caption).foregroundStyle(ink2)
                 .padding(.horizontal, 16).padding(.bottom, 9)
             settingsToggle("Share anonymous usage & leaderboard rank", isOn: shareAnalyticsBinding)

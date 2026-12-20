@@ -38,7 +38,10 @@ final class HUD {
     func hide() {}
     func show(_ state: HUDState) {}
 }
+enum DiagnosticStage { case capture }
+enum DiagnosticReason { case microphoneUnavailable, noAudio, ok }
 @MainActor final class AppController {
+    func reportDiagnostic(_ stage: DiagnosticStage, _ reason: DiagnosticReason, duration: Double = 0) {}
     var isRecording = true
     var isWorking = false
     var maxRecordTask: Task<Void, Never>?

@@ -33,6 +33,7 @@ methods = "\n".join(
     member(s, optional)
     for s, optional in [
         ("private func deliver(", False),
+        ("private func pasteDiagnostic(", False),
         ("func copyPending(", False),
         ("func historyCopied(", False),
         ("private func markFirstSuccess()", False),
@@ -76,6 +77,14 @@ __COPY_PROTOCOLS__
         NSPasteboard.general.changeCount+=1
     }
 }
+enum DiagnosticStage: String { case capture, transcription, cleanup, paste, history }
+enum DiagnosticReason: String {
+    case ok, disabled, dispatched, superseded, emptyTranscription, transcriptionFailed, transcriptionStillRunning, cloudFallback
+    case pasteUnconfirmed, targetChanged, fieldUnverified, unsafeField, accessibilityMissing
+    case clipboardChanged, clipboardSnapshotFailed, clipboardWriteFailed, pasteEventFailed, pasteUnavailable, historyWriteFailed
+    case insufficientCredits, unavailable, suspiciousOutput, timeout
+}
+enum PasteFailureDetail: String { case superseded, clipboardChanged, clipboardSnapshotFailed, clipboardWriteFailed, pasteEventFailed }
 enum DeliveryStatus { case copyAvailable, targetChanged, fieldUnverified, unsafeField, accessibilityMissing, pasteDispatched, pasteUnconfirmed }
 struct DictationDestination { let appName: String; let clipboardVersion: Int }
 struct FixtureSettings {
@@ -92,7 +101,8 @@ struct FixtureSettings {
     static var queued = false
     static func deliver(_ text:String,to:DictationDestination,isCurrent:()->Bool,
                         keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },
-                        onCopy:(()->Void)?=nil, onWait:(Bool)->Void = { _ in }) async -> DeliveryStatus {
+                        onCopy:(()->Void)?=nil, onWait:(Bool)->Void = { _ in },
+                        onFailure:(PasteFailureDetail)->Void = { _ in }) async -> DeliveryStatus {
         if queued { onWait(false) }
         if result == .pasteDispatched || result == .pasteUnconfirmed { onWait(result == .pasteDispatched) }
         onDelivery?()
@@ -108,9 +118,11 @@ final class History {
     var rows:[String]=[]
     var firstDictationDay: Date? { nil }
     var missed:[UUID:String]=[:]
-    func record(app:String,text:String,words:Int,id:UUID,delivered:Bool) {
+    var saves = true
+    func record(app:String,text:String,words:Int,id:UUID,delivered:Bool) -> Bool {
         rows.append(text)
         if !delivered { missed[id]=text }
+        return saves
     }
     func acknowledgeDelivery(_ id:UUID)->String? { missed.removeValue(forKey:id) }
 }
@@ -135,6 +147,12 @@ final class HUD {
 }
 @MainActor final class AppController {
     struct Take { let id:UUID; let settings:FixtureSettings }
+    var take:Take?
+    var diagnosticEvents: [DiagnosticReason] = []
+    func reportDiagnostic(_ stage: DiagnosticStage, _ reason: DiagnosticReason,
+                          take: Take? = nil, duration: Double = 0, engine: String = "unknown",
+                          destination: DictationDestination? = nil) { diagnosticEvents.append(reason) }
+    func transcriptionDiagnostic(_ error: Error) -> DiagnosticReason { .transcriptionFailed }
     var settings=FixtureSettings()
     enum FixtureShortcut { case off, commandShiftV }
     var pasteShortcut=FixtureShortcut.off
@@ -147,7 +165,9 @@ final class HUD {
     __METHODS__
     func probe(_ text:String="synthetic text", captured:FixtureSettings?=nil) async -> UUID {
         let id=lifecycle.begin()
-        await deliver(text,take:Take(id:id,settings:captured ?? settings),destination:DictationDestination(appName:"Synthetic browser",clipboardVersion:NSPasteboard.general.changeCount),label:"Raw transcript")
+        let capturedTake=Take(id:id,settings:captured ?? settings)
+        take=capturedTake
+        await deliver(text,take:capturedTake,destination:DictationDestination(appName:"Synthetic browser",clipboardVersion:NSPasteboard.general.changeCount),label:"Raw transcript")
         return id
     }
 }
@@ -160,6 +180,10 @@ final class HUD {
             "a missed paste belongs in History without claiming successful delivery")
         require(c.lifecycle.pending.count==1 && c.hud.notices.last!.contains("ready to copy"),"pending text/accurate notice missing")
         require(c.hud.dwells.last! <= 2.5,"copy fallback feedback must clear promptly")
+        require(c.diagnosticEvents.contains(.disabled) && c.diagnosticEvents.contains(.ok), "disabled paste and successful History need an accurate manual trace")
+        let lost=AppController(); lost.historyStore.saves=false
+        _ = await lost.probe()
+        require(lost.diagnosticEvents.contains(.historyWriteFailed) && lost.diagnosticEvents.contains(.pasteUnavailable), "failed History and paste need distinct reports")
         let item=c.lifecycle.pending[0]
         NSPasteboard.general.succeeds=false
         c.copyPending(item)

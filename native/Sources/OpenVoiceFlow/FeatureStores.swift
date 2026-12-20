@@ -447,8 +447,8 @@ final class HistoryStore: ObservableObject {
         }
     }
 
-    func record(app: String, text: String, words: Int, now: Date = Date(), id: UUID = UUID(),
-                delivered: Bool = true) {
+    @discardableResult func record(app: String, text: String, words: Int, now: Date = Date(), id: UUID = UUID(),
+                delivered: Bool = true) -> Bool {
         var entry = HistoryEntry(id: id, timestamp: now, app: app, text: text, words: words)
         if firstEntry == nil { firstEntry = entry }
         if !delivered { entry.awaitingDelivery = true }
@@ -462,18 +462,17 @@ final class HistoryStore: ObservableObject {
                 updated.remove(at: index == 0 ? updated.count - 1 : index)
             }
         }
-        if usePending {
-            pendingEntries.insert(entry, at: 0)
-            writeHistory(pendingEntries, pending: true)
+        let saved: Bool
+        if !usePending && writeHistory(updated, pending: false) {
+            saved = true
         } else {
-            if !writeHistory(updated, pending: false) {
-                pendingEntries.insert(entry, at: 0)
-                writeHistory(pendingEntries, pending: true)
-            }
+            pendingEntries.insert(entry, at: 0)
+            saved = writeHistory(pendingEntries, pending: true)
         }
         entries = updated
         dailyWords[Self.key(now), default: 0] += words
         appWords[app, default: 0] += words
+        return saved
     }
 
     /// Consume the first successful delivery once, even if Copy happens after relaunch.

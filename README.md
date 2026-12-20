@@ -58,9 +58,9 @@ The native app offers an explicit **On-device (Apple)** rewrite choice on suppor
 
 AI Prompt rewrites a request, never intentionally answers it. Discord and exact native Claude/ChatGPT-Codex bundle identities use that mode; Slack, Notes, browsers and unknown apps default to Human. Settings and the menu provide manual per-app overrides. The menu names its captured app and bundle ID, discloses when it is the last active app before OpenVoiceFlow, and never treats an unidentified target as a global change. Browsers have **no website detection**: no URL, title, page body, selected text or conversation is read.
 
-### Microphone recovery and crash reports
+### Microphone recovery and diagnostics
 
-Dictation retries once if macOS rejects the microphone connection. If it still fails, the app stays open and shows an error. Automatic crash reporting starts on for new installs and upgrades. You can turn it off separately under **Settings → Privacy + Updates → Send crash reports automatically**. [See what a report contains](PRIVACY.md).
+Dictation retries once if macOS rejects the microphone connection. If it still fails, the app stays open and shows an error. Automatic crash reporting starts on for new installs and upgrades. You can turn it off separately under **Settings → Privacy + Updates → Send crash reports automatically**. Since 0.8.10, detectable dictation errors can also send technical reports automatically, with their own switch. Use **History → Report a problem** to submit an issue directly and optionally include recent technical steps. [See what a report contains](PRIVACY.md).
 
 ### Where dictation goes
 
@@ -121,7 +121,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). The short version: pull requests 
 
 ## Privacy and security
 
-The one-page version: audio on-device by default, optional audio to Meta live or through OpenRouter after release with your own key, separate opt-in cloud text cleanup, keys in the Keychain; aggregate usage sharing and technical crash reports are on by default with separate switches. Both exclude dictation text. Full statements: [PRIVACY.md](PRIVACY.md) · [SECURITY.md](SECURITY.md) · [threat model](THREAT_MODEL.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+The one-page version: audio on-device by default, optional audio to Meta live or through OpenRouter after release with your own key, separate opt-in cloud text cleanup, keys in the Keychain; aggregate usage sharing, technical crash reports and dictation-error reports have separate switches. Automatic reports exclude dictation text. Full statements: [PRIVACY.md](PRIVACY.md) · [SECURITY.md](SECURITY.md) · [threat model](THREAT_MODEL.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 

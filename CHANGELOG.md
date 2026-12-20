@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.10] — 2026-12-20
+
+### Added
+- **Report a problem directly from History.** Send a description, optional reply email and recent technical diagnostic steps to OpenVoiceFlow without opening an email app.
+- **Automatic dictation error reports.** Help us understand detectable microphone, transcription, cleanup, paste and History failures. Technical reports include selected settings, timings and error categories. Audio, dictated text, full logs and clipboard contents stay private. Change the separate switch under **Settings → Privacy + Updates**.
+
 ## [0.8.9] — 2026-12-19
 
 ### Added

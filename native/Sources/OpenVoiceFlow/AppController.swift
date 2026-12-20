@@ -747,6 +747,7 @@ final class AppController: ObservableObject {
         audio.discard()
         pasteLastID = nil
         privateMode = enabled
+        DictationDiagnostics.shared.setPrivateMode(enabled)
         UserDefaults.standard.set(enabled, forKey: "privateDictation")
     }
 
@@ -839,7 +840,14 @@ final class AppController: ObservableObject {
         let destination = target.captureFocusedFieldAtStart().validatedAtRelease()
         // No automatic Copy or editor fallback here. Always restore a temporary
         // paste, even if ordinary dictation is configured to leave a copy.
-        let status = await Paster.deliver(result.text, to: destination, isCurrent: valid)
+        let pasteStarted = ProcessInfo.processInfo.systemUptime
+        var pasteDetail: PasteFailureDetail?
+        let status = await Paster.deliver(result.text, to: destination, isCurrent: valid,
+                                           onFailure: { pasteDetail = $0 })
+        if valid() {
+            reportDiagnostic(.paste, pasteDiagnostic(status, attempted: true, detail: pasteDetail),
+                             duration: ProcessInfo.processInfo.systemUptime - pasteStarted, destination: destination)
+        }
         if status == .pasteDispatched {
             completePending(result.id, updateTranscript: valid())
         }
@@ -898,6 +906,45 @@ final class AppController: ObservableObject {
         }
     }
 
+    private func reportDiagnostic(_ stage: DiagnosticStage, _ reason: DiagnosticReason,
+                                  take captured: Take? = nil, duration: TimeInterval = 0,
+                                  engine: String = "unknown", destination: DictationDestination? = nil) {
+        guard !privateMode, !settings.settingsLoadFailed, let captured = captured ?? take else { return }
+        let target = destination ?? captured.destination
+        DictationDiagnostics.shared.record(.init(
+            stage: stage, reason: reason, destination: DiagnosticEvent.destination(target.bundleID),
+            model: DiagnosticEvent.model(captured.settings.whisperModel), backend: captured.settings.backend.rawValue,
+            engine: engine, durationMs: DiagnosticEvent.milliseconds(duration),
+            autoPaste: captured.settings.autoPaste && settings.autoPaste,
+            cursorPaste: DestinationAccess.cursorPasteEnabled(in: .standard),
+            clipboardCopy: captured.settings.copyToClipboard && settings.copyToClipboard), operation: captured.id)
+    }
+
+    private func transcriptionDiagnostic(_ error: Error) -> DiagnosticReason {
+        switch error {
+        case LocalSpeechError.timeout, WhistleError.timedOut: return .transcriptionTimeout
+        case LocalSpeechError.unavailable, LocalSpeechError.missing, WhistleError.notDownloaded,
+             WhistleError.unsupportedArchitecture, WhistleError.sandboxUnavailable: return .modelUnavailable
+        case LocalSpeechError.integrity, WhistleError.integrity: return .modelIntegrity
+        case LocalSpeechError.language, WhistleError.unsupportedLanguage: return .unsupportedLanguage
+        default: return .transcriptionFailed
+        }
+    }
+
+    private func pasteDiagnostic(_ status: DeliveryStatus, attempted: Bool, detail: PasteFailureDetail?) -> DiagnosticReason {
+        if !attempted { return .disabled }
+        if let detail, let reason = DiagnosticReason(rawValue: detail.rawValue) { return reason }
+        switch status {
+        case .pasteDispatched: return .dispatched
+        case .pasteUnconfirmed: return .pasteUnconfirmed
+        case .copyAvailable: return .pasteUnavailable
+        case .targetChanged: return .targetChanged
+        case .fieldUnverified: return .fieldUnverified
+        case .unsafeField: return .unsafeField
+        case .accessibilityMissing: return .accessibilityMissing
+        }
+    }
+
     // MARK: dictation loop
 
     private func startRecording(destination: DictationDestination, configuration: DictationCapture?) {
@@ -934,6 +981,7 @@ final class AppController: ObservableObject {
             }
         } catch {
             log.error("audio start failed: \(error.localizedDescription)")
+            reportDiagnostic(.capture, .microphoneUnavailable)
             lastError = "Microphone unavailable"
             hud.show(.error(.microphone))
         }
@@ -1003,13 +1051,17 @@ final class AppController: ObservableObject {
         else { tools.start(seconds: Double(samples.count) / 16_000) }
         let elapsed = Date().timeIntervalSince(pressTime)
         lastSpeechSeconds = elapsed
-        guard !samples.isEmpty else { muse.cancel(); hud.hide(); return }
+        guard !samples.isEmpty else {
+            if elapsed >= minSpeakSeconds { reportDiagnostic(.capture, .noAudio, duration: elapsed) }
+            muse.cancel(); hud.hide(); return
+        }
         // Released too soon to catch speech — nudge to keep talking, don't transcribe.
         guard elapsed >= minSpeakSeconds else {
             muse.cancel()
             hud.show(.tooShort)
             return
         }
+        reportDiagnostic(.capture, .ok, duration: elapsed)
         lastSamples = privateMode ? [] : samples
         hud.show(.transcribing)
         guard let original = take else { muse.cancel(); return }
@@ -1078,12 +1130,24 @@ final class AppController: ObservableObject {
         guard lifecycle.isCurrent(take.id), generation == dictationGeneration, selection == modelSelectionGeneration else { return }
         isWorking = true
         defer { if lifecycle.isCurrent(take.id) { isWorking = false } }
+        let transcriptionStarted = ProcessInfo.processInfo.systemUptime
+        // Observe unusually long recognition without cancelling slow but valid takes.
+        let threshold = max(90.0, Double(samples.count) / 8_000)
+        let watchdog = Task {
+            guard !self.privateMode else { return }
+            try? await Task.sleep(for: .seconds(threshold))
+            guard !Task.isCancelled, self.lifecycle.isCurrent(take.id) else { return }
+            self.reportDiagnostic(.transcription, .transcriptionStillRunning, take: take,
+                                  duration: ProcessInfo.processInfo.systemUptime - transcriptionStarted)
+        }
+        defer { watchdog.cancel() }
         do {
             if privateMode {
                 await privateResult(samples, take: take)
                 return
             }
             let capturedRouter = routerConsent
+            let hadLiveStream = muse.hasActiveStream(for: take.id)
             let live: String?
             if let capturedRouter {
                 live = await router.transcribe(samples, captured: capturedRouter)
@@ -1100,11 +1164,22 @@ final class AppController: ObservableObject {
                     try await self.transcriber.transcribe(audio, language: self.speechLanguage(take))
                 }
             }
+            watchdog.cancel()
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else {
                 lifecycle.recover(raw, operation: take.id, notice: "Cancelled — raw transcript ready to copy in History", appName: take.destination.appName)
                 return
             }
-            guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { hud.show(.tooShort); return }
+            let speechEngine = live == nil ? "local" : (capturedRouter == nil ? "meta" : "openrouter")
+            let transcriptionDuration = ProcessInfo.processInfo.systemUptime - transcriptionStarted
+            guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                reportDiagnostic(.transcription, .emptyTranscription, take: take, duration: transcriptionDuration, engine: speechEngine)
+                hud.show(.tooShort); return
+            }
+            if live == nil && (capturedRouter != nil || hadLiveStream) {
+                reportDiagnostic(.transcription, .cloudFallback, take: take, duration: transcriptionDuration,
+                                 engine: capturedRouter != nil ? "openrouter" : "meta")
+            }
+            reportDiagnostic(.transcription, .ok, take: take, duration: transcriptionDuration, engine: speechEngine)
             tools.recognized()
             let engine = live == nil ? "On Mac" : (capturedRouter == nil ? "Meta" : "OpenRouter")
             lastRecognizedText = raw // Current ASR result; delivery/completion remains separate.
@@ -1117,6 +1192,7 @@ final class AppController: ObservableObject {
                 return
             }
             let cloudEpoch = cloudGate.epoch
+            let cleanupStarted = ProcessInfo.processInfo.systemUptime
             let outcome: RewriteOutcome
             if take.settings.backend == .none || take.settings.backend != settings.backend ||
                 take.settings.cleanupModelOverride != settings.cleanupModelOverride {
@@ -1130,6 +1206,12 @@ final class AppController: ObservableObject {
             let usableOutcome = take.settings.backend == settings.backend &&
                 take.settings.cleanupModelOverride == settings.cleanupModelOverride
                 ? outcome : RewriteOutcome(text: raw, reason: .off)
+            if usableOutcome.reason != .cancelled {
+                let reason = usableOutcome.reason.flatMap { DiagnosticReason(rawValue: $0.rawValue) } ??
+                    (usableOutcome.reason == .off ? .disabled : .ok)
+                reportDiagnostic(.cleanup, reason, take: take,
+                                 duration: ProcessInfo.processInfo.systemUptime - cleanupStarted, engine: speechEngine)
+            }
             let label: String
             if let reason = usableOutcome.reason, reason != .off {
                 let issue = RewriteRecoveryIssue(backend: take.settings.backend, reason: reason, paused: reason.pausesCloud)
@@ -1146,6 +1228,10 @@ final class AppController: ObservableObject {
         } catch {
             guard lifecycle.isCurrent(take.id), !Task.isCancelled else { return }
             log.error("dictation failed") // Provider errors may contain dictated text; never log them.
+            if !(error is CancellationError) {
+                reportDiagnostic(.transcription, transcriptionDiagnostic(error), take: take,
+                                 duration: ProcessInfo.processInfo.systemUptime - transcriptionStarted)
+            }
             if case WhistleError.unsupportedLanguage = error {
                 lastError = WhistleError.unsupportedLanguage.localizedDescription
             } else {
@@ -1199,7 +1285,10 @@ final class AppController: ObservableObject {
             currentTake() && (!savedWhileWaiting || self.lifecycle.pending.contains { $0.id == take.id })
         }
         let status: DeliveryStatus
-        if take.settings.autoPaste && settings.autoPaste {
+        let pasteStarted = ProcessInfo.processInfo.systemUptime
+        let attempted = take.settings.autoPaste && settings.autoPaste
+        var pasteDetail: PasteFailureDetail?
+        if attempted {
             status = await Paster.deliver(text, to: destination, isCurrent: { canDeliver() && self.settings.autoPaste },
                 keepOnClipboard: copyAllowed, shouldKeep: { self.settings.copyToClipboard },
                 onCopy: { copied = true }, onWait: { delivered in
@@ -1211,7 +1300,7 @@ final class AppController: ObservableObject {
                     self.lifecycle.recover(text, operation: take.id, notice: label,
                                            appName: destination.appName, delivering: true)
                     self.completePending(take.id, updateTranscript: false, delivered: delivered)
-                })
+                }, onFailure: { pasteDetail = $0 })
         } else { status = .copyAvailable }
         // Never replace a newer copy made since Fn-down.
         if copyAllowed && !copied && status != .pasteDispatched {
@@ -1240,6 +1329,7 @@ final class AppController: ObservableObject {
                             : "Copy from History. Allow Accessibility in System Settings."
         }
         let current = currentTake()
+        let pasteDuration = ProcessInfo.processInfo.systemUptime - pasteStarted
         let delivered = status == .pasteDispatched || copied
         if savedWhileWaiting {
             guard let result = lifecycle.finishDelivery(take.id, notice: notice) else {
@@ -1260,6 +1350,8 @@ final class AppController: ObservableObject {
             completePending(take.id, updateTranscript: current, delivered: delivered)
         }
         guard current else { return }
+        reportDiagnostic(.paste, pasteDiagnostic(status, attempted: attempted, detail: pasteDetail),
+                         take: take, duration: pasteDuration)
         producedRaw = nil
         lastError = nil
         partialTranscript = nil
@@ -1276,8 +1368,9 @@ final class AppController: ObservableObject {
         let text: String
         if let result = lifecycle.markRecorded(id) {
             let words = result.text.split(whereSeparator: \.isWhitespace).count
-            historyStore.record(app: result.appName, text: result.text, words: words, id: result.id,
-                                delivered: delivered)
+            let saved = historyStore.record(app: result.appName, text: result.text, words: words, id: result.id,
+                                            delivered: delivered)
+            if take?.id == id { reportDiagnostic(.history, saved ? .ok : .historyWriteFailed) }
             guard delivered else { return }
             text = result.text
         } else {

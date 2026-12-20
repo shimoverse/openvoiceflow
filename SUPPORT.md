@@ -17,7 +17,7 @@ publish their complete source under the same license. See
 
 ## Found a bug?
 
-In OpenVoiceFlow 0.8.10 or newer, use **History → Report a problem**, or select **Bug** in Feedback. Add a description and optional reply email, and choose whether to include recent technical diagnostics. You will see a receipt when the report reaches us.
+In OpenVoiceFlow 0.8.11 or newer, use **Report a problem** in the dashboard sidebar above the update controls. Since 0.8.10 the same form is available from **History → Report a problem** or **Feedback → Bug**. Add a description and optional reply email, and choose whether to include recent technical diagnostics. You will see a receipt when the report reaches us.
 
 You can also open a GitHub Issue: <https://github.com/shimoverse/openvoiceflow/issues/new>.
 

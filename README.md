@@ -60,7 +60,7 @@ AI Prompt rewrites a request, never intentionally answers it. Discord and exact 
 
 ### Microphone recovery and diagnostics
 
-Dictation retries once if macOS rejects the microphone connection. If it still fails, the app stays open and shows an error. Automatic crash reporting starts on for new installs and upgrades. You can turn it off separately under **Settings → Privacy + Updates → Send crash reports automatically**. Since 0.8.10, detectable dictation errors can also send technical reports automatically, with their own switch. Use **History → Report a problem** to submit an issue directly and optionally include recent technical steps. [See what a report contains](PRIVACY.md).
+Dictation retries once if macOS rejects the microphone connection. If it still fails, the app stays open and shows an error. Automatic crash reporting starts on for new installs and upgrades. You can turn it off separately under **Settings → Privacy + Updates → Send crash reports automatically**. Since 0.8.10, detectable dictation errors can also send technical reports automatically, with their own switch. Use **Report a problem** in the dashboard sidebar (above the update controls) or in **History** to submit an issue directly and optionally include recent technical steps. [See what a report contains](PRIVACY.md).
 
 ### Where dictation goes
 

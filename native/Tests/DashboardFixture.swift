@@ -38,7 +38,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         if !CommandLine.arguments.contains("--accessory") { NSApp.setActivationPolicy(.regular) }
         Task { @MainActor in
-            try await self.run()
+            do { try await self.run() }
+            catch { print("FAIL fixture: \(error)"); exit(1) }
         }
     }
 
@@ -49,8 +50,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
         func check(_ value: Bool, _ reason: String) {
             if !value { print("FAIL \(reason)"); exit(1) }
         }
-        func launch(login: Bool = false, build: String = "54", elapsed: Double = 1) -> Bool {
-            DashboardLaunch.shouldOpen(login: login, build: build, defaults: defaults, now: now.addingTimeInterval(elapsed))
+        func launch(login: Bool = false) -> Bool {
+            DashboardLaunch.shouldOpen(login: login, defaults: defaults)
         }
         let event = NSAppleEventDescriptor(eventClass: kCoreEventClass, eventID: kAEOpenApplication,
                                            targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
@@ -59,30 +60,26 @@ final class Delegate: NSObject, NSApplicationDelegate {
         event.setParam(NSAppleEventDescriptor(enumCode: keyAELaunchedAsLogInItem), forKeyword: keyAEPropData)
         check(DashboardLaunch.isLogin(event), "login event")
         check(!launch(login:true) && launch(), "login versus manual")
-        DashboardLaunch.markBackgroundInstall(build:"54", defaults:defaults, now:now)
-        check(!launch() && launch(), "one unattended relaunch")
-        DashboardLaunch.markBackgroundInstall(build:"54", defaults:defaults, now:now)
-        check(launch(build:"53") && launch(), "wrong build must show")
-        DashboardLaunch.markBackgroundInstall(build:"54", defaults:defaults, now:now)
-        check(launch(elapsed:600), "expired marker")
+        // 0.8.10 may have written its old quiet marker just before installing
+        // this update. It must be consumed without hiding the new dashboard.
+        defaults.set(["build": "66", "date": now], forKey: "OVFBackgroundInstall")
+        check(launch() && defaults.object(forKey:"OVFBackgroundInstall") == nil,
+              "existing automatic-update relaunch must open and consume old marker")
+        check(launch(), "manual relaunch remains visible")
+
+        // Older timestamp-based migration heuristics must not hide an update.
         defaults.removePersistentDomain(forName:key)
-        func legacy(_ started: Double, _ verified: Double?) -> Bool {
-            defaults.removePersistentDomain(forName: key)
-            defaults.set(now.addingTimeInterval(started), forKey: "OVFLastScheduledUpdateCheck")
-            defaults.set(verified.map { now.addingTimeInterval($0) }, forKey: "OVFLastSuccessfulUpdateCheck")
-            return launch()
-        }
-        check(!legacy(-15, -14) && launch(), "0.7.0 scheduled update quiet on migration only")
-        check(legacy(-120, -10), "manual update after an earlier automatic check")
-        check(legacy(-15, nil) && legacy(-10, -40), "scheduled check was not successful")
-        check(legacy(-500, -499) && legacy(20, 21), "old or future schedule")
-        defaults.removePersistentDomain(forName: key)
+        defaults.set(now.addingTimeInterval(-15), forKey: DashboardLaunch.scheduledCheckKey)
+        defaults.set(now.addingTimeInterval(-14), forKey: DashboardLaunch.successfulCheckKey)
+        check(launch(), "recent automatic update check must not suppress dashboard")
+        check(!launch(login: true), "ordinary login must stay quiet")
+        defaults.removePersistentDomain(forName:key)
         let early = DashboardPresenter()
         var opened = 0
         early.show()
         early.connect { opened += 1 }
         check(opened == 1, "early open should wait for SwiftUI")
-        print("PASS login, manual, automatic, failed, expired and early requests")
+        print("PASS login stays quiet; manual and automatic-update relaunches open; old markers and early request handled")
 
         if CommandLine.arguments.contains("--policy-only") { exit(0) }
 
@@ -99,8 +96,14 @@ final class Delegate: NSObject, NSApplicationDelegate {
             exit(1)
         }
 
-        dashboard.show()
-        let first = try await verify("launch")
+        defaults.set(["build": "66", "date": now], forKey: "OVFBackgroundInstall")
+        if launch() { dashboard.showOnLaunch() }
+        let first = try await verify("automatic update relaunch")
+        defaults.removePersistentDomain(forName: key)
+        if CommandLine.arguments.contains("--launch-only") {
+            print("PASS dashboard fixture")
+            exit(0)
+        }
         dashboard.show()
         let again = try await verify("already open")
         check(first === again,"duplicate window")

@@ -18,6 +18,12 @@ swiftc -parse-as-library native/Sources/OpenVoiceFlow/DashboardPresenter.swift n
 if [[ "${1:-}" == "--policy-only" ]]; then
     "$fixture/MacOS/DashboardFixture" --policy-only
 else
-    "$fixture/MacOS/DashboardFixture"
-    "$fixture/MacOS/DashboardFixture" --accessory
+    # Sparkle relaunches through Launch Services. A directly executed
+    # background process has different activation rights on macOS 14+.
+    for mode in --regular --accessory; do
+        log="$scratch/${mode#--}.log"
+        open -W -n --stdout "$log" --stderr "$log" "$scratch/DashboardFixture.app" --args "$mode" "$@"
+        cat "$log"
+        grep -q 'PASS dashboard fixture' "$log"
+    done
 fi

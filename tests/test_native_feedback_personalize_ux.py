@@ -33,6 +33,18 @@ def test_feedback_uses_a_centered_native_modal() -> None:
     assert "let onDismiss: () -> Void" in feedback
 
 
+def test_report_problem_is_a_quiet_footer_action_above_updates() -> None:
+    dashboard = source("DashboardView.swift")
+    sidebar = dashboard.split("private var sidebar: some View", 1)[1].split("private var updateStatusLabel", 1)[0]
+    assert 'SidebarRow(title: "Report a problem"' not in sidebar
+    footer = sidebar.split("private var versionFooter: some View", 1)[1]
+    assert footer.index('Button("Report a problem")') < footer.index('Button("Check for updates")')
+    report = footer.split('Button("Report a problem")', 1)[1].split("HStack", 1)[0]
+    assert "feedbackRoute = .problem" in report
+    assert "usageCounters.record(.feedbackOpened)" in report
+    assert ".buttonStyle(.plain)" in report and ".foregroundStyle(ink2)" in report
+
+
 def test_feedback_sheet_dismisses_when_the_user_clicks_outside_it() -> None:
     feedback = source("FeedbackView.swift")
     dismissal = source("SheetOutsideClickDismissal.swift")

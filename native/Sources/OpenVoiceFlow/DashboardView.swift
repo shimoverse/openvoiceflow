@@ -464,6 +464,15 @@ struct DashboardView: View {
 
     @ViewBuilder private var versionFooter: some View {
         VStack(alignment: .leading, spacing: 5) {
+            Button("Report a problem") {
+                usageCounters.record(.feedbackOpened)
+                feedbackRoute = .problem
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(ink2)
+            .help("Send a problem report with optional technical details")
+            .padding(.bottom, 5)
             HStack(spacing: 6) {
                 Circle()
                     .fill(updater.updateAvailable ? accent : updater.hasCheckedForUpdates ? DT.moss : ink2.opacity(0.5))

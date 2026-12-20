@@ -1,11 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Login and an unattended install should leave the current app alone. A
-/// manual install, Finder launch, Dock click or menu request should open UI.
+/// Launching at login stays in the menu bar. Finder launches and every
+/// update relaunch reopen the dashboard.
 enum DashboardLaunch {
-    private static let quietInstall = "OVFBackgroundInstall"
-    private static let hasLaunchPolicy = "OVFHasDashboardLaunchPolicy"
     static let scheduledCheckKey = "OVFLastScheduledUpdateCheck"
     static let successfulCheckKey = "OVFLastSuccessfulUpdateCheck"
 
@@ -15,30 +13,11 @@ enum DashboardLaunch {
         return reason == keyAELaunchedAsLogInItem || reason == keyAELaunchedAsServiceItem
     }
 
-    /// Written only when invoking Sparkle's unattended install block, never
-    /// on download. A failed install cannot hide a future ordinary launch.
-    static func markBackgroundInstall(build: String, defaults: UserDefaults = .standard, now: Date = Date()) {
-        defaults.set(["build": build, "date": now], forKey: quietInstall)
-    }
-
-    static func shouldOpen(login: Bool, build: String, defaults: UserDefaults = .standard, now: Date = Date()) -> Bool {
-        let firstLaunch = !defaults.bool(forKey: hasLaunchPolicy)
-        if firstLaunch { defaults.set(true, forKey: hasLaunchPolicy) }
-        let marker = defaults.dictionary(forKey: quietInstall)
-        if marker != nil { defaults.removeObject(forKey: quietInstall) }
-        guard !login else { return false }
-        if let marker {
-            guard let date = marker["date"] as? Date, marker["build"] as? String == build else { return true }
-            return !(0..<300).contains(now.timeIntervalSince(date))
-        }
-        // Older releases cannot mark an unattended install. Only on migration,
-        // infer one from a successful check immediately after the scheduled
-        // check began. Never suppress a later launch based on those timestamps.
-        guard firstLaunch, let started = defaults.object(forKey: scheduledCheckKey) as? Date,
-              let verified = defaults.object(forKey: successfulCheckKey) as? Date,
-              (0...30).contains(verified.timeIntervalSince(started)),
-              (0..<300).contains(now.timeIntervalSince(verified)) else { return true }
-        return false
+    static func shouldOpen(login: Bool, defaults: UserDefaults = .standard) -> Bool {
+        // Previous versions wrote this marker before an unattended install.
+        // Consume it without suppressing the new version's dashboard.
+        defaults.removeObject(forKey: "OVFBackgroundInstall")
+        return !login
     }
 }
 
@@ -50,10 +29,16 @@ final class DashboardPresenter {
     private var openScene: (() -> Void)?
     private weak var window: NSWindow?
     private var requested = false
+    private var activateAfterLaunch = false
 
     func connect(_ open: @escaping () -> Void) {
         openScene = open
         if requested { show() }
+    }
+
+    func showOnLaunch() {
+        activateAfterLaunch = true
+        show()
     }
 
     func show() {
@@ -79,10 +64,27 @@ final class DashboardPresenter {
 
     private func present(_ window: NSWindow) {
         requested = false
+        let launch = activateAfterLaunch
+        activateAfterLaunch = false
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         window.attachedSheet?.makeKeyAndOrderFront(nil)
+        if launch && !NSApp.isActive {
+            // Activation is asynchronous, and the installer may have left
+            // another app active. Give AppKit a moment, then ask Launch
+            // Services once to activate this running app if still needed.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak window] in
+                guard let self, let window, self.window === window,
+                      window.isVisible, !window.isMiniaturized, !NSApp.isActive else { return }
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                configuration.addsToRecentItems = false
+                configuration.createsNewApplicationInstance = false
+                configuration.allowsRunningApplicationSubstitution = false
+                NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
+            }
+        }
     }
 }
 

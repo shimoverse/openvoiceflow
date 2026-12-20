@@ -70,8 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                privateMode: controller.privateMode)
         }
         let openDashboard = DashboardLaunch.shouldOpen(
-            login: DashboardLaunch.isLogin(NSAppleEventManager.shared().currentAppleEvent),
-            build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
+            login: DashboardLaunch.isLogin(NSAppleEventManager.shared().currentAppleEvent))
         // No-op unless this launch was itself the relaunch a relocation just
         // triggered, in which case the install DMG may still be mounted —
         // sweep it away rather than leave a stray disk-image icon.
@@ -115,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // registration already matches the setting.
             LoginItem.apply(controller.settings.launchAtLogin)
             if openDashboard {
-                DispatchQueue.main.async { [weak self] in self?.dashboard.show() }
+                DispatchQueue.main.async { [weak self] in self?.dashboard.showOnLaunch() }
             }
         }
     }

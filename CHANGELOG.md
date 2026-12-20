@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.11] — 2026-12-20
+
+### Added
+- **Report a problem from the sidebar.** A small link above the update controls opens the same direct problem-report form from any dashboard page.
+
+### Fixed
+- **See OpenVoiceFlow after an update.** The dashboard opens and comes to the foreground when an installation relaunches the app, including unattended updates. Starting at login stays quiet.
+
 ## [0.8.10] — 2026-12-20
 
 ### Added

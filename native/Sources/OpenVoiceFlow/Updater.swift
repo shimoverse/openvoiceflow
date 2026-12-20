@@ -31,7 +31,7 @@ private final class UpdaterProbe: NSObject, SPUUpdaterDelegate {
     var onNotFound: ((Bool) -> Void)?
     var onAborted: ((Bool, Bool) -> Void)?
     var onFinished: ((Bool) -> Void)?
-    var onReadyToInstall: ((SUAppcastItem, @escaping () -> Void) -> Void)?
+    var onReadyToInstall: ((@escaping () -> Void) -> Void)?
     var onPostponeRelaunch: ((@escaping () -> Void) -> Bool)?
 
     // Sparkle 2.9.4 SUErrors.h: the ObjC enum cases are not exported as
@@ -82,7 +82,7 @@ private final class UpdaterProbe: NSObject, SPUUpdaterDelegate {
         willInstallUpdateOnQuit item: SUAppcastItem,
         immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
     ) -> Bool {
-        onReadyToInstall?(item, immediateInstallHandler)
+        onReadyToInstall?(immediateInstallHandler)
         return true
     }
 }
@@ -190,13 +190,8 @@ final class UpdaterController: ObservableObject {
                 self.progressPanel.update(progress)
             }
         }
-        probe.onReadyToInstall = { [weak self] item, install in
-            self?.relaunch.stageAutomatic {
-                if !NSApp.isActive {
-                    DashboardLaunch.markBackgroundInstall(build: item.versionString)
-                }
-                install()
-            }
+        probe.onReadyToInstall = { [weak self] install in
+            self?.relaunch.stageAutomatic(install)
         }
         probe.onPostponeRelaunch = { [weak self] continueInstall in
             self?.relaunch.shouldPostpone(continueInstall) ?? false

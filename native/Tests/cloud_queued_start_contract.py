@@ -46,7 +46,9 @@ struct FixtureHUD {
 struct FixtureLog { func error(_ message: String) {} }
 enum DiagnosticStage { case capture }
 enum DiagnosticReason { case microphoneUnavailable, noAudio, ok }
+enum FixtureUsageEvent { case dictationStarted }
 @MainActor final class AppController {
+    func recordDiscovery(_ event: FixtureUsageEvent) {}
     func reportDiagnostic(_ stage: DiagnosticStage, _ reason: DiagnosticReason, duration: Double = 0) {}
     var settings = FixtureSettings()
     var isListening = true

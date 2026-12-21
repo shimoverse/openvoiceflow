@@ -138,7 +138,7 @@ struct MeetingsView: View {
             Button("Delete meeting and audio", role: .destructive) {
                 guard !busy, let meeting = selected else { return }
                 stopPlayback()
-                do { try store.delete(meeting) }
+                do { try store.delete(meeting); controller.recordDiscovery(.meetingDeleted) }
                 catch { alertMessage = error.localizedDescription }
             }
             Button("Cancel", role: .cancel) { }
@@ -498,6 +498,7 @@ struct MeetingsView: View {
                                 Button("Copy conversation", systemImage: "doc.on.doc") {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(meeting.transcript, forType: .string)
+                                    controller.recordDiscovery(.meetingConversationCopied)
                                 }
                                 .disabled(meeting.transcript.isEmpty).font(.system(size: 11))
                             }
@@ -674,6 +675,7 @@ struct MeetingsView: View {
             playbackDelegate = delegate
             player = audio
             playingID = meeting.id
+            controller.recordDiscovery(.meetingPlayed)
         } catch {
             alertMessage = error.localizedDescription
         }
@@ -702,6 +704,7 @@ struct MeetingsView: View {
         guard let text = sharePayload(meeting, markdown: true) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        controller.recordDiscovery(.meetingNotesCopied)
     }
 
     private func exportNotes(_ meeting: MeetingRecord, markdown: Bool) {
@@ -711,7 +714,10 @@ struct MeetingsView: View {
         panel.nameFieldStringValue = MeetingNotesPresentation.safeFilename(titleDraft) + (markdown ? ".md" : ".txt")
         panel.allowedContentTypes = markdown ? [UTType(filenameExtension: "md") ?? .plainText] : [.plainText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try text.write(to: url, atomically: true, encoding: .utf8) }
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            controller.recordDiscovery(.meetingNotesExported)
+        }
         catch { alertMessage = error.localizedDescription }
     }
 }

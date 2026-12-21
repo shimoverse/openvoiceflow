@@ -265,7 +265,8 @@ struct DashboardView: View {
     static func event(for pane: Pane) -> UsageCounters.Event {
         switch pane {
         case .home: return .paneHome
-        case .history, .meetings: return .paneHistory
+        case .history: return .paneHistory
+        case .meetings: return .paneMeetings
         case .personalize: return .panePersonalize
         case .settings: return .paneSettings
         case .leaderboard: return .paneLeaderboard
@@ -465,6 +466,7 @@ struct DashboardView: View {
     @ViewBuilder private var versionFooter: some View {
         VStack(alignment: .leading, spacing: 5) {
             Button("Report a problem") {
+                usageCounters.record(.reportProblemOpened)
                 usageCounters.record(.feedbackOpened)
                 feedbackRoute = .problem
             }
@@ -1022,6 +1024,9 @@ struct DashboardView: View {
             InterruptedDictations(controller: controller)
             HStack {
                 TextField("Search words or apps", text: $searchHistory).textFieldStyle(.roundedBorder)
+                    .onChange(of: searchHistory) { previous, current in
+                        if previous.isEmpty && !current.isEmpty { usageCounters.record(.historySearched) }
+                    }
                 Toggle("Favorites", isOn: $favoritesOnly).toggleStyle(.button)
                 Button("Report a problem") {
                     usageCounters.record(.feedbackOpened)
@@ -1032,6 +1037,7 @@ struct DashboardView: View {
                 HistoryEditor(entry: entry) { text, rule in
                     guard history.revise(entry, text: text) else { return false }
                     controller.historyChanged(entry)
+                    usageCounters.record(.historyEdited)
                     if let rule, !controller.tools.learn(rule) { revisionFailed = true }
                     return true
                 }
@@ -1039,7 +1045,10 @@ struct DashboardView: View {
             .alert("Delete this dictation?", isPresented: Binding(get:{ deletingEntry != nil },set:{ if !$0 { deletingEntry = nil } }),
                    presenting: deletingEntry) { entry in
                 Button("Delete",role:.destructive) {
-                    if history.revise(entry, delete:true) { controller.historyChanged(entry) } else { revisionFailed = true }
+                    if history.revise(entry, delete:true) {
+                        controller.historyChanged(entry)
+                        usageCounters.record(.historyDeleted)
+                    } else { revisionFailed = true }
                 }
                 Button("Cancel",role:.cancel) {}
             } message: { _ in Text("This removes the saved text and any matching result. Activity totals stay unchanged.") }
@@ -1063,6 +1072,7 @@ struct DashboardView: View {
                             entry: entry,
                             favorite: {
                                 revisionFailed = !history.revise(entry, favorite: entry.favorite != true)
+                                if !revisionFailed { usageCounters.record(.historyFavorited) }
                             },
                             edit: { editingEntry = entry },
                             delete: { deletingEntry = entry },
@@ -1361,7 +1371,7 @@ struct DashboardView: View {
                             .font(.system(size: 11)).foregroundStyle(ink2)
                     }
                     Spacer()
-                    Button { dictionary.remove(entry) } label: {
+                    Button { dictionary.remove(entry); usageCounters.record(.dictionaryEntryDeleted) } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(ink2)
                     }.buttonStyle(.plain)
                 }
@@ -1388,7 +1398,7 @@ struct DashboardView: View {
                         .background(RoundedRectangle(cornerRadius: 6).fill(fill))
                     Text(snip.expansion).font(.system(size: 12.5)).foregroundStyle(ink)
                     Spacer()
-                    Button { snippets.remove(snip) } label: {
+                    Button { snippets.remove(snip); usageCounters.record(.snippetDeleted) } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(ink2)
                     }.buttonStyle(.plain)
                 }
@@ -1621,8 +1631,8 @@ struct DashboardView: View {
                 if controller.privateMode && !controller.settings.autoPaste {
                     settingsHint("To use private dictation, turn on Paste automatically in Paste & Clipboard.", warning: true)
                 }
-                settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript))
-                settingsToggle("Sounds", isOn: bind(\.soundFeedback))
+                settingsToggle("Show words as you speak", isOn: bind(\.liveTranscript, event: .settingsLiveTranscriptChanged))
+                settingsToggle("Sounds", isOn: bind(\.soundFeedback, event: .settingsSoundChanged))
             }
 
             settingsCard("GENERAL") {
@@ -1636,7 +1646,7 @@ struct DashboardView: View {
         let canPaste = controller.settings.autoPaste || controller.pasteShortcut != .off
         return VStack(alignment: .leading, spacing: 16) {
             settingsCard("PASTE") {
-                settingsToggle("Paste automatically", isOn: bind(\.autoPaste))
+                settingsToggle("Paste automatically", isOn: bind(\.autoPaste, event: .settingsPasteChanged))
                 if controller.privateMode && !controller.settings.autoPaste {
                     settingsHint("Private dictation needs automatic paste.", warning: true)
                 }
@@ -1714,7 +1724,7 @@ struct DashboardView: View {
                         }
                     }
                     Spacer(minLength: 4)
-                    Button("Compare models") { guide = LocalModel(rawValue: controller.settings.whisperModel) ?? .turbo }
+                    Button("Compare models") { usageCounters.record(.modelsCompared); guide = LocalModel(rawValue: controller.settings.whisperModel) ?? .turbo }
                         .buttonStyle(.plain).foregroundStyle(linkInk)
                         .help("See recommendations, download sizes and every supported language.")
                     Picker("Local model", selection: whisperModelBinding) {
@@ -1769,7 +1779,7 @@ struct DashboardView: View {
                         Text("Automatic detection").foregroundStyle(ink2)
                     } else {
                         let choices = Self.languageOptions(supported, including: controller.settings.language)
-                        Picker("Language", selection: bind(\.language)) {
+                        Picker("Language", selection: bind(\.language, event: .settingsLanguageChanged)) {
                             ForEach(choices, id: \.0) { Text($0.1).tag($0.0) }
                         }
                         .labelsHidden().pickerStyle(.menu).frame(width: 298, alignment: .trailing)
@@ -1820,6 +1830,20 @@ struct DashboardView: View {
                 } message: {
                     Text("Sharing is off for this session, but the change may not survive a restart. Free up disk space or restore write access, then try again.")
                 }
+            if ProductUsageReporter.available && controller.settings.shareAnalytics {
+                settingsRow("Google Analytics") {
+                    Picker("Google Analytics", selection: Binding(
+                        get: { controller.settings.googleAnalyticsPreference },
+                        set: { controller.setGoogleAnalyticsPreference($0) })) {
+                        ForEach(Settings.GoogleAnalyticsPreference.allCases, id: \.self) { choice in
+                            Text(choice.title).tag(choice)
+                        }
+                    }.labelsHidden().fixedSize()
+                }
+                Text("Shares product actions with Google when allowed. Automatic uses the US only. No dictation text, advertising data or persistent Google device ID.")
+                    .font(.caption).foregroundStyle(ink2)
+                    .padding(.horizontal, 16).padding(.bottom, 9)
+            }
             if !controller.settings.shareAnalytics {
                 settingsDisclosure("Back up your privacy choice") {
                     Text("Keep OpenVoiceFlow-analytics-opt-out beside the OpenVoiceFlow folder if it exists. Older versions don’t recognize this choice.")
@@ -1858,6 +1882,7 @@ struct DashboardView: View {
                 .disabled(analyticsClient.isDeleting)
                 .confirmationDialog("Delete my leaderboard data?", isPresented: $showDeleteLeaderboard, titleVisibility: .visible) {
                     Button("Delete leaderboard data", role: .destructive) {
+                        controller.productUsage.reset()
                         Task { await analyticsClient.deleteMyData(controller: controller) }
                     }
                     Button("Cancel", role: .cancel) {}
@@ -1946,7 +1971,7 @@ struct DashboardView: View {
             }
             if controller.settings.backend != .none {
                 settingsRow("Default rewrite mode") {
-                    Picker("Mode", selection: bind(\.rewriteMode)) {
+                    Picker("Mode", selection: bind(\.rewriteMode, event: .settingsRewriteModeChanged)) {
                         ForEach(RewriteMode.allCases, id: \.self) { Text($0.label).tag($0) }
                     }.labelsHidden().frame(width: 180)
                 }
@@ -2103,10 +2128,13 @@ struct DashboardView: View {
     // MARK: bindings
 
     /// Generic setting binding that persists on write.
-    private func bind<V>(_ keyPath: WritableKeyPath<Settings, V>) -> Binding<V> {
+    private func bind<V>(_ keyPath: WritableKeyPath<Settings, V>, event: UsageCounters.Event? = nil) -> Binding<V> {
         Binding(
             get: { controller.settings[keyPath: keyPath] },
-            set: { controller.settings[keyPath: keyPath] = $0; controller.settings.save() }
+            set: {
+                controller.settings[keyPath: keyPath] = $0; controller.settings.save()
+                if let event { usageCounters.record(event) }
+            }
         )
     }
 
@@ -2114,6 +2142,7 @@ struct DashboardView: View {
         Binding(get: { controller.settings.copyToClipboard }, set: { enabled in
             controller.settings.selectClipboardCopy(enabled)
             controller.settings.save()
+            usageCounters.record(.settingsClipboardChanged)
         })
     }
 
@@ -2130,6 +2159,7 @@ struct DashboardView: View {
             set: { show in
                 controller.settings.showInDock = show
                 controller.settings.save()
+                usageCounters.record(.settingsDockChanged)
                 NSApp.setActivationPolicy(show ? .regular : .accessory)
                 if show { NSApp.activate(ignoringOtherApps: true) }
             }
@@ -2144,6 +2174,7 @@ struct DashboardView: View {
             set: { enabled in
                 controller.settings.launchAtLogin = enabled
                 controller.settings.save()
+                usageCounters.record(.settingsLoginChanged)
                 LoginItem.apply(enabled)
             }
         )
@@ -2182,6 +2213,7 @@ struct DashboardView: View {
             get: { controller.settings.shareAnalytics },
             set: { on in
                 controller.settings.shareAnalytics = on
+                if !on { controller.productUsage.reset() }
                 let saved = controller.settings.save()
                 if !saved {
                     // A failed ON must never initiate a sync; a failed OFF stays
@@ -2239,6 +2271,7 @@ struct DashboardView: View {
                 controller.settings.automaticUpdates = $0
                 controller.settings.save()
                 UpdaterController.shared.setAutomaticChecks($0)
+                usageCounters.record(.settingsUpdatesChanged)
             }
         )
     }

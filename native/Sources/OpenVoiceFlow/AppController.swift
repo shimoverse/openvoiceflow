@@ -364,6 +364,7 @@ final class AppController: ObservableObject {
         onRecoveryIssue?(issue)
     }
     func setRewriteMode(_ mode: RewriteMode, for bundleID: String?) {
+        recordDiscovery(.settingsRewriteModeChanged)
         // This action is app-scoped. Unknown/self must never become a global edit.
         guard let bundleID, !bundleID.isEmpty, bundleID != "app.openvoiceflow",
               bundleID != Bundle.main.bundleIdentifier else { return }
@@ -391,17 +392,29 @@ final class AppController: ObservableObject {
         defer { meetingOperation = false }
         lastError = nil
         let language = settings.language
+        recordDiscovery(.meetingRecordRequested)
         await meetingStore.startRecording { [transcriber] samples in
             try await transcriber.transcribe(samples, language: language)
         }
+        if meetingStore.isRecording { recordDiscovery(.meetingRecordingStarted) }
     }
 
     func stopMeetingRecording() async {
+        let wasRecording = meetingStore.isRecording
         await meetingStore.stopRecording()
+        if wasRecording { recordDiscovery(.meetingRecordingStopped) }
     }
 
-    func pauseMeetingRecording() { meetingStore.pauseRecording() }
-    func resumeMeetingRecording() { try? meetingStore.resumeRecording() }
+    func pauseMeetingRecording() {
+        meetingStore.pauseRecording()
+        recordDiscovery(.meetingRecordingPaused)
+    }
+    func resumeMeetingRecording() {
+        do {
+            try meetingStore.resumeRecording()
+            recordDiscovery(.meetingRecordingResumed)
+        } catch {}
+    }
 
     func retryMeetingNotes(_ meeting: MeetingRecord) async {
         guard !meetingOperation, !meetingStore.isRecording,
@@ -415,6 +428,7 @@ final class AppController: ObservableObject {
         notesRequestError = nil
         // Saved-text generation is independent of dictation; don't claim the
         // controller's meetingOperation lock or block the Fn recording path.
+        recordDiscovery(.meetingNotesRequested)
         do { try await meetingStore.generateNotes(for: meeting) }
         catch {
             lastError = error.localizedDescription
@@ -433,6 +447,7 @@ final class AppController: ObservableObject {
         defer { meetingOperation = false }
         do {
             let meeting = try await meetingStore.importAudio(url)
+            recordDiscovery(.meetingAudioImported)
             let language = settings.language
             try await meetingStore.transcribe(meeting) { [transcriber] samples in
                 try await transcriber.transcribe(samples, language: language)
@@ -445,6 +460,7 @@ final class AppController: ObservableObject {
         meetingOperation = true
         defer { meetingOperation = false }
         let language = settings.language
+        recordDiscovery(.meetingTranscriptionRequested)
         do {
             try await meetingStore.transcribe(meeting) { [transcriber] samples in
                 try await transcriber.transcribe(samples, language: language)
@@ -467,6 +483,7 @@ final class AppController: ObservableObject {
     /// Which panes and features get used. Local counters; shared only under
     /// the same opt-out switch as the rest of the analytics payload.
     let usageCounters = UsageCounters()
+    let productUsage = ProductUsageReporter()
     let analyticsClient = AnalyticsClient()
     let referralClient = ReferralClient()
 
@@ -561,6 +578,11 @@ final class AppController: ObservableObject {
         self.settings = settings
         self.hotkey = HotkeyEngine(hotkey: settings.hotkey)
         self.transcriber = Transcriber(model: settings.whisperModel)
+        usageCounters.onRecord = { [weak self] event in
+            guard let self, self.settings.shareAnalytics, !self.privateMode,
+                  !self.settings.settingsLoadFailed, !self.analyticsClient.isDeleting else { return }
+            self.productUsage.record(event, preference: self.settings.googleAnalyticsPreference)
+        }
         pasteRegistration.onPress = { [weak self] in self?.requestLastPaste() }
         historyStore.onDailyWordsCleared = { [weak self, weak analyticsClient] in
             self?.pasteLastID = nil
@@ -592,6 +614,14 @@ final class AppController: ObservableObject {
             forName: .ovfRetryTranscription, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in self?.retryLastTranscription() }
+        }
+    }
+
+    func setGoogleAnalyticsPreference(_ preference: Settings.GoogleAnalyticsPreference) {
+        productUsage.reset()
+        settings.googleAnalyticsPreference = preference
+        if !settings.save() {
+            settings.googleAnalyticsPreference = .deny
         }
     }
 
@@ -685,6 +715,7 @@ final class AppController: ObservableObject {
         invalidateDictation()
         settings.whisperModel = name
         settings.save()
+        recordDiscovery(.speechModelChanged)
         lastError = nil
         modelPreparation.selectionChanged(to: name)
         await transcriber.setModel(name, generation: generation)
@@ -728,6 +759,7 @@ final class AppController: ObservableObject {
     func pause(for interval: TimeInterval = 3600) {
         stopListening()
         pausedUntil = Date().addingTimeInterval(interval)
+        recordDiscovery(.dictationPaused)
         resumeTask?.cancel()
         resumeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(interval))
@@ -739,6 +771,7 @@ final class AppController: ObservableObject {
         resumeTask?.cancel()
         pausedUntil = nil
         _ = startListening()
+        recordDiscovery(.dictationResumed)
     }
 
     func setPrivateMode(_ enabled: Bool) {
@@ -747,6 +780,7 @@ final class AppController: ObservableObject {
         audio.discard()
         pasteLastID = nil
         privateMode = enabled
+        if enabled { productUsage.reset() }
         DictationDiagnostics.shared.setPrivateMode(enabled)
         UserDefaults.standard.set(enabled, forKey: "privateDictation")
     }
@@ -811,6 +845,7 @@ final class AppController: ObservableObject {
     }
 
     private func requestLastPaste() {
+        recordDiscovery(.pasteLastRequested)
         guard isListening, !privateMode, !streamPartials, !isWorking, !isRecording, !replaying else { return }
         guard let id = pasteLastID, lifecycle.isCurrent(id),
               let result = lifecycle.pending.first(where: { $0.id == id }) else {
@@ -866,6 +901,7 @@ final class AppController: ObservableObject {
     }
 
     func updateHotkey(_ newHotkey: Hotkey) {
+        recordDiscovery(.settingsHotkeyChanged)
         guard newHotkey != settings.hotkey else { return }
         settings.hotkey = newHotkey
         // A new key has to be learned from scratch, so the chip comes back for
@@ -969,6 +1005,7 @@ final class AppController: ObservableObject {
             try audio.start()
             lastError = nil
             isRecording = true
+            recordDiscovery(.dictationStarted)
             hud.setMaxSeconds(maxRecordingSeconds)
             hud.setShowChip(shouldShowHotkeyChip)
             hud.show(.recording(hotkey: settings.hotkey))
@@ -1109,6 +1146,7 @@ final class AppController: ObservableObject {
 
     private func retryLastTranscription() {
         guard !isRecording, !lastSamples.isEmpty, let original = lastTake else { return }
+        recordDiscovery(.dictationRetried)
         cancelLiveDictation() // Retry always uses the full recording locally.
         recoverProduced()
         lastRecognizedText = nil

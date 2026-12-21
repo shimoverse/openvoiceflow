@@ -56,6 +56,7 @@ if [[ "$NOTARIZE" == "1" ]]; then
   SIGN_ARGS+=(
     CODE_SIGN_IDENTITY="$OVF_SIGN_IDENTITY"
     DEVELOPMENT_TEAM="$OVF_TEAM_ID"
+    'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) OVF_OFFICIAL_DISTRIBUTION'
     OTHER_CODE_SIGN_FLAGS="--timestamp --options runtime"
   )
 else

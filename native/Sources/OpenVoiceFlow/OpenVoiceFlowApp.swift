@@ -65,6 +65,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // and stop here — this process is already on its way out.
         if FirstLaunchRelocator.relocateToApplicationsIfNeeded() { return }
         if !controller.settings.settingsLoadFailed {
+            controller.recordDiscovery(.appLaunched)
+            if controller.settings.shareAnalytics && !controller.privateMode {
+                controller.productUsage.firstOpen(isNewInstall: controller.settings.isNewInstall,
+                                                  preference: controller.settings.googleAnalyticsPreference)
+            }
             CrashReporter.shared.start()
             DictationDiagnostics.shared.start(defaultEnabled: CrashReporter.shared.enabled && controller.settings.shareAnalytics,
                                                privateMode: controller.privateMode)

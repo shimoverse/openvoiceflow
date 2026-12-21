@@ -75,6 +75,17 @@ struct Settings: Codable, Equatable {
     /// Settings ▸ Privacy and the Analytics & leaderboard privacy-docs
     /// section for the exact fields sent.
     var shareAnalytics: Bool = true
+    enum GoogleAnalyticsPreference: String, Codable, CaseIterable {
+        case automatic, allow, deny
+        var title: String {
+            switch self {
+            case .automatic: return "Automatic (US only)"
+            case .allow: return "Allow"
+            case .deny: return "Don’t share"
+            }
+        }
+    }
+    var googleAnalyticsPreference: GoogleAnalyticsPreference = .automatic
     /// Earliest automatic satisfaction card display: 24 hours after display
     /// or 15 days after an explicit dismissal.
     var csatNextPromptAt: Date?
@@ -88,7 +99,7 @@ struct Settings: Codable, Equatable {
         case onDeviceRewrite, pausedCloudBackend, pausedCloudReason, hotkey, whisperModel, language, style, rewriteMode, appRewriteModes
         case autoPaste, prepareVSCodeAccessibility, copyToClipboard, clipboardCopyChoiceID, soundFeedback, launchAtLogin, loginItemMigrated, liveTranscript, showInDock, didOnboard
         case maxRecordingSeconds, cleanupModelOverride, automaticUpdates, hotkeyLearnedAt, echoInsertedText
-        case firstUseDate, shareAnalytics, csatNextPromptAt, csatSubmittedAt
+        case firstUseDate, shareAnalytics, googleAnalyticsPreference, csatNextPromptAt, csatSubmittedAt
     }
 
     init() {}
@@ -142,6 +153,7 @@ struct Settings: Codable, Equatable {
         echoInsertedText = try c.decodeIfPresent(Bool.self, forKey: .echoInsertedText) ?? true
         firstUseDate = try c.decodeIfPresent(Date.self, forKey: .firstUseDate)
         shareAnalytics = try c.decodeIfPresent(Bool.self, forKey: .shareAnalytics) ?? true
+        googleAnalyticsPreference = (try? c.decode(GoogleAnalyticsPreference.self, forKey: .googleAnalyticsPreference)) ?? .automatic
         csatNextPromptAt = try c.decodeIfPresent(Date.self, forKey: .csatNextPromptAt)
         csatSubmittedAt = try c.decodeIfPresent(Date.self, forKey: .csatSubmittedAt)
     }

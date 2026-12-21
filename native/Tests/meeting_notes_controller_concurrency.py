@@ -106,7 +106,9 @@ enum FakeHUDError { case microphone }
 
 enum DiagnosticStage { case capture }
 enum DiagnosticReason { case microphoneUnavailable, noAudio, ok }
+enum FixtureUsageEvent { case dictationStarted, meetingNotesRequested }
 @MainActor final class AppController {
+    func recordDiscovery(_ event: FixtureUsageEvent) {}
     func reportDiagnostic(_ stage: DiagnosticStage, _ reason: DiagnosticReason, duration: Double = 0) {}
     var isListening = true
     var isRecording = false

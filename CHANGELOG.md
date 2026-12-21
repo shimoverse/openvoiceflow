@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.12] — 2026-12-21
+
+### Added
+- **Usage analytics controls.** The official app can share content-free counts of feature interactions and onboarding progress. Google Analytics sharing is optional in Privacy settings and follows the regional default. Turning anonymous usage sharing off stops these product reports. Community builds omit the new reporting path. Dictation text, audio, search terms and settings values stay private.
+
 ## [0.8.11] — 2026-12-20
 
 ### Added

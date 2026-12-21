@@ -32,7 +32,9 @@ struct FixtureSettings {
     var saves=0
     mutating func save() { saves+=1 }
 }
+enum FixtureUsageEvent { case settingsRewriteModeChanged }
 final class AppController {
+    func recordDiscovery(_ event: FixtureUsageEvent) {}
     var settings=FixtureSettings()
     __METHOD__
 }

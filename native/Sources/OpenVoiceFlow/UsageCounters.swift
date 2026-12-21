@@ -27,6 +27,7 @@ final class UsageCounters: ObservableObject {
         // Panes — the app's equivalent of a page view.
         case paneHome = "pane.home"
         case paneHistory = "pane.history"
+        case paneMeetings = "pane.meetings"
         case panePersonalize = "pane.personalize"
         case paneSettings = "pane.settings"
         case paneLeaderboard = "pane.leaderboard"
@@ -38,7 +39,52 @@ final class UsageCounters: ObservableObject {
         case tabProfile = "tab.profile"
 
         // Features and calls to action — what people actually press.
+        case appLaunched = "action.app_launched"
+        case activeDay = "action.active_day"
+        case newInstallOpened = "action.new_install_opened"
+        case onboardingStarted = "action.onboarding_started"
+        case onboardingPermissions = "action.onboarding_permissions"
+        case onboardingModel = "action.onboarding_model"
+        case onboardingFirstDictation = "action.onboarding_first_dictation"
+        case onboardingPayoff = "action.onboarding_payoff"
+        case dictationStarted = "action.dictation_started"
         case dictationCompleted = "action.dictation_completed"
+        case dictationRetried = "action.dictation_retried"
+        case pasteLastRequested = "action.paste_last_requested"
+        case speechModelChanged = "action.speech_model_changed"
+        case dictationPaused = "action.dictation_paused"
+        case dictationResumed = "action.dictation_resumed"
+        case meetingRecordRequested = "action.meeting_record_requested"
+        case meetingRecordingStarted = "action.meeting_recording_started"
+        case meetingRecordingStopped = "action.meeting_recording_stopped"
+        case meetingRecordingPaused = "action.meeting_recording_paused"
+        case meetingRecordingResumed = "action.meeting_recording_resumed"
+        case meetingAudioImported = "action.meeting_audio_imported"
+        case meetingTranscriptionRequested = "action.meeting_transcription_requested"
+        case meetingNotesRequested = "action.meeting_notes_requested"
+        case meetingNotesCopied = "action.meeting_notes_copied"
+        case meetingNotesExported = "action.meeting_notes_exported"
+        case meetingConversationCopied = "action.meeting_conversation_copied"
+        case meetingDeleted = "action.meeting_deleted"
+        case meetingPlayed = "action.meeting_played"
+        case historyFavorited = "action.history_favorited"
+        case historyEdited = "action.history_edited"
+        case historyDeleted = "action.history_deleted"
+        case historySearched = "action.history_searched"
+        case dictionaryEntryDeleted = "action.dictionary_entry_deleted"
+        case snippetDeleted = "action.snippet_deleted"
+        case settingsHotkeyChanged = "action.settings_hotkey_changed"
+        case settingsLanguageChanged = "action.settings_language_changed"
+        case settingsPasteChanged = "action.settings_paste_changed"
+        case settingsClipboardChanged = "action.settings_clipboard_changed"
+        case settingsSoundChanged = "action.settings_sound_changed"
+        case settingsDockChanged = "action.settings_dock_changed"
+        case settingsLoginChanged = "action.settings_login_changed"
+        case settingsUpdatesChanged = "action.settings_updates_changed"
+        case settingsLiveTranscriptChanged = "action.settings_live_transcript_changed"
+        case settingsRewriteModeChanged = "action.settings_rewrite_mode_changed"
+        case modelsCompared = "action.models_compared"
+        case reportProblemOpened = "action.report_problem_opened"
         case historyCopied = "action.history_copied"
         case historyCleared = "action.history_cleared"
         case dictionaryEntryAdded = "action.dictionary_entry_added"
@@ -83,6 +129,7 @@ final class UsageCounters: ObservableObject {
     private static let fileName = "usage_counters.json"
     private var file: AppSupport.GuardedFile
     var storageFailed: Bool { file.failed }
+    var onRecord: ((Event) -> Void)?
 
     /// Lifetime totals, keyed by `Event.rawValue`. Lifetime rather than
     /// per-session so a dropped or throttled sync can never lose a count: each
@@ -101,6 +148,7 @@ final class UsageCounters: ObservableObject {
     func record(_ event: Event) {
         counts[event.rawValue, default: 0] += 1
         persist()
+        onRecord?(event)
     }
 
     /// Pane and tab views arrive on every re-render of a SwiftUI selection, so

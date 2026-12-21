@@ -39,8 +39,10 @@ final class HUD {
     func show(_ state: HUDState) {}
 }
 enum DiagnosticStage { case capture }
+enum UsageEvent { case dictationRetried }
 enum DiagnosticReason { case microphoneUnavailable, noAudio, ok }
 @MainActor final class AppController {
+    func recordDiscovery(_ event: UsageEvent) {}
     func reportDiagnostic(_ stage: DiagnosticStage, _ reason: DiagnosticReason, duration: Double = 0) {}
     var isRecording = true
     var isWorking = false

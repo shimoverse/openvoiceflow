@@ -50,7 +50,9 @@ struct Settings {
 enum RewriteRouting {
     static func resolve(bundleID:String?,settings:Settings)->RewriteMode { .humanProse }
 }
+enum FixtureUsageEvent { case settingsRewriteModeChanged }
 @MainActor final class AppController:ObservableObject {
+    func recordDiscovery(_ event: FixtureUsageEvent) {}
     @Published var settings=Settings()
     __SETTER__
 }

@@ -127,7 +127,7 @@ final class History {
     func acknowledgeDelivery(_ id:UUID)->String? { missed.removeValue(forKey:id) }
 }
 final class Counters {
-    enum Event { case dictationCompleted }
+    enum Event { case dictationCompleted, pasteLastRequested }
     var count=0
     func record(_ event:Event) { count+=1 }
 }
@@ -146,6 +146,7 @@ final class HUD {
     }
 }
 @MainActor final class AppController {
+    func recordDiscovery(_ event: Counters.Event) {}
     struct Take { let id:UUID; let settings:FixtureSettings }
     var take:Take?
     var diagnosticEvents: [DiagnosticReason] = []

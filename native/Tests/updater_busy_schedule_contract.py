@@ -58,7 +58,8 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
         let now = pacific.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 19))!
         owner.runScheduledCheckIfDue(now: daytime)
         precondition(owner.controller.updater.calls == 0)
-        precondition(owner.scheduledCheck!.fireDate == UpdateSchedule.nextDeadline(after: daytime).addingTimeInterval(60))
+        let nextFire = UpdateSchedule.nextDeadline(after: daytime).addingTimeInterval(60)
+        precondition(owner.scheduledCheck!.fireDate == nextFire)
         owner.runScheduledCheckIfDue(now: now)
         precondition(owner.controller.updater.calls == 0)
         guard let retry = owner.scheduledCheck?.fireDate else { fatalError("missing retry") }

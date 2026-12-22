@@ -59,6 +59,7 @@ def test_probe_respects_the_automatic_updates_opt_out() -> None:
     updater = source("Updater.swift")
 
     assert "guard controller.updater.automaticallyChecksForUpdates," in updater
+    assert "UpdateSchedule.allowsAutomaticUpdate(at: Date())," in updater
     assert "!controller.updater.sessionInProgress else { return }" in updater
 
 

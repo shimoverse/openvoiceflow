@@ -1897,6 +1897,7 @@ struct DashboardView: View {
                     .accessibilityLabel("Leaderboard deletion: \(message)")
             }
             settingsToggle("Automatic updates", isOn: autoUpdateBinding)
+            settingsHint("Automatic updates run from 6 PM to midnight Pacific. Restarts wait until recording and processing finish.")
             settingsRow("You're on v\(updater.appVersion)") {
                 HStack(spacing: 14) {
                     // Reaching the release notes shouldn't require running

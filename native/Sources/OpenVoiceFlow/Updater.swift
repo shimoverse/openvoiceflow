@@ -27,17 +27,33 @@ enum ReleaseNotes {
 @MainActor
 private final class UpdaterProbe: NSObject, SPUUpdaterDelegate {
     var onFound: ((SUAppcastItem) -> Void)?
+    var onCheckAllowed: (() -> Void)?
     var onAppcastLoaded: (() -> Void)?
     var onNotFound: ((Bool) -> Void)?
     var onAborted: ((Bool, Bool) -> Void)?
     var onFinished: ((Bool) -> Void)?
     var onReadyToInstall: ((@escaping () -> Void) -> Void)?
     var onPostponeRelaunch: ((@escaping () -> Void) -> Bool)?
+    var onWillRelaunch: ((String) -> Void)?
+    private var installingBuild: String?
 
     // Sparkle 2.9.4 SUErrors.h: the ObjC enum cases are not exported as
     // top-level Swift symbols. Keep these pinned to the framework version.
     private let noUpdateCode = 1001
     private let userCanceledInstallationCode = 4007
+    private static let deferredCheckDomain = "app.openvoiceflow.update-schedule"
+
+    /// Sparkle can start a check on its own (including after waking or
+    /// resuming an installer). Apply the same window to that path.
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        guard updateCheck == .updates ||
+                (updater.automaticallyChecksForUpdates && UpdateSchedule.allowsAutomaticUpdate(at: Date())) else {
+            throw NSError(domain: Self.deferredCheckDomain, code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Automatic updates resume after 6 PM Pacific."
+            ])
+        }
+        onCheckAllowed?()
+    }
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
         onFound?(item)
@@ -58,17 +74,28 @@ private final class UpdaterProbe: NSObject, SPUUpdaterDelegate {
     /// "No update found" aborts through here too; the controller tells the
     /// cases apart by whether a result already arrived.
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        guard (error as NSError).domain != Self.deferredCheckDomain else { return }
         let code = (error as NSError).code
         onAborted?(code == noUpdateCode, code == userCanceledInstallationCode)
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        guard (error as NSError?)?.domain != Self.deferredCheckDomain else { return }
         let code = (error as NSError?)?.code
         onFinished?(error != nil && code != noUpdateCode && code != userCanceledInstallationCode)
     }
 
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem, untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
         onPostponeRelaunch?(installHandler) ?? false
+    }
+
+    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        installingBuild = item.versionString
+    }
+
+    func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        if let installingBuild { onWillRelaunch?(installingBuild) }
+        installingBuild = nil
     }
 
     /// Sparkle has downloaded and verified an update and would, by default,
@@ -91,12 +118,10 @@ private final class UpdaterProbe: NSObject, SPUUpdaterDelegate {
 ///
 /// `SUFeedURL` (the appcast) and `SUPublicEDKey` (the signature-verification
 /// key) live in Info.plist; the matching private key signs each build in the
-/// release pipeline. Created once at launch. The daily check runs at 3 PM
-/// Pacific (`UpdateSchedule`), catching up on launch or wake if that passed
-/// while the Mac was off; a downloaded update installs and relaunches as soon
-/// as no dictation is in flight. Sparkle's own interval-based scheduler stays
-/// on as a weekly safety net (SUScheduledCheckInterval). The menu-bar "Check
-/// for Updates…" item drives a manual check.
+/// release pipeline. Automatic checks and restarts use the evening Pacific
+/// window (`UpdateSchedule`) and catch up on evening launch or wake. Sparkle's
+/// interval-based scheduler is subject to the same window. The menu-bar
+/// "Check for Updates…" item drives a manual check at any time.
 ///
 /// Ships in the *notarized DMG* path only — a menu-bar app with a global event
 /// tap can't be sandboxed, so it updates itself via Sparkle rather than the App
@@ -140,7 +165,7 @@ final class UpdaterController: ObservableObject {
         if let progress { progressPanel.show(progress) }
     }
 
-    /// Fires at the next 3 PM Pacific deadline (UpdateSchedule).
+    /// Fires at the next 6 PM Pacific deadline (UpdateSchedule).
     private var scheduledCheck: Timer?
     private var wakeObserver: NSObjectProtocol?
     private static let lastScheduledCheckKey = DashboardLaunch.scheduledCheckKey
@@ -148,12 +173,16 @@ final class UpdaterController: ObservableObject {
     private init() {
         let probe = UpdaterProbe()
         self.probe = probe
-        // startingUpdater: true → background appcast checks begin immediately.
+        // Sparkle may schedule a check at launch; UpdaterProbe gates it.
         controller = SPUStandardUpdaterController(
             startingUpdater: true,
             updaterDelegate: probe,
             userDriverDelegate: nil
         )
+        probe.onCheckAllowed = { [weak self] in
+            self?.loadedFreshAppcast = false
+            self?.status.begin()
+        }
         probe.onAppcastLoaded = { [weak self] in self?.loadedFreshAppcast = true }
         probe.onFound = { [weak self] item in
             guard let self else { return }
@@ -169,10 +198,12 @@ final class UpdaterController: ObservableObject {
             self.saveSuccessfulCheck()
         }
         probe.onAborted = { [weak self] expectedNoUpdate, userCanceled in
+            if self?.relaunch.automatic == true { DashboardLaunch.clearBackgroundInstall() }
             self?.relaunch.reset()
             self?.status.aborted(expectedNoUpdate: expectedNoUpdate, userCanceled: userCanceled)
         }
         probe.onFinished = { [weak self] errorOccurred in
+            if self?.relaunch.automatic == true { DashboardLaunch.clearBackgroundInstall() }
             self?.relaunch.reset()
             self?.status.finished(errorOccurred: errorOccurred)
             self?.loadedFreshAppcast = false
@@ -196,6 +227,16 @@ final class UpdaterController: ObservableObject {
         probe.onPostponeRelaunch = { [weak self] continueInstall in
             self?.relaunch.shouldPostpone(continueInstall) ?? false
         }
+        probe.onWillRelaunch = { [weak self] build in
+            // Write only for a committed unattended install, after Sparkle
+            // has honored any postponement. Manual relaunches stay visible.
+            if self?.relaunch.automatic == true {
+                DashboardLaunch.markBackgroundInstall(build: build)
+            } else {
+                DashboardLaunch.clearBackgroundInstall()
+            }
+        }
+        progressPanel.installNow = { [weak self] in self?.relaunch.installNow() }
         // Honor the user's saved preference for automatic updates.
         apply(automatic: Settings.load().automaticUpdates)
         // Keep the published flag in sync with Sparkle's KVO-observable state.
@@ -206,18 +247,17 @@ final class UpdaterController: ObservableObject {
             guard let value = change.newValue else { return }
             Task { @MainActor in self?.canCheckForUpdates = value }
         }
-        // Sparkle explicitly allows a check on the runloop cycle that starts
-        // the updater, so the sidebar label is honest from the first window.
-        refreshUpdateStatus()
-        // Daily deadline: check now if 3 PM Pacific has passed since the last
-        // scheduled check (a launch at 4 PM catches up), then arm the timer for
-        // the next one. Re-evaluated on wake, since a Timer that slept through
-        // its fire date is not guaranteed to fire promptly.
+        // Catch up on evening launch and arm the next deadline. Daytime
+        // launches and wakes wait for the next evening.
         runScheduledCheckIfDue()
+        refreshUpdateStatus()
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.runScheduledCheckIfDue() }
+            Task { @MainActor in
+                self?.relaunch.resumeWhenIdle()
+                self?.runScheduledCheckIfDue()
+            }
         }
     }
 
@@ -241,8 +281,6 @@ final class UpdaterController: ObservableObject {
         // The background driver, not the probe: with automatic downloads on
         // this is the path that fetches, verifies and stages the update, and
         // it ends in `willInstallUpdateOnQuit` above.
-        loadedFreshAppcast = false
-        status.begin()
         controller.updater.checkForUpdatesInBackground()
     }
 
@@ -275,9 +313,8 @@ final class UpdaterController: ObservableObject {
     /// and while a check is already running, where Sparkle would ignore it.
     func refreshUpdateStatus() {
         guard controller.updater.automaticallyChecksForUpdates,
+              UpdateSchedule.allowsAutomaticUpdate(at: Date()),
               !controller.updater.sessionInProgress else { return }
-        loadedFreshAppcast = false
-        status.begin()
         controller.updater.checkForUpdateInformation()
     }
 
@@ -292,8 +329,6 @@ final class UpdaterController: ObservableObject {
             controller.checkForUpdates(nil)
             return
         }
-        loadedFreshAppcast = false
-        status.begin()
         controller.checkForUpdates(nil)
     }
 
@@ -310,8 +345,8 @@ final class UpdaterController: ObservableObject {
     func setAutomaticChecks(_ enabled: Bool) {
         apply(automatic: enabled)
         if enabled {
-            refreshUpdateStatus()
             runScheduledCheckIfDue()
+            refreshUpdateStatus()
         } else {
             // A staged update whose immediate-install handler we already
             // accepted must finish: Sparkle stalls its cycle until called.

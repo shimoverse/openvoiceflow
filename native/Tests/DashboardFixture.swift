@@ -50,8 +50,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
         func check(_ value: Bool, _ reason: String) {
             if !value { print("FAIL \(reason)"); exit(1) }
         }
-        func launch(login: Bool = false) -> Bool {
-            DashboardLaunch.shouldOpen(login: login, defaults: defaults)
+        func launch(login: Bool = false, build: String = "67") -> Bool {
+            DashboardLaunch.shouldOpen(login: login, build: build, defaults: defaults, now: now)
         }
         let event = NSAppleEventDescriptor(eventClass: kCoreEventClass, eventID: kAEOpenApplication,
                                            targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
@@ -60,12 +60,19 @@ final class Delegate: NSObject, NSApplicationDelegate {
         event.setParam(NSAppleEventDescriptor(enumCode: keyAELaunchedAsLogInItem), forKeyword: keyAEPropData)
         check(DashboardLaunch.isLogin(event), "login event")
         check(!launch(login:true) && launch(), "login versus manual")
-        // 0.8.10 may have written its old quiet marker just before installing
-        // this update. It must be consumed without hiding the new dashboard.
-        defaults.set(["build": "66", "date": now], forKey: "OVFBackgroundInstall")
-        check(launch() && defaults.object(forKey:"OVFBackgroundInstall") == nil,
-              "existing automatic-update relaunch must open and consume old marker")
-        check(launch(), "manual relaunch remains visible")
+        DashboardLaunch.markBackgroundInstall(build: "67", defaults: defaults, now: now)
+        check(!launch() && defaults.object(forKey:"OVFBackgroundInstall") == nil,
+              "matching automatic-update relaunch is quiet and consumes its receipt")
+        check(launch(), "subsequent manual relaunch remains visible")
+        DashboardLaunch.markBackgroundInstall(build: "68", defaults: defaults, now: now)
+        check(launch(), "failed install with a different target build must open")
+        DashboardLaunch.markBackgroundInstall(build: "67", defaults: defaults, now: now.addingTimeInterval(-301))
+        check(launch(), "stale receipt must not hide a normal launch")
+        DashboardLaunch.markBackgroundInstall(build: "67", defaults: defaults, now: now)
+        DashboardLaunch.clearBackgroundInstall(defaults: defaults)
+        check(launch(), "cancelled install must open normally")
+        DashboardLaunch.markBackgroundInstall(build: "67", defaults: defaults, now: now)
+        check(!launch(login: true) && launch(), "login consumes an unattended receipt")
 
         // Older timestamp-based migration heuristics must not hide an update.
         defaults.removePersistentDomain(forName:key)
@@ -79,7 +86,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         early.show()
         early.connect { opened += 1 }
         check(opened == 1, "early open should wait for SwiftUI")
-        print("PASS login stays quiet; manual and automatic-update relaunches open; old markers and early request handled")
+        print("PASS login and automatic updates stay quiet; manual launches open; stale receipts and early requests handled")
 
         if CommandLine.arguments.contains("--policy-only") { exit(0) }
 
@@ -96,9 +103,14 @@ final class Delegate: NSObject, NSApplicationDelegate {
             exit(1)
         }
 
-        defaults.set(["build": "66", "date": now], forKey: "OVFBackgroundInstall")
+        DashboardLaunch.markBackgroundInstall(build: "67", defaults: defaults, now: now)
         if launch() { dashboard.showOnLaunch() }
-        let first = try await verify("automatic update relaunch")
+        try await Task.sleep(for:.milliseconds(650))
+        check(windows.isEmpty && !NSApp.isActive,
+              "automatic update relaunch must leave the dashboard closed and preserve foreground focus")
+        print("PASS unattended update keeps the dashboard closed and preserves foreground focus")
+        if launch() { dashboard.showOnLaunch() }
+        let first = try await verify("manual update relaunch")
         defaults.removePersistentDomain(forName: key)
         if CommandLine.arguments.contains("--launch-only") {
             print("PASS dashboard fixture")

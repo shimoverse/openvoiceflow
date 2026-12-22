@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 final class UpdateProgressPanel {
     private var panel: NSPanel?
+    var installNow: (() -> Void)?
 
     func show(_ progress: UpdateProgress) {
         if let panel {
@@ -36,7 +37,7 @@ final class UpdateProgressPanel {
     }
 
     private func render(_ progress: UpdateProgress, in panel: NSPanel) {
-        let view = NSHostingView(rootView: UpdateProgressView(progress: progress))
+        let view = NSHostingView(rootView: UpdateProgressView(progress: progress, installNow: installNow))
         panel.contentView = view
         panel.setContentSize(view.fittingSize)
     }
@@ -44,6 +45,7 @@ final class UpdateProgressPanel {
 
 private struct UpdateProgressView: View {
     let progress: UpdateProgress
+    let installNow: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
@@ -57,6 +59,10 @@ private struct UpdateProgressView: View {
                 case .waiting(let work):
                     Text("Update ready").font(.headline)
                     Text(work.detail + " OpenVoiceFlow will restart automatically when it’s done.")
+                case .waitingUntilEvening:
+                    Text("Update ready").font(.headline)
+                    Text("OpenVoiceFlow will restart after 6 PM Pacific.")
+                    Button("Install now") { installNow?() }
                 case .restarting:
                     Text("Restarting OpenVoiceFlow…").font(.headline)
                     Text("The update will finish automatically.")

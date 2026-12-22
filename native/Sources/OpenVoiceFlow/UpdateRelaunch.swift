@@ -21,11 +21,11 @@ enum UpdateWork: Equatable {
 }
 
 enum UpdateProgress: Equatable {
-    case waiting(UpdateWork), restarting, delayed
+    case waiting(UpdateWork), waitingUntilEvening, restarting, delayed
 
     var label: String {
         switch self {
-        case .waiting: return "Update waiting"
+        case .waiting, .waitingUntilEvening: return "Update waiting"
         case .restarting: return "Restarting…"
         case .delayed: return "Restart delayed"
         }
@@ -38,6 +38,7 @@ enum UpdateProgress: Equatable {
 @MainActor
 final class UpdateRelaunch {
     var activeWork: () -> UpdateWork? = { nil }
+    var now: () -> Date = { Date() }
     var onChange: (UpdateProgress?, Bool) -> Void = { _, _ in }
     private(set) var progress: UpdateProgress?
     private(set) var automatic = false
@@ -52,25 +53,42 @@ final class UpdateRelaunch {
 
     /// False lets Sparkle install immediately. Never also invoke its block.
     func shouldPostpone(_ resume: @escaping () -> Void) -> Bool {
-        guard let work = activeWork() else {
-            pending = nil
-            restarting()
-            return false
-        }
         pending = resume
-        wait(for: work)
-        return true
+        if pauseIfNeeded() { return true }
+        pending = nil
+        restarting()
+        return false
     }
 
     func resumeWhenIdle() {
         guard let resume = pending else { return }
-        if let work = activeWork() {
-            wait(for: work)
-            return
-        }
+        if pauseIfNeeded() { return }
         pending = nil
         restarting()
         resume()
+    }
+
+    /// A user can choose to install a staged update during the day.
+    func installNow() {
+        guard automatic, pending != nil else { return }
+        automatic = false
+        resumeWhenIdle()
+    }
+
+    private func pauseIfNeeded() -> Bool {
+        let date = now()
+        if automatic && !UpdateSchedule.allowsAutomaticUpdate(at: date) {
+            publish(.waitingUntilEvening)
+            schedule(after: UpdateSchedule.nextDeadline(after: date).timeIntervalSince(date)) {
+                $0.resumeWhenIdle()
+            }
+            return true
+        }
+        if let work = activeWork() {
+            wait(for: work)
+            return true
+        }
+        return false
     }
 
     private func wait(for work: UpdateWork) {

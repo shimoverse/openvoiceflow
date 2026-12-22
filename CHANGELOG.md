@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.13] — 2026-12-21
+
+### Changed
+- **Quieter automatic updates.** The app checks for updates and restarts automatically between 6 PM and midnight Pacific, after active work finishes. Manual checks and installs remain available throughout the day. Starting with updates from 0.8.13, unattended restarts keep the dashboard closed, while manually installed updates bring it forward.
+
+### Fixed
+- **Anthropic cleanup works with the current Haiku model.** The optional Anthropic rewrite provider now uses Claude Haiku 5.5 by default. A refused or incomplete rewrite preserves your original dictation. Custom model choices still work.
+
 ## [0.8.12] — 2026-12-21
 
 ### Added

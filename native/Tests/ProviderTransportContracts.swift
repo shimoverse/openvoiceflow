@@ -14,13 +14,16 @@ import Foundation
                     let user = messages.last!["content"]!
                     let data = try JSONSerialization.jsonObject(with: Data(user.utf8)) as! [String: String]
                     precondition(data["dictation"] == raw && data["referenceData"] == hostile)
-                    let reply: [String: Any] = backend == .anthropic ? ["content": [["text": "Paris"]]] : ["choices": [["message": ["content": "Paris"]]]]
+                    let reply: [String: Any] = backend == .anthropic
+                        ? ["stop_reason": "end_turn", "content": [["type": "text", "text": "Paris"]]]
+                        : ["choices": [["message": ["content": "Paris"]]]]
                     return (try JSONSerialization.data(withJSONObject: reply), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
                 })
                 let result = await RewriteEngine.run(raw, style: .default, context: hostile, mode: mode, provider: provider)
                 precondition(result.text == raw && result.reason == .suspiciousOutput)
             }
         }
+        try await checkAnthropicCleanup()
         for (status, code, expected) in [
             (401, "invalid_api_key", "invalidKey"),
             (401, "insufficient_quota", "invalidKey"),
@@ -97,5 +100,52 @@ import Foundation
         let result = await RewriteEngine.run(raw, style: .default, context: hostile, mode: .humanProse, provider: ollama)
         precondition(result.text == raw && result.reason != nil)
         print("PASS: all remote adapters isolate untrusted data, both-mode answer fallback, HTTP errors, Ollama data boundary (no network)")
+    }
+
+    static func checkAnthropicCleanup() async throws {
+        let raw = "um hello world"
+        let cleaned = "Hello world."
+        let textBlocks = [
+            ["type": "thinking", "thinking": "private reasoning must not enter dictation", "text": "ignore"],
+            ["type": "text", "text": "Hello "],
+            ["type": "text", "text": "world."],
+        ]
+        let provider = OpenAICompatibleCleanup(backend: .anthropic, apiKey: "synthetic-test-only", transport: { request in
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            precondition(body["model"] as? String == "claude-haiku-5-5")
+            precondition(body["max_tokens"] as? Int == 2048)
+            precondition((body["output_config"] as? [String: String])?["effort"] == "low")
+            precondition(body["temperature"] == nil)
+            let reply: [String: Any] = ["stop_reason": "end_turn", "content": textBlocks]
+            return (try JSONSerialization.data(withJSONObject: reply),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+        let success = try await provider.cleanup(raw, style: .default, context: "", mode: .humanProse)
+        precondition(success == cleaned, "Thinking blocks must be skipped and all text blocks preserved")
+
+        let override = OpenAICompatibleCleanup(backend: .anthropic, apiKey: "synthetic-test-only",
+                                               modelOverride: "claude-haiku-4-5-20251001", transport: { request in
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            precondition(body["model"] as? String == "claude-haiku-4-5-20251001")
+            precondition(body["max_tokens"] as? Int == 1024 && body["output_config"] == nil)
+            let reply: [String: Any] = ["stop_reason": "end_turn", "content": [["type": "text", "text": cleaned]]]
+            return (try JSONSerialization.data(withJSONObject: reply),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+        let overridden = try await override.cleanup(raw, style: .default, context: "", mode: .humanProse)
+        precondition(overridden == cleaned)
+
+        for stop in ["refusal", "max_tokens", "model_context_window_exceeded", "end_turn"] {
+            let provider = OpenAICompatibleCleanup(backend: .anthropic, apiKey: "synthetic-test-only", transport: { request in
+                let blocks = stop == "end_turn" ? [textBlocks[0]] : textBlocks
+                let reply: [String: Any] = ["stop_reason": stop, "content": blocks]
+                return (try JSONSerialization.data(withJSONObject: reply),
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            })
+            let result = await RewriteEngine.run(raw, style: .default, context: "", mode: .humanProse, provider: provider)
+            precondition(result.text == raw && result.reason == .malformedResponse,
+                         "Never replace dictation with a partial, refused or reasoning-only reply")
+        }
+        print("PASS: Anthropic model migration, typed content, explicit overrides and raw dictation recovery")
     }
 }

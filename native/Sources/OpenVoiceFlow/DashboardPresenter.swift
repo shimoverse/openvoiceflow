@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Launching at login stays in the menu bar. Finder launches and every
-/// update relaunch reopen the dashboard.
+/// Login and unattended update relaunches stay in the menu bar.
+/// Finder launches and manually installed updates reopen the dashboard.
 enum DashboardLaunch {
+    private static let backgroundInstallKey = "OVFBackgroundInstall"
     static let scheduledCheckKey = "OVFLastScheduledUpdateCheck"
     static let successfulCheckKey = "OVFLastSuccessfulUpdateCheck"
 
@@ -13,11 +14,24 @@ enum DashboardLaunch {
         return reason == keyAELaunchedAsLogInItem || reason == keyAELaunchedAsServiceItem
     }
 
-    static func shouldOpen(login: Bool, defaults: UserDefaults = .standard) -> Bool {
-        // Previous versions wrote this marker before an unattended install.
-        // Consume it without suppressing the new version's dashboard.
-        defaults.removeObject(forKey: "OVFBackgroundInstall")
-        return !login
+    static func markBackgroundInstall(build: String, defaults: UserDefaults = .standard, now: Date = Date()) {
+        defaults.set(["build": build, "date": now], forKey: backgroundInstallKey)
+    }
+
+    static func clearBackgroundInstall(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: backgroundInstallKey)
+    }
+
+    static func shouldOpen(login: Bool, build: String, defaults: UserDefaults = .standard,
+                           now: Date = Date()) -> Bool {
+        let marker = defaults.dictionary(forKey: backgroundInstallKey)
+        clearBackgroundInstall(defaults: defaults)
+        guard !login else { return false }
+        // A one-time receipt for the exact installed build. A failed, delayed
+        // or cancelled install must not suppress a later ordinary launch.
+        guard let date = marker?["date"] as? Date,
+              marker?["build"] as? String == build else { return true }
+        return !(0..<300).contains(now.timeIntervalSince(date))
     }
 }
 

@@ -1,4 +1,4 @@
-"""Behavior contracts for the daily automatic update: 3 PM Pacific, installed while idle.
+"""Behavior contracts for evening Pacific automatic updates, installed while idle.
 
 Support question these prevent: "I turned on automatic updates, why am I still
 on last month's build until I click Check for Updates?" Sparkle downloads
@@ -20,8 +20,8 @@ def _updater_source() -> str:
     return (NATIVE_SOURCES / "Updater.swift").read_text(encoding="utf-8")
 
 
-def test_schedule_is_three_pm_pacific_with_catch_up(tmp_path: Path) -> None:
-    """A deadline that passed while the Mac was off is due at the next launch."""
+def test_schedule_is_six_pm_pacific_with_evening_catch_up(tmp_path: Path) -> None:
+    """A missed evening check never catches up during the following workday."""
     if shutil.which("xcrun") is None:
         pytest.skip("Swift contract requires the macOS Xcode toolchain")
 
@@ -36,26 +36,33 @@ struct Runner {
         let iso = ISO8601DateFormatter()
         func at(_ s: String) -> Date { iso.date(from: s)! }
 
-        // 2026-09-16 is PDT (UTC-7): 3 PM Pacific is 22:00Z.
-        let deadline = at("2026-09-16T22:00:00Z")
-        precondition(UpdateSchedule.lastDeadline(before: at("2026-09-16T23:00:00Z")) == deadline)
-        precondition(UpdateSchedule.nextDeadline(after: at("2026-09-16T23:00:00Z")) == at("2026-09-17T22:00:00Z"))
-        // Before today's 3 PM, the last deadline is yesterday's and the next is today's.
-        precondition(UpdateSchedule.lastDeadline(before: at("2026-09-16T20:00:00Z")) == at("2026-09-15T22:00:00Z"))
-        precondition(UpdateSchedule.nextDeadline(after: at("2026-09-16T20:00:00Z")) == deadline)
+        // 2026-09-16 is PDT (UTC-7): 6 PM Pacific is 01:00Z the next day.
+        let deadline = at("2026-09-17T01:00:00Z")
+        let evening = at("2026-09-17T02:00:00Z")
+        let daytime = at("2026-09-16T20:00:00Z")
+        precondition(UpdateSchedule.lastDeadline(before: evening) == deadline)
+        precondition(UpdateSchedule.nextDeadline(after: evening) == at("2026-09-18T01:00:00Z"))
+        precondition(UpdateSchedule.lastDeadline(before: daytime) == at("2026-09-16T01:00:00Z"))
+        precondition(UpdateSchedule.nextDeadline(after: daytime) == deadline)
         // Exactly at the deadline counts as passed.
         precondition(UpdateSchedule.lastDeadline(before: deadline) == deadline)
 
-        // Never checked → due. Checked this morning, launched at 4 PM → due.
-        precondition(UpdateSchedule.isCheckDue(now: at("2026-09-16T23:00:00Z"), lastCheck: nil))
-        precondition(UpdateSchedule.isCheckDue(now: at("2026-09-16T23:00:00Z"), lastCheck: at("2026-09-16T16:00:00Z")))
-        // Checked at 3:01 PM, still the same afternoon → not due again.
-        precondition(!UpdateSchedule.isCheckDue(now: at("2026-09-16T23:00:00Z"), lastCheck: at("2026-09-16T22:01:00Z")))
-        // Off for three days → due once, not three times.
-        precondition(UpdateSchedule.isCheckDue(now: at("2026-09-19T01:00:00Z"), lastCheck: at("2026-09-16T22:01:00Z")))
+        precondition(!UpdateSchedule.isCheckDue(now: daytime, lastCheck: nil))
+        precondition(!UpdateSchedule.isCheckDue(now: deadline.addingTimeInterval(-1), lastCheck: nil))
+        precondition(UpdateSchedule.isCheckDue(now: deadline, lastCheck: nil))
+        precondition(UpdateSchedule.isCheckDue(now: evening, lastCheck: daytime))
+        precondition(!UpdateSchedule.isCheckDue(now: evening, lastCheck: deadline))
+        precondition(UpdateSchedule.isCheckDue(now: at("2026-09-19T01:00:00Z"), lastCheck: deadline))
+        // The window closes at midnight, even if the previous check was missed.
+        precondition(UpdateSchedule.allowsAutomaticUpdate(at: at("2026-09-17T06:59:59Z")))
+        precondition(!UpdateSchedule.allowsAutomaticUpdate(at: at("2026-09-17T07:00:00Z")))
+        precondition(!UpdateSchedule.isCheckDue(now: at("2026-09-17T16:00:00Z"), lastCheck: daytime))
 
-        // Pacific is the zone, not an offset: in December (PST, UTC-8) 3 PM is 23:00Z.
-        precondition(UpdateSchedule.nextDeadline(after: at("2026-12-10T12:00:00Z")) == at("2026-12-10T23:00:00Z"))
+        // PST (UTC-8) begins the window at 02:00Z.
+        precondition(UpdateSchedule.nextDeadline(after: at("2026-12-10T12:00:00Z")) == at("2026-12-11T02:00:00Z"))
+        // After the spring clock change the next deadline is still 6 PM.
+        precondition(UpdateSchedule.nextDeadline(after: at("2026-03-08T01:59:00Z")) == at("2026-03-08T02:00:00Z"))
+        precondition(UpdateSchedule.nextDeadline(after: at("2026-03-08T02:00:00Z")) == at("2026-03-09T01:00:00Z"))
     }
 }
 """,
@@ -108,7 +115,8 @@ def test_staged_update_installs_without_waiting_for_quit() -> None:
     assert "relaunch.stageAutomatic" in source
     policy = (NATIVE_SOURCES / "UpdateRelaunch.swift").read_text(encoding="utf-8")
     install = policy.split("func resumeWhenIdle()", 1)[1].split("\n    }\n", 1)[0]
-    assert "activeWork()" in install, "a relaunch mid-dictation would lose the take"
+    assert "pauseIfNeeded()" in install, "a relaunch mid-dictation would lose the take"
+    assert "activeWork()" in policy.split("private func pauseIfNeeded()", 1)[1]
     assert "pending = nil" in install.split("resume()", 1)[0], "the handler must fire once"
     assert "RunLoop.main.add(next, forMode: .common)" in policy
 
@@ -118,7 +126,15 @@ def test_staged_update_installs_without_waiting_for_quit() -> None:
 
 
 def test_sparkle_interval_is_only_a_safety_net() -> None:
-    """The plist must not also run a competing daily check."""
+    """The interval safety net, like scheduled checks, must respect the window."""
     plist = (ROOT / "native" / "Info.plist").read_text(encoding="utf-8")
     assert "<key>SUAutomaticallyUpdate</key><true/>" in plist
     assert "<key>SUScheduledCheckInterval</key><integer>604800</integer>" in plist
+    updater = _updater_source()
+    gate = updater.split("mayPerform updateCheck:", 1)[1].split("\n    }", 1)[0]
+    assert "updateCheck == .updates ||" in gate, "manual updates remain available all day"
+    assert "updater.automaticallyChecksForUpdates && UpdateSchedule.allowsAutomaticUpdate" in gate
+    assert "throw NSError" in gate
+    assert "func updaterWillRelaunchApplication(" in updater
+    assert "DashboardLaunch.markBackgroundInstall(build: build)" in updater
+    assert "if self?.relaunch.automatic == true" in updater

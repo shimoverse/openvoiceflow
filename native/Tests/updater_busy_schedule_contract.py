@@ -54,7 +54,12 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
         defer { owner.scheduledCheck?.invalidate(); owner.defaults.removePersistentDomain(forName: owner.suiteName) }
         var pacific = Calendar(identifier: .gregorian)
         pacific.timeZone = UpdateSchedule.timeZone
-        let now = pacific.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 16))!
+        let daytime = pacific.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 16))!
+        let now = pacific.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 19))!
+        owner.runScheduledCheckIfDue(now: daytime)
+        precondition(owner.controller.updater.calls == 0)
+        let nextFire = UpdateSchedule.nextDeadline(after: daytime).addingTimeInterval(60)
+        precondition(owner.scheduledCheck!.fireDate == nextFire)
         owner.runScheduledCheckIfDue(now: now)
         precondition(owner.controller.updater.calls == 0)
         guard let retry = owner.scheduledCheck?.fireDate else { fatalError("missing retry") }
@@ -66,6 +71,8 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
         owner.runScheduledCheckIfDue(now: now.addingTimeInterval(45))
         precondition(owner.controller.updater.calls == 1, "completed due check is not duplicated")
         let relaunch = UpdateRelaunch()
+        var currentTime = now
+        relaunch.now = { currentTime }
         var work: UpdateWork?
         relaunch.activeWork = { work }
         var states: [UpdateProgress?] = []
@@ -109,6 +116,24 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
         precondition(resumes == 2 && silence.last == true)
         relaunch.reset()
 
+        // A staged update or postponed relaunch that crosses into the
+        // next day must wait until the evening, or for an explicit click.
+        currentTime = daytime.addingTimeInterval(86400)
+        relaunch.stageAutomatic { installs += 1 }
+        precondition(installs == 1 && relaunch.progress == .waitingUntilEvening)
+        relaunch.resumeWhenIdle()
+        precondition(installs == 1)
+        currentTime = UpdateSchedule.nextDeadline(after: currentTime)
+        relaunch.resumeWhenIdle()
+        precondition(installs == 2 && relaunch.progress == .restarting && silence.last == true)
+        currentTime = currentTime.addingTimeInterval(6 * 3600)
+        precondition(relaunch.shouldPostpone { resumes += 1 })
+        precondition(relaunch.progress == .waitingUntilEvening)
+        relaunch.installNow()
+        precondition(resumes == 3 && relaunch.progress == .restarting && silence.last == false)
+        relaunch.reset()
+        currentTime = now
+
         // Aborting a deferred session must release the block and timer.
         work = .notes
         precondition(relaunch.shouldPostpone { resumes += 1 })
@@ -116,16 +141,16 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
         relaunch.reset()
         work = nil
         RunLoop.main.run(until: Date().addingTimeInterval(0.65))
-        precondition(relaunch.progress == nil && resumes == 2)
+        precondition(relaunch.progress == nil && resumes == 3)
         work = .model
         relaunch.stageAutomatic { installs += 1 }
         relaunch.reset()
         work = nil
         relaunch.resumeWhenIdle()
-        precondition(installs == 1 && relaunch.progress == nil)
+        precondition(installs == 2 && relaunch.progress == nil)
         precondition(!relaunch.shouldPostpone { resumes += 1 })
         RunLoop.main.run(until: Date().addingTimeInterval(15.5))
-        precondition(relaunch.progress == .delayed && resumes == 2, "offer recovery without a second install")
+        precondition(relaunch.progress == .delayed && resumes == 3, "offer recovery without a second install")
         relaunch.reset()
         print("PASS: scheduled checks, automatic install, manual relaunch, cancellation and recovery")
     }

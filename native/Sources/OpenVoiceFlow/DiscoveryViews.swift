@@ -49,7 +49,7 @@ private extension DiscoveryItem {
         case .history: return "Missed a paste? Find it in History"
         case .parakeet: return "Faster local dictation with Parakeet"
         case .compare: return "Compare local speech models"
-        case .relaunch: return "Your dashboard reopens after an update"
+        case .relaunch: return "Manual updates reopen the dashboard"
         case .paste: return "Paste your last dictation again"
         case .dictionary: return "Teach OpenVoiceFlow a name"
         case .performance: return "See how long dictation takes"

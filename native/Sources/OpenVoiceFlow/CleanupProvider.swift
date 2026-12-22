@@ -38,7 +38,7 @@ enum CleanupFactory {
         case .openrouter: return "google/gemma-4-31b-it"
         case .openai: return "gpt-4o-mini"
         case .groq: return "llama-3.1-8b-instant"
-        case .anthropic: return "claude-3-5-haiku-20241022"
+        case .anthropic: return "claude-haiku-5-5"
         case .ollama: return "llama3.2"
         case .onDevice: return "Apple system model"
         case .none: return ""
@@ -86,7 +86,7 @@ struct OpenAICompatibleCleanup: CleanupProvider {
 
         let sys = RewriteInstructions.trusted(mode: mode, style: style)
         let input = RewriteInstructions.data(raw: raw, context: context)
-        let body: [String: Any]
+        var body: [String: Any]
         if backend == .anthropic {
             req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
@@ -94,6 +94,11 @@ struct OpenAICompatibleCleanup: CleanupProvider {
                 "model": model, "max_tokens": 1024, "system": sys,
                 "messages": [["role": "user", "content": input]],
             ]
+            if model == "claude-haiku-5-5" {
+                // Adaptive thinking shares the output budget; rewriting needs only light effort.
+                body["output_config"] = ["effort": "low"]
+                body["max_tokens"] = 2048
+            }
         } else {
             req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
             body = [
@@ -162,7 +167,13 @@ struct OpenAICompatibleCleanup: CleanupProvider {
         (((json?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"]) as? String
     }
     private func parseAnthropic(_ json: [String: Any]?) -> String? {
-        ((json?["content"] as? [[String: Any]])?.first?["text"]) as? String
+        guard json?["stop_reason"] as? String == "end_turn",
+              let blocks = json?["content"] as? [[String: Any]] else { return nil }
+        let text = blocks.compactMap { block -> String? in
+            guard block["type"] as? String == "text" else { return nil }
+            return block["text"] as? String
+        }.joined()
+        return text.nilIfEmpty
     }
     /// Interpret only bounded provider error *codes*, never a freeform error
     /// message that could echo a key, dictated text, or account details.

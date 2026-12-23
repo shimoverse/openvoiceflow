@@ -23,7 +23,7 @@ Release blockers:
 - Verify History Copy, blocked paste recovery, Off controls, unavailable local-model selection, VoiceOver and light/dark layout. Check automatic install and manual relaunch with 100 missed pastes. Neither should ask to review results. Failed Copy preservation is tested at the injected clipboard boundary; real multi-format clipboard/provider failures remain device QA. The named production mode menu was exercised after activating an already-running Brave browser in an isolated QA app; installed status-menu behavior and Safari/Chrome still need qualification. Never type into customer fields during QA.
 - Re-run and manually label at least 50 synthetic dictations in both modes against actual local generation. Reject answers, invented facts and reversed corrections; report unchanged output and fallback rates, not merely “no crashes.” Local rewrite remains experimental until useful fidelity is demonstrated.
 - Evaluate changed cloud/Ollama prompts against the same corpus only under an explicitly authorized existing budget. No cloud generation was authorized for this implementation.
-- Continue app-by-app testing of start-bound auto-paste, including permission loss, empty and non-text clipboard restoration, user copy during the restoration wait (250 ms, two seconds for ChatGPT / Codex on Mac), and delayed consumption after that wait. Report only “paste dispatched,” never confirmed insertion.
+- Continue app-by-app testing of start-bound auto-paste, including permission loss, empty and non-text clipboard restoration, user copy during the restoration wait (two seconds across apps), and delayed consumption after that wait. Report only “paste dispatched,” never confirmed insertion.
 
 Browser origin AND composer detection and consent UX remain separate future work. Version fields are coordinated in the release PR; signing/notarization, installed-app QA, and Sparkle publication are separate gates, not consequences of a green compile.
 
@@ -67,6 +67,12 @@ a release verified — they cover everything a compile can't.
 ## Paste last dictation
 
 Use generated text and an isolated destination. Leave automatic Copy off. Copy a sample with formatting, dictate, then choose a different field and press the configured shortcut. Check that only the final text is dispatched once, ⌘V still pastes the original sample and History records one entry. Repeat for both shortcuts. With Off, confirm the receiving app handles its normal shortcut. Delete the test entry in History and confirm it cannot be pasted again. Verify a new copy during the clipboard wait wins.
+
+## Browser and cross-app paste qualification
+
+1. In an empty local rich-text editor and a plain text area in Chrome, test normal input, a slow reader and a blocked paste. Repeat in another browser and a native editor. Check the actual field independently of any sent status. Never type into customer documents.
+2. Use the default settings. Repeat with a clipboard manager that reads immediately and an editor that reads after 650 ms. Confirm one insertion per command, the previous clipboard restored after two seconds and any newer copy preserved. Check rapid pairs and Paste last dictation.
+3. With no clipboard manager and no editor read, verify the unconfirmed outcome. A third-party read may hide a miss. Confirm manual reporting can flag a missed paste even without a technical trace. Test opted-out and private dictations without sending live test reports.
 
 ## ChatGPT / Codex paste qualification
 

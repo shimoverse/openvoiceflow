@@ -1684,9 +1684,9 @@ struct DashboardView: View {
 
             settingsCard("CLIPBOARD") {
                 settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
-                settingsHint("Paste restores your previous copy unless you copy something else or turn Copy on. Clipboard managers can retain text.")
+                settingsHint("After two seconds, paste restores your previous copy unless you copy something else or turn Copy on. Clipboard managers can retain text.")
                 settingsDisclosure("Advanced paste options") {
-                    Text("Copy is off by default. Paste briefly uses the clipboard, for two seconds in ChatGPT and Codex. Private dictation never keeps a copy.")
+                    Text("Copy is off by default. Paste briefly uses the clipboard even during private dictation. Other apps can read the text during those two seconds.")
                     Text("Non-private dictation goes to History and may go to your cleanup provider. If a paste fails, use History → Copy.")
                     Divider()
                     settingsToggle("Prepare VS Code accessibility", isOn: bind(\.prepareVSCodeAccessibility))

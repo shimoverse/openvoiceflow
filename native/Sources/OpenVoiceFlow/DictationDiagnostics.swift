@@ -82,8 +82,11 @@ struct DiagnosticReport: Codable, Equatable {
     let events: [DiagnosticEvent]
     let message: String?
     let email: String?
+    /// Only the person reporting a problem can confirm a missed paste.
+    let pasteMissed: Bool?
 
-    init(id: UUID = UUID(), kind: Kind, events: [DiagnosticEvent], message: String? = nil, email: String? = nil) {
+    init(id: UUID = UUID(), kind: Kind, events: [DiagnosticEvent], message: String? = nil,
+         email: String? = nil, pasteMissed: Bool = false) {
         self.id = id
         self.kind = kind
         version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -98,6 +101,7 @@ struct DiagnosticReport: Codable, Equatable {
         self.events = events
         self.message = kind == .manual ? message : nil
         self.email = kind == .manual ? email : nil
+        self.pasteMissed = kind == .manual && pasteMissed ? true : nil
     }
 }
 
@@ -141,8 +145,9 @@ private final class DiagnosticTransport: NSObject, URLSessionTaskDelegate {
     private var worker: Task<Void, Never>?
     private var generation = 0
     private var lastAutomatic: [DiagnosticEvent: Date] = [:]
-    private var traceID: UUID?
-    private var trace: [DiagnosticEvent] = []
+    // A slow paste can finish after the next recording starts. The local
+    // operation key keeps their automatic reports separate and never leaves the Mac.
+    private var trace: [(operation: UUID, event: DiagnosticEvent)] = []
     private var privateMode = false
     private var started = false
     @Published private(set) var enabled = false
@@ -184,7 +189,6 @@ private final class DiagnosticTransport: NSObject, URLSessionTaskDelegate {
         stopWorker()
         queue.removeAll()
         lastAutomatic.removeAll()
-        traceID = nil
         trace.removeAll()
         persist()
     }
@@ -193,22 +197,17 @@ private final class DiagnosticTransport: NSObject, URLSessionTaskDelegate {
         privateMode = value
         if value {
             recent.removeAll()
-            traceID = nil
             trace.removeAll()
             stopWorker()
         } else { kick() }
     }
 
-    func record(_ event: DiagnosticEvent, operation: UUID, now: Date = Date()) {
+    func record(_ event: DiagnosticEvent, operation: UUID, now: Date = Date(), allowAutomatic: Bool = true) {
         guard started, !privateMode else { return }
         recent.append(event)
         if recent.count > 12 { recent.removeFirst(recent.count - 12) }
-        guard enabled, networkAllowed else { return }
-        if traceID != operation {
-            traceID = operation
-            trace.removeAll()
-        }
-        trace.append(event)
+        guard enabled, networkAllowed, allowAutomatic else { return }
+        trace.append((operation, event))
         if trace.count > 12 { trace.removeFirst(trace.count - 12) }
         guard event.reason.shouldSend else { return }
         prune(now: now)
@@ -220,7 +219,8 @@ private final class DiagnosticTransport: NSObject, URLSessionTaskDelegate {
         }
         guard !duplicate else { return }
         lastAutomatic[event] = now
-        queue.append(.init(report: .init(kind: .automatic, events: trace), date: now))
+        let steps = trace.compactMap { $0.operation == operation ? $0.event : nil }
+        queue.append(.init(report: .init(kind: .automatic, events: steps), date: now))
         if queue.count > 30 { queue.removeFirst(queue.count - 30) }
         persist()
         kick()

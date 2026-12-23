@@ -5,11 +5,13 @@ DASHBOARD = (ROOT / "native/Sources/OpenVoiceFlow/DashboardView.swift").read_tex
 
 
 def test_settings_exposes_independent_opt_in_clipboard_toggle():
-    assert 'settingsToggle("Paste automatically", isOn: bind(\\.autoPaste))' in DASHBOARD
+    assert 'settingsToggle("Paste automatically", isOn: bind(\\.autoPaste, event: .settingsPasteChanged))' in DASHBOARD
     assert 'settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)' in DASHBOARD
     assert "controller.settings.selectClipboardCopy(enabled)" in DASHBOARD
     assert "Copy is off by default. Paste briefly uses the clipboard" in DASHBOARD
     assert "restores your previous copy unless you copy something else" in DASHBOARD
+    assert "After two seconds, paste restores" in DASHBOARD
+    assert "Other apps can read the text during those two seconds." in DASHBOARD
     assert (
         "@AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = "
         "DestinationAccess.cursorPasteDefault"

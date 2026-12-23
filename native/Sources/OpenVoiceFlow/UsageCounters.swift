@@ -48,6 +48,11 @@ final class UsageCounters: ObservableObject {
         case onboardingFirstDictation = "action.onboarding_first_dictation"
         case onboardingPayoff = "action.onboarding_payoff"
         case dictationStarted = "action.dictation_started"
+        // Nonempty speech results and paste commands are separate. Unread
+        // temporary pastes are a subset of dispatches. Neither proves insertion.
+        case transcriptionCompleted = "action.transcription_completed"
+        case pasteDispatched = "action.paste_dispatched"
+        case pasteUnconfirmed = "action.paste_unconfirmed"
         case dictationCompleted = "action.dictation_completed"
         case dictationRetried = "action.dictation_retried"
         case pasteLastRequested = "action.paste_last_requested"

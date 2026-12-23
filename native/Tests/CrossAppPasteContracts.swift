@@ -11,11 +11,11 @@ import AppKit
         board.clearContents()
         precondition(board.setString(original, forType: .string))
         func read() -> String? { board.string(forType: .string) }
-        func destination(_ id: String?, slow: Bool = false) -> (DictationDestination, DestinationAccess) {
+        func destination(_ id: String?) -> (DictationDestination, DestinationAccess) {
             let app = DestinationApplication(bundleID: id, processID: 7100)
             let access = DestinationAccess(frontmost: { app }, focused: { _ in
                 preconditionFailure("Current field should not query the editor")
-            }, pasteAtCursor: { true }, allowSlowPaste: { slow })
+            }, pasteAtCursor: { true })
             let target = DictationDestination(bundleID: id, processID: app.processID,
                 appName: "Fixture", clipboardVersion: board.changeCount)
                 .captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access)
@@ -41,7 +41,7 @@ import AppKit
         print("PASS: unread temporary paste is unconfirmed across browsers, native and unknown apps")
 
         for id in ["com.google.Chrome", "example.unknown"] {
-            let (target, access) = destination(id, slow: true)
+            let (target, access) = destination(id)
             var slowReader: Task<String?, Never>?
             var commands = 0
             var sent = false

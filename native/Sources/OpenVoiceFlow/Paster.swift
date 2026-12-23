@@ -242,8 +242,8 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                 // Always send first. History work overlaps the clipboard hold
                 // and a promised paste stays pending until a read is observed.
                 let sentAt = ContinuousClock.now
-                let extended = target.isCodex || (!keepOnClipboard && access.allowSlowPaste())
-                if extended { onExtendedWait() }
+                let extended = !keepOnClipboard || target.isCodex
+                if !keepOnClipboard { onExtendedWait() }
                 onWait(didProvideText == nil)
                 if let wait { await wait() }
                 else {
@@ -254,7 +254,6 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                         while ContinuousClock.now < deadline && clipboard.changeCount == writtenVersion {
                             let next = ContinuousClock.now.advanced(by: .milliseconds(250))
                             try? await Task.sleep(until: min(next, deadline), clock: .continuous)
-                            if !target.isCodex && !access.allowSlowPaste() { break }
                         }
                     }.value
                 }

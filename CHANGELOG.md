@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- **Pasting in busy editors.** If an editor inserts your previous clipboard contents or misses a paste, turn on **Settings → Paste & Clipboard → Give slow editors more time**. OpenVoiceFlow sends ⌘V immediately and waits two seconds before restoring the clipboard. Other apps can read the text during that time. This option starts off.
+- **Pasting in busy editors.** OpenVoiceFlow sends ⌘V immediately and gives every app two seconds to read the text before restoring your previous copy. This helps prevent slow editors from pasting old clipboard contents. Another app can read the dictation during those two seconds, including in private mode.
 - **More accurate paste reports.** Temporary pastes can now be flagged as unread in any app. Anonymous usage counts distinguish recognized speech, paste commands and unread pastes. If a command was sent but the text never appeared, you can check **My dictation didn’t paste** in **Report a problem** without attaching a transcript.
 
 ## [0.8.13] — 2026-12-21

@@ -22,7 +22,7 @@ Under **Settings → Paste & Clipboard**, check **Paste automatically** and **Pa
 
 With **Copy finished dictation to clipboard** off, the app briefly uses the clipboard, then restores the previous contents unless you copied something newer. In ChatGPT and Codex on Mac, allow two seconds after paste before using ⌘V elsewhere. During that time you might paste the dictation again. Clipboard managers can keep a copy.
 
-In the next release, if the editor inserts a previous copy or misses a paste, turn on **Settings → Paste & Clipboard → Give slow editors more time**. Allow two seconds before pressing ⌘V elsewhere. The text stays available to other apps during this time, including for private dictation. To report a miss, choose **History → Report a problem → My dictation didn’t paste**. Leave out the text of your dictation.
+In the next release, every editor gets two seconds to read a temporary paste. Wait that long before pressing ⌘V elsewhere. The text stays available to other apps during this time, including for private dictation. To report a miss, choose **History → Report a problem → My dictation didn’t paste**. Leave out the text of your dictation.
 
 ## If it still fails
 

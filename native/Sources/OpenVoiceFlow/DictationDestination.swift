@@ -35,9 +35,7 @@ struct DestinationAccess {
     let trusted: () -> Bool
     static let cursorPasteKey = "pasteAtCursor"
     static let cursorPasteDefault = true
-    static let slowPasteKey = "allowSlowPaste"
     let pasteAtCursor: () -> Bool
-    let allowSlowPaste: () -> Bool
 
     /// Read on the hotkey path even before the Settings view has been opened.
     /// A missing preference uses the new default. Preserve an explicit Off.
@@ -47,11 +45,9 @@ struct DestinationAccess {
     }
 
     init(frontmost: @escaping () -> DestinationApplication?, focused: @escaping (pid_t) -> DestinationFocus?,
-         trusted: @escaping () -> Bool = { true }, pasteAtCursor: @escaping () -> Bool,
-         allowSlowPaste: @escaping () -> Bool = { false }) {
+         trusted: @escaping () -> Bool = { true }, pasteAtCursor: @escaping () -> Bool) {
         self.frontmost = frontmost; self.focused = focused; self.trusted = trusted
         self.pasteAtCursor = pasteAtCursor
-        self.allowSlowPaste = allowSlowPaste
     }
 
     static let live = DestinationAccess(frontmost: {
@@ -105,8 +101,6 @@ struct DestinationAccess {
             editable: editable.boolValue, enabled: enabled)
     }, trusted: { AXIsProcessTrusted() }, pasteAtCursor: {
         DestinationAccess.cursorPasteEnabled(in: .standard)
-    }, allowSlowPaste: {
-        UserDefaults.standard.object(forKey: DestinationAccess.slowPasteKey) as? Bool ?? false
     })
 }
 

@@ -44,7 +44,6 @@ struct DashboardView: View {
     @State private var cloudModelDraft = ""
     @FocusState private var apiKeyFocused: Bool
     @AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = DestinationAccess.cursorPasteDefault
-    @AppStorage(DestinationAccess.slowPasteKey) private var allowSlowPaste = false
     @State private var expandedFirstWords = false
     @State private var showDeleteHistory = false
     @State private var searchHistory = ""
@@ -1685,11 +1684,9 @@ struct DashboardView: View {
 
             settingsCard("CLIPBOARD") {
                 settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
-                settingsHint("Paste restores your previous copy unless you copy something else or turn Copy on. Clipboard managers can retain text.")
-                settingsToggle("Give slow editors more time", isOn: $allowSlowPaste)
-                settingsHint("Sends paste immediately. Keeps temporary text on the clipboard for two seconds in any app, including during private dictation. Other apps can read it during that time.")
+                settingsHint("After two seconds, paste restores your previous copy unless you copy something else or turn Copy on. Clipboard managers can retain text.")
                 settingsDisclosure("Advanced paste options") {
-                    Text("Copy is off by default. Temporary pastes normally last 250 ms, or two seconds in ChatGPT and Codex. Private dictation always attempts to restore the clipboard.")
+                    Text("Copy is off by default. Paste briefly uses the clipboard even during private dictation. Other apps can read the text during those two seconds.")
                     Text("Non-private dictation goes to History and may go to your cleanup provider. If a paste fails, use History → Copy.")
                     Divider()
                     settingsToggle("Prepare VS Code accessibility", isOn: bind(\.prepareVSCodeAccessibility))

@@ -113,7 +113,7 @@ precondition(EngineLanguageInfo.info(for: "unknown") == nil)
         card = extract_block(onboarding, "private var engineCard:")
         self.assertIn("EngineLanguageInfo.info(for: engine.id)", card)
         self.assertIn(".help(info?.tooltip", card)
-        self.assertIn("EngineLanguagesButton(name: engine.name, info: info)", card)
+        self.assertIn("EngineLanguagesButton(name: engine.name, info: info,", card)
         self.assertIn("ModelLanguageGrid(languages: supported)", dashboard)
         self.assertIn("ModelLanguageGrid(languages: supportedLanguages(selected.id))", guide)
 

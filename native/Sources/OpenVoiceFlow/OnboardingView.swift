@@ -803,6 +803,7 @@ private struct EngineLanguageInfo {
 private struct EngineLanguagesButton: View {
     let name: String
     let info: EngineLanguageInfo
+    let accent: Color
     @State private var showing = false
     @State private var query = ""
 
@@ -816,6 +817,7 @@ private struct EngineLanguagesButton: View {
                 Image(systemName: "chevron.down").font(.caption2)
             }
             .font(.system(size: 12))
+            .foregroundStyle(accent)
             .frame(width: 98, height: 30, alignment: .trailing)
             .contentShape(Rectangle())
         }
@@ -974,8 +976,7 @@ private struct KnowMeDownloadStep: View {
                     .accessibilityHint(LocalModel(rawValue: engine.id)?.guidance ?? "")
                     .accessibilityAddTraits(selected == engine.id ? .isSelected : [])
                     if let info {
-                        EngineLanguagesButton(name: engine.name, info: info)
-                            .foregroundStyle(p.accent)
+                        EngineLanguagesButton(name: engine.name, info: info, accent: p.accent)
                     }
                 }
                 .padding(.horizontal, 16)

@@ -4,7 +4,7 @@ OpenVoiceFlow was previously distributed under the MIT License. Copies and
 source snapshots obtained under that license remain MIT-licensed.
 
 The current tree also retains material introduced by third-party contributor
-Murali Dharkattimani ([@mapps1](https://github.com/mapps1)), recorded historically
+Muralidhar Kattimani ([@mapps1](https://github.com/mapps1)), recorded historically
 as `mkap323` (`ma`) in commit `b0f408b1af374142fa005d46341a957e5fc850e7` and
 preserved in [the June 6, 2026 accessibility and local build contribution](https://github.com/shimoverse/openvoiceflow/commit/a262c8177806d214102b971bceadac72fbd0df55).
 It was accepted while the repository used the MIT License and affected:

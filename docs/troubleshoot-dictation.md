@@ -15,7 +15,7 @@ Use macOS 14 or later and the native app. Complete onboarding with a downloaded 
 
 ## Check where text goes
 
-Under **Settings → Paste & Clipboard**, check **Paste automatically** and **Paste into**. The [paste checks](https://github.com/shimoverse/openvoiceflow/blob/1cfdef3489742977f55f6f7a9711beca4dffe359/native/Sources/OpenVoiceFlow/Paster.swift) depend on your choice.
+Under **Settings → Paste & Clipboard**, check **Paste automatically** and **Paste into**. The [paste checks](https://github.com/shimoverse/openvoiceflow/blob/50354f54b8cc0765d0153c838ac8a0012798a27c/native/Sources/OpenVoiceFlow/Paster.swift) depend on your choice.
 
 - **Current field** is the default with no saved preference. Stay in the same app and keep the cursor where you want the text. Moving focus can redirect the paste to another window or even a password field.
 - **Original field only** requires the same verified editable field and skips protected or unrecognized editors. Updates translate the old Paste at cursor switch to Current field for On or Original field only for Off.

@@ -16,11 +16,18 @@ def test_only_active_work_can_delay_an_update():
     for stale in ("lifecycle", "history", "ResultReview", "pending"):
         assert stale not in busy
     assert "relaunch.shouldPostpone(continueInstall)" in updater
-    assert "controller.userDriver.dismissUpdateInstallation()" in updater
+    assert "userDriver.dismissUpdateInstallation()" in updater
     assert "progressPanel.show(progress)" in updater
     assert "updater.showUpdateProgress()" in app and "updater.showUpdateProgress()" in dashboard
     assert updater.count("self?.relaunch.reset()") == 2
     assert "ResultReview" not in app + updater + controller + dashboard
+
+
+def test_updater_uses_the_confirmation_free_user_driver():
+    assert "let userDriver = UpdateUserDriver(" in updater
+    setup = updater.split("updater = SPUUpdater(", 1)[1].split("\n        )", 1)[0]
+    assert "userDriver: userDriver" in setup
+    assert "delegate: probe" in setup
 
 
 def test_history_replaces_review_prompts():
@@ -42,6 +49,7 @@ def test_failed_local_store_has_visible_recovery_warning():
 
 if __name__ == "__main__":
     test_only_active_work_can_delay_an_update()
+    test_updater_uses_the_confirmation_free_user_driver()
     test_history_replaces_review_prompts()
     test_failed_local_store_has_visible_recovery_warning()
     print("Update/result wiring and local recovery warnings passed")

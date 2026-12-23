@@ -65,7 +65,7 @@ private extension DiscoveryItem {
         case .compare:
             return "Check download sizes and language support before switching. Try Tara for Hindi or Hinglish, or Qwen for multilingual speech on Apple silicon."
         case .relaunch:
-            return "Install and Relaunch brings the dashboard to the front. Automatic updates and login still happen in the background."
+            return "After accepting an update, OpenVoiceFlow restarts automatically when your active work finishes and brings the dashboard to the front. Automatic updates and login still happen in the background."
         case .paste:
             return "Missed the text field? Set a shortcut in Settings, click where you want the text and press the shortcut. ⌘V stays unchanged. Private dictations are excluded."
         case .dictionary:

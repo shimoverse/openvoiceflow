@@ -102,7 +102,7 @@ def test_scheduled_check_uses_the_downloading_driver_and_survives_sleep() -> Non
     # Timers that sleep through their fire date are not reliable; wake re-runs it.
     assert "NSWorkspace.didWakeNotification" in source
     # The opt-out silences the schedule too.
-    assert "guard controller.updater.automaticallyChecksForUpdates else { return }" in body
+    assert "guard updater.automaticallyChecksForUpdates else { return }" in body
 
 
 def test_staged_update_installs_without_waiting_for_quit() -> None:

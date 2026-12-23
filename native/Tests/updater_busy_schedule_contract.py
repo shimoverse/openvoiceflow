@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the exact scheduled updater methods against a busy synthetic Sparkle session."""
+"""Exercise the production update callback and schedule against synthetic Sparkle sessions."""
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,7 +26,13 @@ methods = "\n".join(member(signature) for signature in (
     "func runScheduledCheckIfDue(", "private func armScheduledCheck("))
 # Isolate the persisted scheduled-check receipt; never touch the user's defaults.
 methods = methods.replace("UserDefaults.standard", "defaults")
+driver = member("private final class UpdateUserDriver:")
 fixture = r'''import Foundation
+enum SPUUserUpdateChoice { case install, dismiss, skip }
+@MainActor class SPUStandardUserDriver {
+    func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {}
+}
+__DRIVER__
 final class FakeUpdater {
     var automaticallyChecksForUpdates = true
     var sessionInProgress = true
@@ -36,13 +42,12 @@ final class FakeUpdater {
         calls += 1
     }
 }
-final class FakeController { let updater = FakeUpdater() }
 final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
 @MainActor final class Controller {
     static let lastScheduledCheckKey = "synthetic-scheduled-check"
     let suiteName = "ovf-updater-probe-\(UUID().uuidString)"
     lazy var defaults = UserDefaults(suiteName: suiteName)!
-    let controller = FakeController()
+    let updater = FakeUpdater()
     let status = FakeStatus()
     var loadedFreshAppcast = false
     var scheduledCheck: Timer?
@@ -57,19 +62,19 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
         let daytime = pacific.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 16))!
         let now = pacific.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 19))!
         owner.runScheduledCheckIfDue(now: daytime)
-        precondition(owner.controller.updater.calls == 0)
+        precondition(owner.updater.calls == 0)
         let nextFire = UpdateSchedule.nextDeadline(after: daytime).addingTimeInterval(60)
         precondition(owner.scheduledCheck!.fireDate == nextFire)
         owner.runScheduledCheckIfDue(now: now)
-        precondition(owner.controller.updater.calls == 0)
+        precondition(owner.updater.calls == 0)
         guard let retry = owner.scheduledCheck?.fireDate else { fatalError("missing retry") }
         precondition(retry > now && retry < now.addingTimeInterval(120),
                      "busy session should retry today, not tomorrow")
-        owner.controller.updater.sessionInProgress = false
+        owner.updater.sessionInProgress = false
         owner.runScheduledCheckIfDue(now: now.addingTimeInterval(30))
-        precondition(owner.controller.updater.calls == 1, "idle session checks once")
+        precondition(owner.updater.calls == 1, "idle session checks once")
         owner.runScheduledCheckIfDue(now: now.addingTimeInterval(45))
-        precondition(owner.controller.updater.calls == 1, "completed due check is not duplicated")
+        precondition(owner.updater.calls == 1, "completed due check is not duplicated")
         let relaunch = UpdateRelaunch()
         var currentTime = now
         relaunch.now = { currentTime }
@@ -82,11 +87,28 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
             silence.append(automatic)
         }
         var installs = 0, resumes = 0
-        precondition(!relaunch.shouldPostpone { resumes += 1 }, "idle click must install directly")
+        // The user's initial Install choice has already downloaded the update.
+        // The ready callback must accept it once, with no second confirmation,
+        // and Sparkle's existing relaunch delegate still protects active work.
+        let driver = UpdateUserDriver()
+        var replies: [SPUUserUpdateChoice] = []
+        var postponed: [Bool] = []
+        func updateReady() {
+            driver.showReady(toInstallAndRelaunch: { choice in
+                replies.append(choice)
+                precondition(choice == .install)
+                postponed.append(relaunch.shouldPostpone { resumes += 1 })
+            })
+        }
+        currentTime = daytime
+        updateReady()
+        precondition(replies == [.install] && postponed == [false],
+                     "manual update must immediately authorize install, even during the day")
         precondition(states == [.restarting] && silence == [false] && resumes == 0)
         relaunch.reset()
         work = .dictation
-        precondition(relaunch.shouldPostpone { resumes += 1 })
+        updateReady()
+        precondition(replies == [.install, .install] && postponed == [false, true])
         precondition(states.last == .some(.waiting(.dictation)) && silence.last == false)
         work = .processing
         relaunch.resumeWhenIdle()
@@ -100,6 +122,7 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
 
         // An unattended update waits quietly. A recording can begin between
         // calling the install block and Sparkle asking to relaunch.
+        currentTime = now
         work = .meeting
         relaunch.stageAutomatic { installs += 1 }
         precondition(installs == 0 && relaunch.progress == .waiting(.meeting) && silence.last == true)
@@ -152,10 +175,10 @@ final class FakeStatus { var begins = 0; func begin() { begins += 1 } }
         RunLoop.main.run(until: Date().addingTimeInterval(15.5))
         precondition(relaunch.progress == .delayed && resumes == 3, "offer recovery without a second install")
         relaunch.reset()
-        print("PASS: scheduled checks, automatic install, manual relaunch, cancellation and recovery")
+        print("PASS: scheduled checks, automatic and manual installs, active-work deferral, cancellation and recovery")
     }
 }
-'''.replace("__METHODS__", methods)
+'''.replace("__METHODS__", methods).replace("__DRIVER__", driver)
 with TemporaryDirectory() as folder:
     path = Path(folder) / "UpdaterProbe.swift"
     path.write_text(fixture)

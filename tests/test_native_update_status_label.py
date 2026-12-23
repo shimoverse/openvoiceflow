@@ -23,7 +23,7 @@ def test_updater_probes_the_appcast_for_the_latest_version() -> None:
     # A silent probe (no Sparkle UI) is what tells the footer whether this
     # build is current.
     assert "func refreshUpdateStatus()" in updater
-    assert "controller.updater.checkForUpdateInformation()" in updater
+    assert "updater.checkForUpdateInformation()" in updater
     # Sparkle reports the result through its delegate.
     assert "SPUUpdaterDelegate" in updater
     assert "didFindValidUpdate item: SUAppcastItem" in updater
@@ -58,9 +58,9 @@ def test_probe_respects_the_automatic_updates_opt_out() -> None:
     """The switch is an opt-out of background checks, not just of installs."""
     updater = source("Updater.swift")
 
-    assert "guard controller.updater.automaticallyChecksForUpdates," in updater
+    assert "guard updater.automaticallyChecksForUpdates," in updater
     assert "UpdateSchedule.allowsAutomaticUpdate(at: Date())," in updater
-    assert "!controller.updater.sessionInProgress else { return }" in updater
+    assert "!updater.sessionInProgress else { return }" in updater
 
 
 def test_footer_offers_update_only_when_one_is_available() -> None:

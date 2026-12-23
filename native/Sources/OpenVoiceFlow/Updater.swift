@@ -19,6 +19,15 @@ enum ReleaseNotes {
     }
 }
 
+/// Keep Sparkle's update offer, download progress and error UI. Once the user
+/// accepts the update, continue installing without a second confirmation.
+@MainActor
+private final class UpdateUserDriver: SPUStandardUserDriver {
+    override func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        reply(.install)
+    }
+}
+
 /// Receives Sparkle's appcast results.
 ///
 /// Sparkle wants its delegate at construction time, before `UpdaterController`
@@ -131,7 +140,8 @@ private final class UpdaterProbe: NSObject, SPUUpdaterDelegate {
 final class UpdaterController: ObservableObject {
     static let shared = UpdaterController()
 
-    private let controller: SPUStandardUpdaterController
+    private let updater: SPUUpdater
+    private let userDriver: UpdateUserDriver
     private let probe: UpdaterProbe
     private var canCheckObservation: NSKeyValueObservation?
 
@@ -173,11 +183,15 @@ final class UpdaterController: ObservableObject {
     private init() {
         let probe = UpdaterProbe()
         self.probe = probe
-        // Sparkle may schedule a check at launch; UpdaterProbe gates it.
-        controller = SPUStandardUpdaterController(
-            startingUpdater: true,
-            updaterDelegate: probe,
-            userDriverDelegate: nil
+        // Use Sparkle's updater directly to supply the standard UI with our
+        // one change to the ready-to-install step.
+        let userDriver = UpdateUserDriver(hostBundle: .main, delegate: nil)
+        self.userDriver = userDriver
+        updater = SPUUpdater(
+            hostBundle: .main,
+            applicationBundle: .main,
+            userDriver: userDriver,
+            delegate: probe
         )
         probe.onCheckAllowed = { [weak self] in
             self?.loadedFreshAppcast = false
@@ -213,9 +227,9 @@ final class UpdaterController: ObservableObject {
             let first = self.progress == nil
             self.progress = progress
             if first, let progress, !automatic {
-                // Sparkle consumes the Install and Relaunch click once. Retire
-                // its spent button, leaving the actual installer in charge.
-                self.controller.userDriver.dismissUpdateInstallation()
+                // Retire Sparkle's download/extraction window while the
+                // relaunch waits for active work or restarts the app.
+                self.userDriver.dismissUpdateInstallation()
                 self.progressPanel.show(progress)
             } else {
                 self.progressPanel.update(progress)
@@ -237,11 +251,24 @@ final class UpdaterController: ObservableObject {
             }
         }
         progressPanel.installNow = { [weak self] in self?.relaunch.installNow() }
+        // Sparkle may schedule a check at launch; UpdaterProbe gates it.
+        do {
+            try updater.start()
+        } catch {
+            NSLog("Failed to start updater: %@", error.localizedDescription)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                let alert = NSAlert()
+                alert.messageText = "Unable to Check for Updates"
+                alert.informativeText = "Please verify you have the latest version of OpenVoiceFlow and contact the developer if the issue persists."
+                alert.runModal()
+            }
+            return
+        }
         // Honor the user's saved preference for automatic updates.
         apply(automatic: Settings.load().automaticUpdates)
         // Keep the published flag in sync with Sparkle's KVO-observable state.
-        canCheckForUpdates = controller.updater.canCheckForUpdates
-        canCheckObservation = controller.updater.observe(
+        canCheckForUpdates = updater.canCheckForUpdates
+        canCheckObservation = updater.observe(
             \.canCheckForUpdates, options: [.new]
         ) { [weak self] _, change in
             guard let value = change.newValue else { return }
@@ -268,12 +295,12 @@ final class UpdaterController: ObservableObject {
     func runScheduledCheckIfDue(now: Date = Date()) {
         var retryBusySession = false
         defer { armScheduledCheck(after: now, retryBusySession: retryBusySession) }
-        guard controller.updater.automaticallyChecksForUpdates else { return }
+        guard updater.automaticallyChecksForUpdates else { return }
         let last = UserDefaults.standard.object(forKey: Self.lastScheduledCheckKey) as? Date
         guard UpdateSchedule.isCheckDue(now: now, lastCheck: last) else { return }
         // Sparkle drops a background check while a session is running. Retry
         // this unmet deadline today, without starting a second session.
-        guard !controller.updater.sessionInProgress else {
+        guard !updater.sessionInProgress else {
             retryBusySession = true
             return
         }
@@ -281,7 +308,7 @@ final class UpdaterController: ObservableObject {
         // The background driver, not the probe: with automatic downloads on
         // this is the path that fetches, verifies and stages the update, and
         // it ends in `willInstallUpdateOnQuit` above.
-        controller.updater.checkForUpdatesInBackground()
+        updater.checkForUpdatesInBackground()
     }
 
     private func armScheduledCheck(after now: Date, retryBusySession: Bool) {
@@ -312,10 +339,10 @@ final class UpdaterController: ObservableObject {
     /// an opt-out of background network checks, not just of silent installs —
     /// and while a check is already running, where Sparkle would ignore it.
     func refreshUpdateStatus() {
-        guard controller.updater.automaticallyChecksForUpdates,
+        guard updater.automaticallyChecksForUpdates,
               UpdateSchedule.allowsAutomaticUpdate(at: Date()),
-              !controller.updater.sessionInProgress else { return }
-        controller.updater.checkForUpdateInformation()
+              !updater.sessionInProgress else { return }
+        updater.checkForUpdateInformation()
     }
 
     /// Manual "Check for Updates…" / "Check for updates now" — shows Sparkle's
@@ -325,11 +352,7 @@ final class UpdaterController: ObservableObject {
         guard canCheckForUpdates else { return }
         // Sparkle focuses an existing update dialog instead of launching a
         // second session. Do not discard a result already received by it.
-        if controller.updater.sessionInProgress {
-            controller.checkForUpdates(nil)
-            return
-        }
-        controller.checkForUpdates(nil)
+        updater.checkForUpdates()
     }
 
     /// The sidebar's "Update" action. Sparkle owns the download, signature and
@@ -369,7 +392,7 @@ final class UpdaterController: ObservableObject {
     /// gated behind checks, so both flip together. Signature + notarization are
     /// still verified before any install.
     private func apply(automatic: Bool) {
-        controller.updater.automaticallyChecksForUpdates = automatic
-        controller.updater.automaticallyDownloadsUpdates = automatic
+        updater.automaticallyChecksForUpdates = automatic
+        updater.automaticallyDownloadsUpdates = automatic
     }
 }

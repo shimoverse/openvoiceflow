@@ -8,7 +8,8 @@ On an isolated test Mac, verify that the separate crash switch is on for a new i
 
 Run `bash native/scripts/test-dashboard-window.sh` on a Mac with an active desktop. The isolated test app verifies that one dashboard becomes visible and receives keyboard focus, with and without a Dock icon.
 
-- Choose Install and Relaunch manually. Check that the new version runs and its dashboard comes to the front without another click.
+- Start a manual update, accept the available version and wait for the download. Check that installation and relaunch happen without a second confirmation, and that the new version's dashboard comes to the front.
+- Repeat a manual update during active dictation or a meeting. Check that the update waits for the activity to finish, then installs and relaunches without another click. Repeat with automatic updates disabled and outside the evening window.
 - Switch to Settings, hide or minimize the app and reopen it from Finder or the Dock. Check that Settings is still selected and that typing goes to the reopened window. Close it and reopen it again.
 - Check that first run shows setup, completing setup shows Home and login starts the listener quietly. An unattended update while another app is active should also stay in the background.
 

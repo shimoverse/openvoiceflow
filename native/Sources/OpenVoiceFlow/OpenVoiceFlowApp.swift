@@ -53,10 +53,11 @@ struct OpenVoiceFlowApp: App {
 /// Owns the first-run window because accessory/menu-bar apps do not reliably
 /// present dormant SwiftUI Window scenes at launch.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let controller = AppController()
     let dashboard = DashboardPresenter()
     private var onboardingWindow: NSWindow?
+    private let onboardingParakeet = OnboardingParakeet()
     private var rewriteRecoveryWindow: NSPanel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -87,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // opening the dashboard are separate decisions.
         if controller.settings.showInDock { NSApp.setActivationPolicy(.regular) }
         // Start Sparkle at launch so background appcast checks run on schedule.
-        UpdaterController.shared.relaunch.activeWork = { [weak controller] in
+        UpdaterController.shared.relaunch.activeWork = { [weak controller, weak onboardingParakeet] in
             guard let controller else { return nil }
             if controller.isRecording { return .dictation }
             if controller.isWorking { return .processing }
@@ -96,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if controller.meetingOperation || controller.meetingStore.isFinalizing { return .savingMeeting }
             if controller.meetingStore.isTranscribing { return .transcript }
             if controller.meetingStore.notesGenerationID != nil { return .notes }
-            if controller.modelPreparation.preparing { return .model }
+            if controller.modelPreparation.preparing || onboardingParakeet?.preparing == true { return .model }
             if controller.analyticsClient.isDeleting { return .deletion }
             return nil
         }
@@ -160,12 +161,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         window.title = "Welcome to OpenVoiceFlow"
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.contentViewController = NSHostingController(rootView: OnboardingView(
-            controller: controller, showDashboard: dashboard.show))
+            controller: controller, parakeet: onboardingParakeet, showDashboard: dashboard.show))
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         onboardingWindow = window
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === onboardingWindow {
+            onboardingParakeet.cancel()
+        }
     }
 
     private func showRewriteRecovery(_ issue: RewriteRecoveryIssue) {

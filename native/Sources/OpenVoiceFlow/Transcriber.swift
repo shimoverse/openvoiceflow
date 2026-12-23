@@ -95,7 +95,16 @@ actor Transcriber {
         try validate(model, generation: generation)
     }
 
-    private func prepareWorker(_ selected: LocalModel, download: Bool,
+    /// Only the first-run candidate uses temporary storage. Hold the staging
+    /// owner until the worker has finished, including cancellation cleanup.
+    func prepareStagedParakeet(in staging: ParakeetStaging,
+                               progress: @escaping DownloadProgressObserver) async throws {
+        guard modelName == LocalModel.parakeet.id else { throw LocalSpeechError.changedSetup }
+        defer { withExtendedLifetime(staging) {} }
+        try await prepareWorker(.parakeet, download: true, stagingRoot: staging.root, progress: progress)
+    }
+
+    private func prepareWorker(_ selected: LocalModel, download: Bool, stagingRoot: URL? = nil,
                                progress: @escaping DownloadProgressObserver) async throws {
         guard selected.available else { throw LocalSpeechError.unavailable }
         if worker?.isRunning == true { return }
@@ -106,7 +115,7 @@ actor Transcriber {
         } else {
             pending = Task {
                 let manifest = try LocalModelFiles.read(selected)
-                let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                let base = stagingRoot ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                     .appendingPathComponent("OpenVoiceFlow/LocalModels", isDirectory: true)
                 let folder = try await manifest.prepare(under: base, allowDownload: download, progress: progress)
                 let engine = LocalSpeechEngine(model: selected)

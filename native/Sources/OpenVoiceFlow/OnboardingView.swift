@@ -69,11 +69,12 @@ private enum SetupPhase {
 /// First-run onboarding — phase-06 redesign.
 ///
 /// Five steps, one idea each: welcome ("I live up there") → three permissions
-/// granted in sequence → Know-Me while the speech engine downloads → say
-/// anything → the payoff. Model names stay in the explicit engine picker;
+/// granted in sequence → speech engine and name → say anything → the payoff.
+/// An eligible first launch prepares Parakeet across the first three screens;
 /// failure details expose the actual error rather than guessing its cause.
 struct OnboardingView: View {
     @ObservedObject var controller: AppController
+    @ObservedObject var parakeet: OnboardingParakeet
     let showDashboard: () -> Void
     @State private var step = 0
     @State private var granted: [Permission: Bool] = [:]
@@ -108,7 +109,16 @@ struct OnboardingView: View {
         }
         .frame(width: 720, height: 470)
         .background(p.ground)
-        .onAppear { controller.recordDiscovery(.onboardingStarted) }
+        .onAppear {
+            if step == 0 { parakeet.startIfEligible(controller) }
+            controller.recordDiscovery(.onboardingStarted)
+        }
+        .onChange(of: controller.settings.whisperModel) { _, model in
+            if model != LocalModel.parakeet.id { parakeet.cancel() }
+        }
+        .onReceive(controller.modelPreparation.$target) { target in
+            if target != nil { parakeet.cancel() }
+        }
         .onChange(of: step) { _, newStep in
             switch newStep {
             case 1: controller.recordDiscovery(.onboardingPermissions)
@@ -132,14 +142,43 @@ struct OnboardingView: View {
             if step > 0 && step < 4 {
                 Button("‹ Back") { step -= 1 }
                     .buttonStyle(.plain).foregroundStyle(p.ink2)
-            } else {
+            } else if !parakeet.active {
                 Text("Takes about a minute.")
                     .font(.system(size: 12.5)).foregroundStyle(p.ink3)
             }
             Spacer()
+            if step <= 2 && parakeet.active {
+                parakeetStatus
+                Spacer()
+            } else if step == 2 && parakeet.state == .failed && setupPhase == .choose {
+                Text("Parakeet couldn’t finish. Try again or choose another model.")
+                    .font(.caption).foregroundStyle(p.ink2)
+                Spacer()
+            }
             primaryButton
         }
         .padding(20)
+    }
+
+    private var parakeetStatus: some View {
+        HStack(spacing: 10) {
+            switch parakeet.state {
+            case .downloading(let percent):
+                Text("Downloading Parakeet · \(LocalModel.parakeet.size) · \(percent)%")
+                    .monospacedDigit()
+            case .loading:
+                Text("Preparing Parakeet…")
+            case .ready:
+                Text("Parakeet ready")
+            case .idle, .failed:
+                EmptyView()
+            }
+            if parakeet.preparing {
+                Button("Cancel") { parakeet.cancel() }
+                    .buttonStyle(.plain).foregroundStyle(p.accent)
+            }
+        }
+        .font(.system(size: 12.5)).foregroundStyle(p.ink2)
     }
 
     @ViewBuilder private var primaryButton: some View {
@@ -155,17 +194,29 @@ struct OnboardingView: View {
                 quiet("\(grantedCount) of 3")
             }
         case 2:
-            switch setupPhase {
-            case .checking:
-                quiet("Checking model…")
-            case .choose:
-                pill("Download & use") { setupPhase = .preparing }
-            case .preparing:
-                fillingPill("Preparing…", fraction: downloadFraction)
-            case .failed:
-                pill("Try again") { setupPhase = .preparing }
-            case .ready:
-                pill("Try it") { step = 3 }
+            if parakeet.active {
+                if !parakeet.confirmed {
+                    pill("Use Parakeet") { parakeet.confirm() }
+                } else if parakeet.state == .ready {
+                    pill("Try it") {
+                        Task { if await parakeet.use(controller), step == 2 { step = 3 } }
+                    }
+                } else {
+                    quiet("Preparing…")
+                }
+            } else {
+                switch setupPhase {
+                case .checking:
+                    quiet("Checking model…")
+                case .choose:
+                    pill("Download & use") { setupPhase = .preparing }
+                case .preparing:
+                    fillingPill("Preparing…", fraction: downloadFraction)
+                case .failed:
+                    pill("Try again") { setupPhase = .preparing }
+                case .ready:
+                    pill("Try it") { step = 3 }
+                }
             }
         case 3:
             // No pill here at all: the only way forward is to speak (or Skip).
@@ -235,7 +286,7 @@ struct OnboardingView: View {
         case 1: permissions
         case 2:
             ScrollView {
-                KnowMeDownloadStep(controller: controller, phase: $setupPhase,
+                KnowMeDownloadStep(controller: controller, parakeet: parakeet, phase: $setupPhase,
                                    fraction: $downloadFraction, palette: p)
             }
         case 3: tryItStep
@@ -857,6 +908,7 @@ private struct EngineLanguagesButton: View {
 /// name and the words it will get wrong.
 private struct KnowMeDownloadStep: View {
     @ObservedObject var controller: AppController
+    let parakeet: OnboardingParakeet
     @Binding var phase: SetupPhase
     @Binding var fraction: Double
     let palette: OBPalette
@@ -943,7 +995,12 @@ private struct KnowMeDownloadStep: View {
                 let info = EngineLanguageInfo.info(for: engine.id)
                 if index > 0 { Divider().overlay(p.hairline) }
                 HStack(spacing: 12) {
-                    Button { if selected != engine.id { choose(engine.id) } } label: {
+                    Button {
+                        if selected != engine.id {
+                            parakeet.cancel()
+                            choose(engine.id)
+                        }
+                    } label: {
                         HStack(spacing: 9) {
                             Circle()
                                 .strokeBorder(selected == engine.id ? p.accent : p.ink3, lineWidth: 1.5)
@@ -1086,7 +1143,7 @@ private struct KnowMeDownloadStep: View {
             hydrated = true
             name = controller.profileStore.profile.name
         }
-        recommended = OnboardingModelPolicy.recommended(
+        recommended = parakeet.active ? .parakeet : OnboardingModelPolicy.recommended(
             language: controller.settings.language, mixed: controller.tools.mixed)
         choose(controller.settings.whisperModel)
     }

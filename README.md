@@ -14,14 +14,16 @@ In [our M3 Pro test](docs/choose-speech-model.md#how-we-measured-parakeet), Para
 
 ## Install
 
-**[Download the DMG](https://openvoiceflow.com/download.html)** — one universal build for Apple Silicon and Intel, Developer-ID signed and Apple-notarized. Drag it to Applications, open it, and a one-minute setup walks you through permissions and a speech-engine choice.
+**[Download the DMG](https://openvoiceflow.com/download.html)** — one universal build for Apple silicon and Intel, signed with Developer ID and notarized by Apple. Open the disk image, drag OpenVoiceFlow to Applications and launch it.
+
+**First setup on Apple silicon.** When setup recommends NVIDIA Parakeet V3, the welcome screen automatically starts downloading it from Hugging Face (about 2.5 GB). You can follow progress while granting permissions. Choosing another speech engine during setup cancels the transfer and removes only the Parakeet files added by this automatic download. [What the download shares](PRIVACY.md#3-sub-processors--who-else-sees-your-data)
 
 Requires macOS 14 (Sonoma) or newer. On macOS 12–13, the download page offers a retained legacy build.
 
 ## What it does
 
 - **Push-to-talk dictation** — hold your chosen key (default: `fn`), speak, release. By default the app sends ⌘V to the current field in the same app. Choose **Original field only** for stricter checks. If paste fails, use **History** or the optional Paste last dictation shortcut.
-- **Local speech models** — eligible new Apple silicon installs start with Parakeet (25 languages, 2.5 GB download, 6 GB free for setup). Intel starts with Whisper Small. Updates keep your model. Compare Whisper, Parakeet, Qwen, Tara and Whistle in **Settings → Speech → Compare models**. [See languages and live previews](docs/choose-speech-model.md).
+- **Local speech models** — Parakeet supports 25 languages and needs 6 GB free for setup. When Parakeet isn’t recommended, setup suggests Whisper Turbo or Small and waits for your choice. Intel starts with Whisper Small. Updates keep your model. Compare Whisper, Parakeet, Qwen, Tara and Whistle in **Settings → Speech → Compare models**. [See languages and live previews](docs/choose-speech-model.md).
 - **Private dictation** — Settings → Dictation keeps the take local and skips cleanup, History, usage and recovery. Use with automatic paste on. Your destination and clipboard managers can still retain text.
 - **History and corrections** — search, favorite, edit or delete individual results. Approve a suggested correction to use that spelling locally in future dictations. Manage rules in Personalize → Dictionary.
 - **Dictation performance** — Home shows how long speech recognition and cleanup took after release, words per minute and estimated speech charges for up to 100 recent results this session.

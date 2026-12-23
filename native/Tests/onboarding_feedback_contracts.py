@@ -191,6 +191,8 @@ enum Transcriber { typealias DownloadProgressObserver = @Sendable (Int64, Int64)
 }
 @MainActor final class Setup {
     let controller = Controller(), meter = Meter()
+    struct Prefetch { var active = false }
+    let parakeet = Prefetch()
     var phase = SetupPhase.checking, recommended = LocalModel.small
     var hydrated = false, showDetail = false, name = ""
     var selected: String?, failureDetail: String?

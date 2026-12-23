@@ -677,13 +677,17 @@ final class AppController: ObservableObject {
         return modelSelectionGeneration
     }
 
-    fileprivate func activate(_ candidate: Transcriber, choice: LocalModel) throws {
+    func activate(_ candidate: Transcriber, choice: LocalModel,
+                  beforeActivation: () throws -> Void = {}) throws {
         guard !meetingOperation, !meetingStore.isRecording, !meetingStore.isTranscribing,
               !meetingStore.isFinalizing, !isRecording, !isWorking, !replaying else { throw LocalSpeechError.busy }
         guard choice.supports(settings.language) else { throw LocalSpeechError.language }
         var proposed = settings
         proposed.whisperModel = choice.id
         guard proposed.save(requiringSettingsWrite: true) else { throw LocalSpeechError.saveFailed }
+        // First-run staging already matches the saved recommendation. Only
+        // move its files after the busy, language and persistence checks.
+        try beforeActivation()
         modelSelectionGeneration += 1
         invalidateDictation()
         transcriber = candidate

@@ -20,9 +20,9 @@ Under **Settings → Paste & Clipboard**, check **Paste automatically** and **Pa
 - **Current field** is the default with no saved preference. Stay in the same app and keep the cursor where you want the text. Moving focus can redirect the paste to another window or even a password field.
 - **Original field only** requires the same verified editable field and skips protected or unrecognized editors. Updates translate the old Paste at cursor switch to Current field for On or Original field only for Off.
 
-With **Copy finished dictation to clipboard** off, the app briefly uses the clipboard, then restores the previous contents unless you copied something newer. In ChatGPT and Codex on Mac, allow two seconds after paste before using ⌘V elsewhere. During that time you might paste the dictation again. Clipboard managers can keep a copy.
+With **Copy finished dictation to clipboard** off, OpenVoiceFlow sends ⌘V immediately and restores your previous copy unless you copied something newer. Starting in 0.8.14, every editor gets **two seconds** to read a temporary paste. Wait that long before pressing ⌘V elsewhere to avoid pasting the dictation again. Other apps can read it during this time, even for private dictation. Clipboard managers can keep a copy.
 
-In the next release, every editor gets two seconds to read a temporary paste. Wait that long before pressing ⌘V elsewhere. The text stays available to other apps during this time, including for private dictation. To report a miss, choose **History → Report a problem → My dictation didn’t paste**. Leave out the text of your dictation.
+To report a miss, choose **History → Report a problem → My dictation didn’t paste**. Leave out the text of your dictation.
 
 ## If it still fails
 

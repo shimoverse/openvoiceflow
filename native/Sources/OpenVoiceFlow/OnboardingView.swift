@@ -103,7 +103,7 @@ struct OnboardingView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.horizontal, 44)
-                .padding(.top, 24)
+                .padding(.top, step == 2 ? 12 : 24)
             footer
         }
         .frame(width: 720, height: 470)
@@ -760,6 +760,93 @@ final class DownloadMeter: ObservableObject {
     }
 }
 
+/// Use the same names as Speech settings. Resolve them once, even while
+/// progress updates redraw the picker.
+@MainActor
+private struct EngineLanguageInfo {
+    let languages: [(String, String)]
+    let countLabel: String
+    let tooltip: String
+    let supportsHinglish: Bool
+
+    private static let catalog = Dictionary(uniqueKeysWithValues: LocalModel.allCases.map { model in
+        let detail = "\(model.name) · \(model.size)\n\(model.guidance)"
+        return (model.id, EngineLanguageInfo(id: model.id, guidance: detail))
+    })
+
+    static func info(for id: String) -> Self? {
+        // An interrupted setup may have an older, English-only Whisper model.
+        if id.hasSuffix(".en") { return Self(id: id, guidance: "English only.") }
+        return catalog[id]
+    }
+
+    private init(id: String, guidance: String) {
+        let list = DashboardView.supportedLanguages(for: id)
+        languages = list
+        supportsHinglish = LocalModel.allowsMixed(id)
+        countLabel = list.count == 1 ? "1 language" : "\(list.count) languages"
+        let names = list.map(\.1).sorted().joined(separator: ", ")
+        tooltip = "\(guidance)\n\n\(countLabel)\n\(names)"
+    }
+
+    func matching(_ query: String) -> [(String, String)] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return languages }
+        if supportsHinglish && term.caseInsensitiveCompare("Hinglish") == .orderedSame {
+            return languages.filter { $0.0 == "hi" || $0.0 == "en" }
+        }
+        return languages.filter { $0.1.localizedStandardContains(term) }
+    }
+}
+
+/// Keep lookup separate from choosing a model, which could cancel an active download.
+private struct EngineLanguagesButton: View {
+    let name: String
+    let info: EngineLanguageInfo
+    @State private var showing = false
+    @State private var query = ""
+
+    var body: some View {
+        Button {
+            query = ""
+            showing = true
+        } label: {
+            HStack(spacing: 4) {
+                Text(info.countLabel)
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+            .font(.system(size: 12))
+            .frame(width: 98, height: 30, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Check \(info.countLabel) for \(name)")
+        .popover(isPresented: $showing) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("\(name) · \(info.countLabel)").font(.headline)
+                if info.languages.count > 1 {
+                    TextField("Find a language", text: $query)
+                }
+                if info.supportsHinglish {
+                    Text("For Hinglish, turn on “English + Hindi on this Mac” in Settings.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                let matches = info.matching(query)
+                ScrollView {
+                    if matches.isEmpty {
+                        Text("No matching languages for \(name).").foregroundStyle(.secondary)
+                    } else {
+                        ModelLanguageGrid(languages: matches)
+                    }
+                }
+                .frame(height: min(220, CGFloat((info.languages.count + 2) / 3) * 24))
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            .padding(16).frame(width: 440)
+        }
+    }
+}
+
 /// Step 2 — the interview, with the download running underneath it.
 ///
 /// The model download used to be a step of its own: a progress bar and nothing
@@ -786,7 +873,7 @@ private struct KnowMeDownloadStep: View {
     private typealias Engine = (id: String, name: String, size: String, benefit: String)
     private var engines: [Engine] {
         var options: [Engine] = [
-            ("large-v3-v20240930", "Whisper Turbo", LocalModel.turbo.size, "99 languages · live previews"),
+            ("large-v3-v20240930", "Whisper Turbo", LocalModel.turbo.size, "Live previews"),
             ("medium", "Whisper Medium", LocalModel.medium.size, "For words Small misses"),
             ("small", "Whisper Small", LocalModel.small.size, "Everyday dictation"),
             ("tiny", "Whisper Tiny", LocalModel.tiny.size, "Smallest download")
@@ -806,17 +893,12 @@ private struct KnowMeDownloadStep: View {
     }
 
     private var guidance: String {
+        let help = "Hover for details. Click a language count to search."
         if recommended == .parakeet || controller.settings.whisperModel == LocalModel.parakeet.id {
-            return "Parakeet detects 25 languages. Choose Whisper for Hindi or Hinglish."
+            return "\(help) Choose Whisper for Hindi or Hinglish."
         }
-        return "Whisper supports 99 languages, including Hindi. More options in Settings."
+        return help
     }
-
-    // Progress updates redraw the picker frequently. Resolve language names once.
-    private static let modelHelp = Dictionary(uniqueKeysWithValues: LocalModel.allCases.map { model in
-        let languages = model.codes?.map(LocalModel.displayName).joined(separator: ", ") ?? model.languages
-        return (model.id, "\(model.guidance)\n\(languages)")
-    })
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -856,41 +938,48 @@ private struct KnowMeDownloadStep: View {
     private var engineCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(engines.enumerated()), id: \.element.id) { index, engine in
-                let hint = Self.modelHelp[engine.id] ?? engine.benefit
+                let info = EngineLanguageInfo.info(for: engine.id)
                 if index > 0 { Divider().overlay(p.hairline) }
-                Button { if selected != engine.id { choose(engine.id) } } label: {
-                    HStack(spacing: 9) {
-                        Circle()
-                            .strokeBorder(selected == engine.id ? p.accent : p.ink3, lineWidth: 1.5)
-                            .background(Circle().fill(selected == engine.id ? p.accent : .clear).padding(3.5))
-                            .frame(width: 15, height: 15)
-                        LocalModelIcon(model: LocalModel(rawValue: engine.id), size: 20)
-                        Text(engine.name)
-                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(p.ink)
-                        if engine.id == recommended.id {
-                            Text("Recommended")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(p.accent)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
+                HStack(spacing: 12) {
+                    Button { if selected != engine.id { choose(engine.id) } } label: {
+                        HStack(spacing: 9) {
+                            Circle()
+                                .strokeBorder(selected == engine.id ? p.accent : p.ink3, lineWidth: 1.5)
+                                .background(Circle().fill(selected == engine.id ? p.accent : .clear).padding(3.5))
+                                .frame(width: 15, height: 15)
+                            LocalModelIcon(model: LocalModel(rawValue: engine.id), size: 20)
+                            Text(engine.name)
+                                .font(.system(size: 13, weight: .semibold)).foregroundStyle(p.ink)
+                            if engine.id == recommended.id {
+                                Text("Recommended")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(p.accent)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .fixedSize()
+                            }
+                            Text(engine.benefit)
+                                .font(.system(size: 12)).foregroundStyle(p.ink2)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(engine.size)
+                                .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(p.ink3)
                                 .fixedSize()
                         }
-                        Text(engine.benefit)
-                            .font(.system(size: 12)).foregroundStyle(p.ink2)
-                            .lineLimit(1)
-                        Spacer()
-                        Text(engine.size)
-                            .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(p.ink3)
-                            .fixedSize()
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 5)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(engine.name), \(engine.size). \(engine.benefit)")
+                    .accessibilityValue(engine.id == recommended.id ? "Recommended" : "")
+                    .accessibilityHint(LocalModel(rawValue: engine.id)?.guidance ?? "")
+                    .accessibilityAddTraits(selected == engine.id ? .isSelected : [])
+                    if let info {
+                        EngineLanguagesButton(name: engine.name, info: info)
+                            .foregroundStyle(p.accent)
+                    }
                 }
-                .buttonStyle(.plain)
-                .help(hint)
-                .accessibilityLabel("\(engine.name), \(engine.size). \(engine.benefit)")
-                .accessibilityValue(engine.id == recommended.id ? "Recommended" : "")
-                .accessibilityHint(hint)
-                .accessibilityAddTraits(selected == engine.id ? .isSelected : [])
+                .padding(.horizontal, 16)
+                .help(info?.tooltip ?? engine.benefit)
             }
         }
         .background(RoundedRectangle(cornerRadius: DT.rCard).fill(p.card))

@@ -40,6 +40,9 @@ wins — and fixing this file is part of the change.
   support question it prevents. Read the test before "fixing" it.
 - Claims on the website must be true of the shipped app. When in doubt,
   understate.
+- When crediting Claude assistance, use plain-language commit notes. The
+  `noreply@anthropic.com` co-author email resolves to the unrelated GitHub
+  profile `@claude`.
 
 ## Verifying work
 

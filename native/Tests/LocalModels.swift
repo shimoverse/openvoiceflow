@@ -54,6 +54,7 @@ struct LocalModelsTests {
             fatalError("corrupt model accepted")
         } catch LocalSpeechError.missing {}
         precondition(FileManager.default.fileExists(atPath: first.path))
+        try await stagingContracts(base: root.appendingPathComponent("cache"), revision: loader.revision)
         let pipe = Pipe()
         let input = pipe.fileHandleForReading
         let output = pipe.fileHandleForWriting
@@ -90,5 +91,85 @@ struct LocalModelsTests {
         } catch LocalSpeechError.failed {}
         precondition(!worker.isRunning)
         print("Local model languages, cache integrity, worker exit and framing passed")
+    }
+
+    private static func stagingContracts(base: URL, revision: String) async throws {
+        let fm = FileManager.default
+        let target = base.appendingPathComponent(revision)
+        let bytes = Data("synthetic model".utf8)
+        func seed(_ folder: URL) throws {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let file = folder.appendingPathComponent("weights")
+            try bytes.write(to: file)
+            try fm.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file.path)
+        }
+        func staged() throws -> ParakeetStaging {
+            guard let stage = try ParakeetStaging.make(base: base, revision: revision) else {
+                fatalError("unexpected prior model")
+            }
+            precondition(WhistleEngine.secureDirectory(stage.root, permissions: 0o700))
+            try seed(stage.root.appendingPathComponent(revision))
+            return stage
+        }
+        func checkCleanup(_ url: URL) async throws {
+            for _ in 0..<200 {
+                if !fm.fileExists(atPath: url.path) { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            fatalError("staging folder was not removed")
+        }
+        // The first attempt was cancelled. No partial model should be published.
+        let abandoned = try await Task {
+            let stage = try staged()
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                try stage.promote()
+                fatalError("cancelled transfer published")
+            } catch is CancellationError {}
+            return stage.root
+        }.value
+        try await checkCleanup(abandoned)
+        precondition(!fm.fileExists(atPath: target.path))
+
+        // A second owner may arrive after the initial existence check. Even
+        // an empty directory must survive, though ordinary rename replaces it.
+        let collision: URL
+        do {
+            let stage = try staged()
+            collision = stage.root
+            try fm.createDirectory(at: target, withIntermediateDirectories: false)
+            do { try stage.promote(); fatalError("overwrote a competing cache") }
+            catch let error as POSIXError { precondition(error.code == .EEXIST) }
+        }
+        try await checkCleanup(collision)
+        let existing = try fm.contentsOfDirectory(atPath: target.path)
+        precondition(existing.isEmpty)
+        try seed(target)
+        let prior = try ParakeetStaging.make(base: base, revision: revision)
+        let saved = try Data(contentsOf: target.appendingPathComponent("weights"))
+        precondition(prior == nil && saved == bytes)
+        try fm.removeItem(at: target)
+        try fm.createSymbolicLink(atPath: target.path, withDestinationPath: "missing")
+        let link = try ParakeetStaging.make(base: base, revision: revision)
+        let destination = try fm.destinationOfSymbolicLink(atPath: target.path)
+        precondition(link == nil && destination == "missing")
+        try fm.removeItem(at: target)
+
+        // Publication moves the exact prepared directory. Releasing the
+        // owner removes the empty scratch folder only.
+        let promoted: URL
+        do {
+            let stage = try staged()
+            promoted = stage.root
+            var before = stat(), after = stat()
+            precondition(lstat(stage.root.appendingPathComponent(revision).path, &before) == 0)
+            try stage.promote()
+            precondition(lstat(target.path, &after) == 0)
+            precondition(before.st_dev == after.st_dev && before.st_ino == after.st_ino)
+        }
+        try await checkCleanup(promoted)
+        let published = try Data(contentsOf: target.appendingPathComponent("weights"))
+        precondition(published == bytes)
+        print("Parakeet staging cancellation, collision, prior cache, symlink and promotion passed")
     }
 }

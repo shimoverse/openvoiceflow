@@ -32,6 +32,19 @@ def run_swift(source):
             raise AssertionError(result.stdout + result.stderr)
 
 
+class OnboardingPrivacyContracts(unittest.TestCase):
+    def test_google_analytics_choice_lives_only_in_privacy_settings(self):
+        onboarding = ONBOARDING.read_text()
+        self.assertNotIn("Google Analytics", onboarding)
+        self.assertNotIn("googleAnalyticsPreference", onboarding)
+        dashboard = (ONBOARDING.parent / "DashboardView.swift").read_text()
+        privacy = extract_block(dashboard, "private var privacySettings:")
+        choice = extract_block(privacy, "if ProductUsageReporter.available && controller.settings.shareAnalytics")
+        self.assertIn('Picker("Google Analytics"', choice)
+        self.assertIn("controller.settings.googleAnalyticsPreference", choice)
+        self.assertIn("controller.setGoogleAnalyticsPreference($0)", choice)
+
+
 class OnboardingModelContracts(unittest.TestCase):
     def test_engine_symbols_render_and_comparison_uses_the_live_preview_capability(self):
         sources = ONBOARDING.parent
@@ -53,22 +66,24 @@ for model in LocalModel.allCases {
         self.assertIn("selected.showsLivePreview", guide)
         self.assertLess(guide.index("!selected.supports(language) {"), guide.index("DisclosureGroup"))
 
-    def test_speech_settings_show_only_languages_supported_by_the_active_model(self):
+    def test_settings_and_onboarding_tooltips_share_supported_languages_for_each_model(self):
         sources = ONBOARDING.parent
+        onboarding = ONBOARDING.read_text()
         dashboard = (sources / "DashboardView.swift").read_text()
         guide = (sources / "ModelGuide.swift").read_text()
         catalog = dashboard.split("    static let languages:", 1)[1].split("    ]", 1)[0]
         run_swift("\n".join([
             (sources / "LocalModel.swift").read_text(),
             (sources / "WhistleEngine.swift").read_text(),
-            "struct Dashboard {",
+            "struct DashboardView {",
             "static let languages:" + catalog + "]",
             extract_block(dashboard, "static func supportedLanguages("),
             extract_block(dashboard, "static func languageOptions("),
+            "}",
+            extract_block(onboarding, "private struct EngineLanguageInfo"),
             r"""
-}
 for model in LocalModel.allCases {
-    let list = Dashboard.supportedLanguages(for: model.id)
+    let list = DashboardView.supportedLanguages(for: model.id)
     let codes = Set(list.map(\.0))
     precondition(codes.count == list.count && Set(list.map(\.1)).count == list.count)
     precondition(list.allSatisfy { !$0.1.isEmpty && $0.0 != $0.1 })
@@ -77,13 +92,28 @@ for model in LocalModel.allCases {
     } else {
         precondition(list.count == 99 && codes.contains("hi") && !codes.contains("yue"))
     }
-    let options = Dashboard.languageOptions(list, including: "yue")
+    let info = EngineLanguageInfo.info(for: model.id)!
+    precondition(info.tooltip.hasPrefix("\(model.name) · \(model.size)"))
+    precondition(info.tooltip.contains(model.guidance))
+    precondition(info.tooltip.contains("\(list.count) languages"))
+    precondition(info.tooltip.hasSuffix(list.map(\.1).sorted().joined(separator: ", ")))
+    precondition(info.matching("  ").count == list.count)
+    precondition(info.matching(" hINdi ").map(\.0) == (model.supports("hi") ? ["hi"] : []))
+    let mixed = info.matching("Hinglish").map(\.0).sorted()
+    precondition(mixed == (LocalModel.allowsMixed(model.id) ? ["en", "hi"] : []))
+    let options = DashboardView.languageOptions(list, including: "yue")
     precondition(options.count == list.count + (codes.contains("yue") ? 0 : 1))
     precondition(options.first { $0.0 == "yue" }?.1 ==
         (model == .qwen ? "Cantonese" : "Cantonese (unsupported)"))
 }
-precondition(Dashboard.supportedLanguages(for: "base.en").map(\.1) == ["English"])
+precondition(DashboardView.supportedLanguages(for: "base.en").map(\.1) == ["English"])
+precondition(EngineLanguageInfo.info(for: "base.en")?.languages.map(\.1) == ["English"])
+precondition(EngineLanguageInfo.info(for: "unknown") == nil)
 """]))
+        card = extract_block(onboarding, "private var engineCard:")
+        self.assertIn("EngineLanguageInfo.info(for: engine.id)", card)
+        self.assertIn(".help(info?.tooltip", card)
+        self.assertIn("EngineLanguagesButton(name: engine.name, info: info,", card)
         self.assertIn("ModelLanguageGrid(languages: supported)", dashboard)
         self.assertIn("ModelLanguageGrid(languages: supportedLanguages(selected.id))", guide)
 
@@ -161,6 +191,8 @@ enum Transcriber { typealias DownloadProgressObserver = @Sendable (Int64, Int64)
 }
 @MainActor final class Setup {
     let controller = Controller(), meter = Meter()
+    struct Prefetch { var active = false }
+    let parakeet = Prefetch()
     var phase = SetupPhase.checking, recommended = LocalModel.small
     var hydrated = false, showDetail = false, name = ""
     var selected: String?, failureDetail: String?

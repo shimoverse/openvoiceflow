@@ -226,7 +226,8 @@ actor WhistleEngine {
         path.hasPrefix("/var/") ? "/private" + path : path
     }
 
-    static func verifiedFile(_ url: URL, digest: String, permissions: mode_t, maximum: Int64) -> Bool {
+    static func verifiedFile(_ url: URL, digest: String, permissions: mode_t, maximum: Int64,
+                             cancellable: Bool = false) -> Bool {
         guard let before = attributes(url.path), (before.st_mode & S_IFMT) == S_IFREG,
               before.st_uid == getuid(), before.st_nlink == 1,
               (before.st_mode & 0o7777) == permissions,
@@ -241,6 +242,7 @@ actor WhistleEngine {
         var buffer = [UInt8](repeating: 0, count: 65_536)
         var readCount: Int64 = 0
         while true {
+            if cancellable && Task.isCancelled { return false }
             let count = Darwin.read(fd, &buffer, buffer.count)
             if count < 0 { if errno == EINTR { continue }; return false }
             if count == 0 { break }
@@ -268,6 +270,7 @@ actor WhistleEngine {
         var buffer = [UInt8](repeating: 0, count: 65_536)
         var total: Int64 = 0
         while true {
+            guard !Task.isCancelled else { return false }
             let count = Darwin.read(fd, &buffer, buffer.count)
             if count < 0 { if errno == EINTR { continue }; return false }
             if count == 0 { break }
@@ -346,6 +349,7 @@ actor WhistleEngine {
     static func fetch(_ url: URL, _ destination: URL, _ digest: String, _ permissions: Int, _ maximum: Int64,
                               _ progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
         if try cacheIsVerifiedOrClear(destination, digest, permissions, maximum) { return }
+        try Task.checkCancellation()
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -359,10 +363,13 @@ actor WhistleEngine {
               verifiedTemporary(temporary, digest: digest, maximum: maximum) else { throw WhistleError.integrity }
         let stage = destination.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).part")
         defer { try? FileManager.default.removeItem(at: stage) }
+        try Task.checkCancellation()
         try FileManager.default.copyItem(at: temporary, to: stage)
         try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: stage.path)
-        guard verifiedFile(stage, digest: digest, permissions: mode_t(permissions), maximum: maximum),
+        guard verifiedFile(stage, digest: digest, permissions: mode_t(permissions), maximum: maximum,
+                           cancellable: true),
               attributes(destination.path) == nil else { throw WhistleError.integrity }
+        try Task.checkCancellation()
         try FileManager.default.moveItem(at: stage, to: destination)
     }
 

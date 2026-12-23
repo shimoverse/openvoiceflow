@@ -69,11 +69,12 @@ private enum SetupPhase {
 /// First-run onboarding — phase-06 redesign.
 ///
 /// Five steps, one idea each: welcome ("I live up there") → three permissions
-/// granted in sequence → Know-Me while the speech engine downloads → say
-/// anything → the payoff. Model names stay in the explicit engine picker;
+/// granted in sequence → speech engine and name → say anything → the payoff.
+/// An eligible first launch prepares Parakeet across the first three screens;
 /// failure details expose the actual error rather than guessing its cause.
 struct OnboardingView: View {
     @ObservedObject var controller: AppController
+    @ObservedObject var parakeet: OnboardingParakeet
     let showDashboard: () -> Void
     @State private var step = 0
     @State private var granted: [Permission: Bool] = [:]
@@ -103,12 +104,21 @@ struct OnboardingView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.horizontal, 44)
-                .padding(.top, 24)
+                .padding(.top, step == 2 ? 12 : 24)
             footer
         }
         .frame(width: 720, height: 470)
         .background(p.ground)
-        .onAppear { controller.recordDiscovery(.onboardingStarted) }
+        .onAppear {
+            if step == 0 { parakeet.startIfEligible(controller) }
+            controller.recordDiscovery(.onboardingStarted)
+        }
+        .onChange(of: controller.settings.whisperModel) { _, model in
+            if model != LocalModel.parakeet.id { parakeet.cancel() }
+        }
+        .onReceive(controller.modelPreparation.$target) { target in
+            if target != nil { parakeet.cancel() }
+        }
         .onChange(of: step) { _, newStep in
             switch newStep {
             case 1: controller.recordDiscovery(.onboardingPermissions)
@@ -132,26 +142,43 @@ struct OnboardingView: View {
             if step > 0 && step < 4 {
                 Button("‹ Back") { step -= 1 }
                     .buttonStyle(.plain).foregroundStyle(p.ink2)
-            } else if step == 0 && ProductUsageReporter.available && controller.settings.shareAnalytics {
-                VStack(alignment: .leading, spacing: 3) {
-                    Picker("Google Analytics", selection: Binding(
-                        get: { controller.settings.googleAnalyticsPreference },
-                        set: { controller.setGoogleAnalyticsPreference($0) })) {
-                        ForEach(Settings.GoogleAnalyticsPreference.allCases, id: \.self) { choice in
-                            Text(choice.title).tag(choice)
-                        }
-                    }.fixedSize()
-                    Text("Optional usage statistics. Audio and text stay private.")
-                        .font(.caption2).foregroundStyle(p.ink3)
-                }
-            } else {
+            } else if !parakeet.active {
                 Text("Takes about a minute.")
                     .font(.system(size: 12.5)).foregroundStyle(p.ink3)
             }
             Spacer()
+            if step <= 2 && parakeet.active {
+                parakeetStatus
+                Spacer()
+            } else if step == 2 && parakeet.state == .failed && setupPhase == .choose {
+                Text("Parakeet couldn’t finish. Try again or choose another model.")
+                    .font(.caption).foregroundStyle(p.ink2)
+                Spacer()
+            }
             primaryButton
         }
         .padding(20)
+    }
+
+    private var parakeetStatus: some View {
+        HStack(spacing: 10) {
+            switch parakeet.state {
+            case .downloading(let percent):
+                Text("Downloading Parakeet · \(LocalModel.parakeet.size) · \(percent)%")
+                    .monospacedDigit()
+            case .loading:
+                Text("Preparing Parakeet…")
+            case .ready:
+                Text("Parakeet ready")
+            case .idle, .failed:
+                EmptyView()
+            }
+            if parakeet.preparing {
+                Button("Cancel") { parakeet.cancel() }
+                    .buttonStyle(.plain).foregroundStyle(p.accent)
+            }
+        }
+        .font(.system(size: 12.5)).foregroundStyle(p.ink2)
     }
 
     @ViewBuilder private var primaryButton: some View {
@@ -167,17 +194,29 @@ struct OnboardingView: View {
                 quiet("\(grantedCount) of 3")
             }
         case 2:
-            switch setupPhase {
-            case .checking:
-                quiet("Checking model…")
-            case .choose:
-                pill("Download & use") { setupPhase = .preparing }
-            case .preparing:
-                fillingPill("Preparing…", fraction: downloadFraction)
-            case .failed:
-                pill("Try again") { setupPhase = .preparing }
-            case .ready:
-                pill("Try it") { step = 3 }
+            if parakeet.active {
+                if !parakeet.confirmed {
+                    pill("Use Parakeet") { parakeet.confirm() }
+                } else if parakeet.state == .ready {
+                    pill("Try it") {
+                        Task { if await parakeet.use(controller), step == 2 { step = 3 } }
+                    }
+                } else {
+                    quiet("Preparing…")
+                }
+            } else {
+                switch setupPhase {
+                case .checking:
+                    quiet("Checking model…")
+                case .choose:
+                    pill("Download & use") { setupPhase = .preparing }
+                case .preparing:
+                    fillingPill("Preparing…", fraction: downloadFraction)
+                case .failed:
+                    pill("Try again") { setupPhase = .preparing }
+                case .ready:
+                    pill("Try it") { step = 3 }
+                }
             }
         case 3:
             // No pill here at all: the only way forward is to speak (or Skip).
@@ -247,7 +286,7 @@ struct OnboardingView: View {
         case 1: permissions
         case 2:
             ScrollView {
-                KnowMeDownloadStep(controller: controller, phase: $setupPhase,
+                KnowMeDownloadStep(controller: controller, parakeet: parakeet, phase: $setupPhase,
                                    fraction: $downloadFraction, palette: p)
             }
         case 3: tryItStep
@@ -772,6 +811,95 @@ final class DownloadMeter: ObservableObject {
     }
 }
 
+/// Use the same names as Speech settings. Resolve them once, even while
+/// progress updates redraw the picker.
+@MainActor
+private struct EngineLanguageInfo {
+    let languages: [(String, String)]
+    let countLabel: String
+    let tooltip: String
+    let supportsHinglish: Bool
+
+    private static let catalog = Dictionary(uniqueKeysWithValues: LocalModel.allCases.map { model in
+        let detail = "\(model.name) · \(model.size)\n\(model.guidance)"
+        return (model.id, EngineLanguageInfo(id: model.id, guidance: detail))
+    })
+
+    static func info(for id: String) -> Self? {
+        // An interrupted setup may have an older, English-only Whisper model.
+        if id.hasSuffix(".en") { return Self(id: id, guidance: "English only.") }
+        return catalog[id]
+    }
+
+    private init(id: String, guidance: String) {
+        let list = DashboardView.supportedLanguages(for: id)
+        languages = list
+        supportsHinglish = LocalModel.allowsMixed(id)
+        countLabel = list.count == 1 ? "1 language" : "\(list.count) languages"
+        let names = list.map(\.1).sorted().joined(separator: ", ")
+        tooltip = "\(guidance)\n\n\(countLabel)\n\(names)"
+    }
+
+    func matching(_ query: String) -> [(String, String)] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return languages }
+        if supportsHinglish && term.caseInsensitiveCompare("Hinglish") == .orderedSame {
+            return languages.filter { $0.0 == "hi" || $0.0 == "en" }
+        }
+        return languages.filter { $0.1.localizedStandardContains(term) }
+    }
+}
+
+/// Keep lookup separate from choosing a model, which could cancel an active download.
+private struct EngineLanguagesButton: View {
+    let name: String
+    let info: EngineLanguageInfo
+    let accent: Color
+    @State private var showing = false
+    @State private var query = ""
+
+    var body: some View {
+        Button {
+            query = ""
+            showing = true
+        } label: {
+            HStack(spacing: 4) {
+                Text(info.countLabel)
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(accent)
+            .frame(width: 98, height: 30, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Check \(info.countLabel) for \(name)")
+        .popover(isPresented: $showing) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("\(name) · \(info.countLabel)").font(.headline)
+                if info.languages.count > 1 {
+                    TextField("Find a language", text: $query)
+                }
+                if info.supportsHinglish {
+                    Text("For Hinglish, turn on “English + Hindi on this Mac” in Settings.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                let matches = info.matching(query)
+                ScrollView {
+                    if matches.isEmpty {
+                        Text("No matching languages for \(name).").foregroundStyle(.secondary)
+                    } else {
+                        ModelLanguageGrid(languages: matches)
+                    }
+                }
+                .frame(height: min(220, CGFloat((info.languages.count + 2) / 3) * 24))
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            .padding(16).frame(width: 440)
+        }
+    }
+}
+
 /// Step 2 — the interview, with the download running underneath it.
 ///
 /// The model download used to be a step of its own: a progress bar and nothing
@@ -780,6 +908,7 @@ final class DownloadMeter: ObservableObject {
 /// name and the words it will get wrong.
 private struct KnowMeDownloadStep: View {
     @ObservedObject var controller: AppController
+    let parakeet: OnboardingParakeet
     @Binding var phase: SetupPhase
     @Binding var fraction: Double
     let palette: OBPalette
@@ -798,7 +927,7 @@ private struct KnowMeDownloadStep: View {
     private typealias Engine = (id: String, name: String, size: String, benefit: String)
     private var engines: [Engine] {
         var options: [Engine] = [
-            ("large-v3-v20240930", "Whisper Turbo", LocalModel.turbo.size, "99 languages · live previews"),
+            ("large-v3-v20240930", "Whisper Turbo", LocalModel.turbo.size, "Live previews"),
             ("medium", "Whisper Medium", LocalModel.medium.size, "For words Small misses"),
             ("small", "Whisper Small", LocalModel.small.size, "Everyday dictation"),
             ("tiny", "Whisper Tiny", LocalModel.tiny.size, "Smallest download")
@@ -818,17 +947,12 @@ private struct KnowMeDownloadStep: View {
     }
 
     private var guidance: String {
+        let help = "Hover for details. Click a language count to search."
         if recommended == .parakeet || controller.settings.whisperModel == LocalModel.parakeet.id {
-            return "Parakeet detects 25 languages. Choose Whisper for Hindi or Hinglish."
+            return "\(help) Choose Whisper for Hindi or Hinglish."
         }
-        return "Whisper supports 99 languages, including Hindi. More options in Settings."
+        return help
     }
-
-    // Progress updates redraw the picker frequently. Resolve language names once.
-    private static let modelHelp = Dictionary(uniqueKeysWithValues: LocalModel.allCases.map { model in
-        let languages = model.codes?.map(LocalModel.displayName).joined(separator: ", ") ?? model.languages
-        return (model.id, "\(model.guidance)\n\(languages)")
-    })
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -868,41 +992,52 @@ private struct KnowMeDownloadStep: View {
     private var engineCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(engines.enumerated()), id: \.element.id) { index, engine in
-                let hint = Self.modelHelp[engine.id] ?? engine.benefit
+                let info = EngineLanguageInfo.info(for: engine.id)
                 if index > 0 { Divider().overlay(p.hairline) }
-                Button { if selected != engine.id { choose(engine.id) } } label: {
-                    HStack(spacing: 9) {
-                        Circle()
-                            .strokeBorder(selected == engine.id ? p.accent : p.ink3, lineWidth: 1.5)
-                            .background(Circle().fill(selected == engine.id ? p.accent : .clear).padding(3.5))
-                            .frame(width: 15, height: 15)
-                        LocalModelIcon(model: LocalModel(rawValue: engine.id), size: 20)
-                        Text(engine.name)
-                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(p.ink)
-                        if engine.id == recommended.id {
-                            Text("Recommended")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(p.accent)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
+                HStack(spacing: 12) {
+                    Button {
+                        if selected != engine.id {
+                            parakeet.cancel()
+                            choose(engine.id)
+                        }
+                    } label: {
+                        HStack(spacing: 9) {
+                            Circle()
+                                .strokeBorder(selected == engine.id ? p.accent : p.ink3, lineWidth: 1.5)
+                                .background(Circle().fill(selected == engine.id ? p.accent : .clear).padding(3.5))
+                                .frame(width: 15, height: 15)
+                            LocalModelIcon(model: LocalModel(rawValue: engine.id), size: 20)
+                            Text(engine.name)
+                                .font(.system(size: 13, weight: .semibold)).foregroundStyle(p.ink)
+                            if engine.id == recommended.id {
+                                Text("Recommended")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(p.accent)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .fixedSize()
+                            }
+                            Text(engine.benefit)
+                                .font(.system(size: 12)).foregroundStyle(p.ink2)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(engine.size)
+                                .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(p.ink3)
                                 .fixedSize()
                         }
-                        Text(engine.benefit)
-                            .font(.system(size: 12)).foregroundStyle(p.ink2)
-                            .lineLimit(1)
-                        Spacer()
-                        Text(engine.size)
-                            .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(p.ink3)
-                            .fixedSize()
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 5)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(engine.name), \(engine.size). \(engine.benefit)")
+                    .accessibilityValue(engine.id == recommended.id ? "Recommended" : "")
+                    .accessibilityHint(LocalModel(rawValue: engine.id)?.guidance ?? "")
+                    .accessibilityAddTraits(selected == engine.id ? .isSelected : [])
+                    if let info {
+                        EngineLanguagesButton(name: engine.name, info: info, accent: p.accent)
+                    }
                 }
-                .buttonStyle(.plain)
-                .help(hint)
-                .accessibilityLabel("\(engine.name), \(engine.size). \(engine.benefit)")
-                .accessibilityValue(engine.id == recommended.id ? "Recommended" : "")
-                .accessibilityHint(hint)
-                .accessibilityAddTraits(selected == engine.id ? .isSelected : [])
+                .padding(.horizontal, 16)
+                .help(info?.tooltip ?? engine.benefit)
             }
         }
         .background(RoundedRectangle(cornerRadius: DT.rCard).fill(p.card))
@@ -1008,7 +1143,7 @@ private struct KnowMeDownloadStep: View {
             hydrated = true
             name = controller.profileStore.profile.name
         }
-        recommended = OnboardingModelPolicy.recommended(
+        recommended = parakeet.active ? .parakeet : OnboardingModelPolicy.recommended(
             language: controller.settings.language, mixed: controller.tools.mixed)
         choose(controller.settings.whisperModel)
     }

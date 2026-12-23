@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **A head start for Parakeet.** On compatible new installations, the welcome screen automatically starts downloading Parakeet V3 (about 2.5 GB) from Hugging Face before you click anything. Canceling or choosing another engine discards the temporary download and keeps existing models.
+- **Easier speech engine selection.** Hover over a model for details or click its language count to search. Google Analytics preferences remain in Settings → Privacy + Updates.
+
 ## [0.8.14] — 2026-12-22
 
 ### Fixed

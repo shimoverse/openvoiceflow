@@ -75,9 +75,9 @@ If an app refuses the paste, use **History → Copy**. Finished non-private dict
 
 **Paste last dictation** is an optional shortcut under **Settings → Paste & Clipboard**. Choose ⌘⇧V, ⌃⌥V or Off (default). Click a field in any app and press the shortcut to send your latest result again without repeating transcription or adding a History entry. The shortcut works even when **Paste automatically** is off. It uses your **Paste into** choice for the newly selected field. While listening, OpenVoiceFlow takes over the chosen shortcut, which may replace Paste Without Formatting. Ordinary ⌘V stays available.
 
-**Copy finished dictation to clipboard** is off by default. Paste briefly uses the clipboard, then restores your previous copy unless you copied something newer. The shortcut always attempts to restore it. OpenVoiceFlow waits 250 ms, or **two seconds for ChatGPT / Codex on Mac**, before restoring it. During that wait, pressing ⌘V elsewhere may paste the dictation. Clipboard managers can keep a copy. Sending ⌘V does not confirm insertion. Check the field before trying again.
+**Copy finished dictation to clipboard** is off by default. Starting in 0.8.14, OpenVoiceFlow sends ⌘V immediately and gives every app **two seconds** to read a temporary paste. It then restores your previous copy unless you copied something newer. This also applies to private dictation and **Paste last dictation**. A second paste may wait for the first to finish.
 
-**In the next release**, all apps get two seconds to read a temporary paste, including during private dictation. The command goes out immediately. A second dictation may queue while the first editor reads. Other apps can read the temporary text during that time.
+During those two seconds, pressing ⌘V elsewhere may paste your dictation. Other apps can read it and clipboard managers can keep a copy. Check the field before trying again because sending ⌘V cannot confirm insertion.
 
 ### Checking rewrites
 

@@ -11,6 +11,8 @@ final class OnboardingParakeet: ObservableObject {
 
     @Published private(set) var state: State = .idle
     @Published private(set) var confirmed = false
+    private let defaults: UserDefaults
+    private static let attemptedKey = "onboardingParakeetDownloadStarted"
     private var started = false
     private var generation = 0
     private var task: Task<Void, Never>?
@@ -19,17 +21,25 @@ final class OnboardingParakeet: ObservableObject {
     var preparing: Bool { task != nil }
     var active: Bool { preparing || prepared != nil }
 
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
     func startIfEligible(_ controller: AppController) {
         guard !started else { return }
         started = true
         let settings = controller.settings
         guard settings.isNewInstall, !settings.didOnboard, !settings.settingsLoadFailed,
+              !defaults.bool(forKey: Self.attemptedKey),
               settings.whisperModel == LocalModel.parakeet.id,
               !controller.modelPreparation.preparing,
               OnboardingModelPolicy.recommended(language: settings.language,
                                                 mixed: controller.tools.mixed) == .parakeet,
               let staging = try? ParakeetStaging.make() else { return }
 
+        // A user can cancel and quit before settings.json is ever written.
+        // Do not automatically restart a multi-GB transfer on the next launch.
+        defaults.set(true, forKey: Self.attemptedKey)
         generation = controller.modelSelectionGeneration
         state = .downloading(0)
         task = Task { [weak self] in

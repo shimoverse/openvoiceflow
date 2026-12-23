@@ -130,7 +130,8 @@ extension OnboardingParakeet {
     typealias NSWindow = NSObject
     let onboardingWindow: NSWindow? = NSWindow()
     let controller = AppController()
-    let parakeet = OnboardingParakeet()
+    let parakeet: OnboardingParakeet
+    init(defaults: UserDefaults) { parakeet = OnboardingParakeet(defaults: defaults) }
     var onboardingParakeet: OnboardingParakeet { parakeet }
     var selected: String? = LocalModel.parakeet.id
     func choose(_ id: String) { selected = id }
@@ -147,11 +148,14 @@ tests = r"""
 @main @MainActor struct Tests {
     static func main() async {
         let gate = Transfer.shared
+        let suite = "ovf.test.welcome.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         for test in ["resumed", "onboarded", "corrupt", "Intel", "missing helper",
                      "unsupported", "mixed", "low space", "saved model", "busy", "cached"] {
             machine = Machine()
             ParakeetStaging.attempts = 0
-            let setup = Setup(), app = setup.controller, owner = setup.parakeet
+            let setup = Setup(defaults: defaults), app = setup.controller, owner = setup.parakeet
             switch test {
             case "resumed": app.settings.isNewInstall = false
             case "onboarded": app.settings.didOnboard = true
@@ -174,7 +178,7 @@ tests = r"""
         machine = Machine()
         for test in ["switch", "close", "late switch", "ABA", "failed", "worker died",
                      "switch after ready", "destination appeared", "save failed", "success"] {
-            let setup = Setup(), app = setup.controller, owner = setup.parakeet
+            let setup = Setup(defaults: defaults), app = setup.controller, owner = setup.parakeet
             ParakeetStaging.existing = false
             ParakeetStaging.attempts = 0
             ParakeetStaging.promotions = 0
@@ -229,6 +233,11 @@ tests = r"""
             precondition(!owner.active && !owner.confirmed && gate.started == 1, test)
             precondition(ParakeetStaging.promotions == (test == "success" ? 1 : 0), test)
             precondition(ParakeetStaging.live == nil, "Staging still retained after " + test)
+            // Simulate a relaunch before the first settings write.
+            let reopened = Setup(defaults: UserDefaults(suiteName: suite)!)
+            reopened.appear()
+            precondition(!reopened.parakeet.active && ParakeetStaging.attempts == 1, test)
+            defaults.removePersistentDomain(forName: suite)
         }
         print("PASS first-launch Parakeet eligibility, single transfer, cancellation and adoption")
     }

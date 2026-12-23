@@ -29,10 +29,22 @@ import Foundation
         reporter.record(event(.pasteEventFailed, ms: 21), operation: UUID())
         await settle()
         precondition(sent.count == 1, "one repeated failure signature within a minute should not flood the server")
-        let encoded = try JSONEncoder().encode(sent[0])
-        let data = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        func payload(_ report: DiagnosticReport) throws -> [String: Any] {
+            let encoded = try JSONEncoder().encode(report)
+            return try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        }
+        let data = try payload(sent[0])
         precondition(data["message"] == nil && data["email"] == nil)
         precondition(data["deviceId"] == nil && data["operation"] == nil)
+        precondition(data["pasteMissed"] == nil)
+        let automatic = try payload(.init(kind: .automatic, events: [event(.pasteUnconfirmed)], pasteMissed: true))
+        precondition(automatic["pasteMissed"] == nil, "automatic errors cannot assert a user-reported miss")
+        let unmarked = try payload(.init(kind: .manual, events: [event(.pasteUnconfirmed)],
+                                         message: "My dictation didn’t paste"))
+        precondition(unmarked["pasteMissed"] == nil, "neither a technical event nor a message checks the box")
+        let marked = try payload(.init(kind: .manual, events: [], pasteMissed: true))
+        precondition(marked["pasteMissed"] as? Bool == true && (marked["events"] as? [Any])?.isEmpty == true)
+        precondition(marked["message"] == nil && marked["email"] == nil)
         precondition(DiagnosticEvent.destination("private.customer.app") == "other")
         precondition(DiagnosticEvent.model("secret-custom-model") == "other")
 
@@ -57,6 +69,17 @@ import Foundation
         reporter.record(event(.clipboardWriteFailed), operation: UUID())
         await settle()
         precondition(sent.count == 4)
+        let slow = UUID(), next = UUID()
+        reporter.record(event(.ok, stage: .transcription), operation: slow)
+        reporter.record(event(.ok, stage: .capture), operation: next)
+        reporter.record(event(.pasteUnconfirmed), operation: slow)
+        reporter.record(event(.emptyTranscription, stage: .transcription), operation: next)
+        reporter.record(event(.dispatched), operation: UUID())
+        await settle()
+        precondition(sent.count == 6 && sent[4].events.map(\.stage) == [.transcription, .paste] &&
+                     sent[4].events.last?.reason == .pasteUnconfirmed &&
+                     sent[5].events.map(\.stage) == [.capture, .transcription],
+                     "late paste reports must preserve both takes without mixing their traces")
         reporter.setEnabled(false)
 
         let restarted = DictationDiagnostics(defaults: defaults, networkAllowed: true) { _ in fatalError("opt-out sent a report") }

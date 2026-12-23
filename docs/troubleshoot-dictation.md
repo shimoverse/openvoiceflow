@@ -22,6 +22,8 @@ Under **Settings → Paste & Clipboard**, check **Paste automatically** and **Pa
 
 With **Copy finished dictation to clipboard** off, the app briefly uses the clipboard, then restores the previous contents unless you copied something newer. In ChatGPT and Codex on Mac, allow two seconds after paste before using ⌘V elsewhere. During that time you might paste the dictation again. Clipboard managers can keep a copy.
 
+In the next release, if the editor inserts a previous copy or misses a paste, turn on **Settings → Paste & Clipboard → Give slow editors more time**. Allow two seconds before pressing ⌘V elsewhere. The text stays available to other apps during this time, including for private dictation. To report a miss, choose **History → Report a problem → My dictation didn’t paste**. Leave out the text of your dictation.
+
 ## If it still fails
 
 Test the same sentence in a second ordinary text editor to separate a target-app restriction from a capture problem. Revisit the app's model status and permission status rather than toggling unrelated cloud settings: AI cleanup is **Off** by default and is not required for dictation. If you file an [issue](https://github.com/shimoverse/openvoiceflow/issues), include macOS and app version, selected hotkey/model, the visible error, which of the four stages failed, and whether manual ⌘V worked; do **not** attach private recordings or transcripts. See the [offline verification checklist](verify-offline.md) once the online baseline works, or the [cleanup choices](choose-cleanup.md) if text arrives but its phrasing is not what you expected.

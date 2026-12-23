@@ -130,8 +130,8 @@ extension DictationPasteboard {
         lastWrite = ownership
         return PasteboardWriteResult(written: board.setString(text, forType: .string), ownership: ownership)
     }
-    // Only temporary Codex pastes use a promise. Explicit and retained copies
-    // must be available even after OpenVoiceFlow quits.
+    // Serve temporary pastes on demand in every app. Explicit and retained
+    // copies must be available even after OpenVoiceFlow quits.
     func offerTemporaryText(_ text: String) -> PasteboardWriteResult {
         let item = NSPasteboardItem()
         let provider = TemporaryTextProvider(text)
@@ -202,6 +202,7 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                         clipboard: DictationPasteboard? = nil,
                         keepOnClipboard: Bool = false, shouldKeep: () -> Bool = { true },
                         onCopy: () -> Void = {},
+                        onExtendedWait: () -> Void = {},
                         onWait: (_ countAsDelivered: Bool) -> Void = { _ in },
                         onFailure: (PasteFailureDetail) -> Void = { _ in },
                         sendCommandV: (() -> Bool)? = nil,
@@ -214,6 +215,7 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         let expected = clipboard.expectedVersion(for: target.clipboardVersion)
         var saved: [[NSPasteboard.PasteboardType: Data]] = []
         var didProvideText: (() -> Bool)?
+        var writtenVersion: Int?
         let status = await delivery.deliver(expectedClipboard: expected, current: isCurrent,
             targetStatus: { target.deliveryFailure(using: access).map(DeliveryStatus.init) }, clipboardVersion: { clipboard.changeCount },
             prepare: {
@@ -223,9 +225,10 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                 // Abort BEFORE replacing a newer value, not only before Cmd-V.
                 guard isCurrent() else { onFailure(.superseded); return nil }
                 guard clipboard.changeCount == expected else { onFailure(.clipboardChanged); return nil }
-                let write = target.isCodex && !keepOnClipboard
-                    ? clipboard.offerTemporaryText(text) : clipboard.replace(with: text)
+                let write = keepOnClipboard
+                    ? clipboard.replace(with: text) : clipboard.offerTemporaryText(text)
                 didProvideText = write.didProvideText
+                writtenVersion = write.ownership
                 guard write.written else {
                     onFailure(.clipboardWriteFailed)
                     if clipboard.changeCount == write.ownership { clipboard.restore(saved) }
@@ -238,13 +241,22 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
             wait: {
                 // Always send first. History work overlaps the clipboard hold
                 // and a promised paste stays pending until a read is observed.
-                let delay: Duration = target.isCodex ? .seconds(2) : .milliseconds(250)
-                let deadline = ContinuousClock.now.advanced(by: delay)
+                let sentAt = ContinuousClock.now
+                let extended = target.isCodex || (!keepOnClipboard && access.allowSlowPaste())
+                if extended { onExtendedWait() }
                 onWait(didProvideText == nil)
                 if let wait { await wait() }
                 else {
-                    // Cancellation must never shorten a busy editor's read window.
-                    await Task.detached { try? await Task.sleep(until: deadline, clock: .continuous) }.value
+                    // Do not shorten the hold on cancellation or the first
+                    // read. A clipboard manager can beat the actual editor.
+                    await Task { @MainActor in
+                        let deadline = sentAt.advanced(by: extended ? .seconds(2) : .milliseconds(250))
+                        while ContinuousClock.now < deadline && clipboard.changeCount == writtenVersion {
+                            let next = ContinuousClock.now.advanced(by: .milliseconds(250))
+                            try? await Task.sleep(until: min(next, deadline), clock: .continuous)
+                            if !target.isCodex && !access.allowSlowPaste() { break }
+                        }
+                    }.value
                 }
             }, keepOnClipboard: keepOnClipboard, shouldKeep: shouldKeep, onCopy: onCopy, onFailure: onFailure)
         if status == .pasteDispatched, didProvideText?() == false { return .pasteUnconfirmed }

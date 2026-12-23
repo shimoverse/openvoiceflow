@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Bug reports go directly to the private support service. Other feedback
-/// continues through the user's email app. Only deliberately entered text and
-/// the optional fixed technical diagnostics accompany a bug submission.
+/// continues through the user's email app. A missed paste is reported only
+/// when the user checks the box and sends the form.
 struct FeedbackView: View {
     @ObservedObject var controller: AppController
     let onDismiss: () -> Void
@@ -40,6 +40,7 @@ struct FeedbackView: View {
     @State private var message = ""
     @State private var contact = ""
     @State private var handoffFailed = false
+    @State private var pasteMissed = false
     @State private var includeDiagnostics = true
     @State private var sendingReport = false
     @State private var submitted = false
@@ -57,12 +58,15 @@ struct FeedbackView: View {
     }
 
     private var canSend: Bool {
-        !sendingReport && !submitted && (category != .bug || reportLengthValid) && (!message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-            (category == .bug && includeDiagnostics && !controller.privateMode && !diagnostics.recent.isEmpty))
+        guard !sendingReport, !submitted else { return false }
+        let hasMessage = !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard category == .bug else { return hasMessage }
+        return reportLengthValid && (hasMessage || pasteMissed ||
+            (includeDiagnostics && !controller.privateMode && !diagnostics.recent.isEmpty))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: category == .bug ? 12 : 16) {
             HStack {
                 Text(category == .bug ? "Report a problem" : "Send feedback").font(.system(size: 20, weight: .bold)).foregroundStyle(ink)
                 Spacer()
@@ -75,6 +79,12 @@ struct FeedbackView: View {
             }
             .labelsHidden().pickerStyle(.segmented).disabled(sendingReport || submitted)
 
+            if category == .bug {
+                Toggle("My dictation didn’t paste", isOn: $pasteMissed)
+                    .toggleStyle(.checkbox)
+                    .disabled(sendingReport || submitted)
+            }
+
             TextEditor(text: $message)
                 .font(.system(size: 13))
                 .disabled(sendingReport || submitted)
@@ -84,7 +94,9 @@ struct FeedbackView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(fill))
                 .overlay(alignment: .topLeading) {
                     if message.isEmpty {
-                        Text("What happened, or what would help?")
+                        Text(category == .bug && pasteMissed
+                             ? "Which app or browser were you using? (optional)"
+                             : "What happened, or what would help?")
                             .font(.system(size: 13)).foregroundStyle(ink2)
                             .padding(.horizontal, 12).padding(.vertical, 14)
                             .allowsHitTesting(false)
@@ -106,9 +118,13 @@ struct FeedbackView: View {
                     Text("Please shorten the description or email address.").font(.caption).foregroundStyle(DT.errorAccent)
                 }
                 if reportFailed {
-                    Text("Couldn’t send your report. Your draft is still here. Try again or copy your message.")
-                        .font(.caption).foregroundStyle(DT.errorAccent)
-                    Button("Copy message") { _ = Paster.copy(message) }.buttonStyle(.plain)
+                    HStack {
+                        Text("Couldn’t send your report. Your draft is still here. Try again.")
+                            .font(.caption).foregroundStyle(DT.errorAccent)
+                        if !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button("Copy message") { _ = Paster.copy(message) }.buttonStyle(.plain)
+                        }
+                    }
                 }
             }
             if submitted {
@@ -145,6 +161,7 @@ struct FeedbackView: View {
         .frame(width: 480, height: category == .bug ? 480 : 380)
         .onChange(of: message) { _, _ in pendingReport = nil; reportFailed = false }
         .onChange(of: contact) { _, _ in pendingReport = nil; reportFailed = false }
+        .onChange(of: pasteMissed) { _, _ in pendingReport = nil; reportFailed = false }
         .onChange(of: includeDiagnostics) { _, _ in pendingReport = nil; reportFailed = false }
         .onChange(of: category) { _, _ in pendingReport = nil; reportFailed = false }
         .onChange(of: controller.privateMode) { _, _ in pendingReport = nil }
@@ -155,12 +172,13 @@ struct FeedbackView: View {
     }
 
     private func submitProblem() {
-        guard canSend else { return }
+        guard category == .bug, canSend else { return }
         let cleanMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
         let reply = contact.trimmingCharacters(in: .whitespacesAndNewlines)
         let events = includeDiagnostics && !controller.privateMode ? diagnostics.recent : []
         let report = pendingReport ?? DiagnosticReport(kind: .manual, events: events,
-            message: cleanMessage.isEmpty ? nil : cleanMessage, email: reply.isEmpty ? nil : reply)
+            message: cleanMessage.isEmpty ? nil : cleanMessage, email: reply.isEmpty ? nil : reply,
+            pasteMissed: pasteMissed)
         pendingReport = report
         sendingReport = true
         reportFailed = false

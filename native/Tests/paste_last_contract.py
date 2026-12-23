@@ -81,6 +81,8 @@ swift += r"""
         await replay()
         precondition(Paster.transfers == Array(repeating:"Final dictation",count:3))
         precondition(c.historyStore.rows == ["Final dictation"] && c.usageCounters.count == 1)
+        precondition(c.discovery.filter { $0 == .pasteDispatched }.count == 2)
+        precondition(!c.discovery.contains(.transcriptionCompleted) && !c.discovery.contains(.pasteUnconfirmed))
         precondition(NSPasteboard.general.text == before)
         c.dismissPending(id)
         await replay()

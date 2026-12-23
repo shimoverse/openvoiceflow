@@ -39,14 +39,14 @@ controller_members = "\n".join(
 fixture = h.fixture.split("@main struct Probe {")[0]
 fixture = fixture.replace("import Foundation", "import Foundation\nimport SwiftUI\nimport Combine", 1)
 fixture = fixture.replace(
-    "struct DictationDestination { let appName: String; let clipboardVersion: Int }",
+    "struct DictationDestination { let appName: String; let clipboardVersion: Int; var bundleID: String? = nil }",
     """struct DictationDestination {
     let appName:String
     let clipboardVersion:Int
     init(appName:String,clipboardVersion:Int=NSPasteboard.general.changeCount) {
         self.appName=appName; self.clipboardVersion=clipboardVersion
     }
-    var bundleID:String? { "synthetic.onboarding" }
+    var bundleID:String? { appName == "Onboarding" ? "app.openvoiceflow" : "synthetic.browser" }
     func captureFocusedFieldAtStart()->Self { self }
 }""",
 )
@@ -222,6 +222,12 @@ enum DT { static var settle:Animation { .default } }
             require(view.step==4 && view.helloDone,"repeated same text must still produce a new recognition signal")
             withExtendedLifetime(subscription) {}
         }
+        let preview=AppController()
+        preview.streamPartials=true
+        Paster.result = .fieldUnverified
+        await preview.probeASR()
+        require(preview.discovery == [.transcriptionCompleted] && !preview.diagnosticEvents.contains(.fieldUnverified),
+                "the built-in speech preview has no paste field and must not generate a false paste error")
         let hidden=AppController()
         hidden.privateMode=true; hidden.settings.backend = .openai; hidden.settings.copyToClipboard=true
         hidden.muse.result="Never use cloud"; hidden.routerConsent=UUID()
@@ -234,6 +240,7 @@ enum DT { static var settle:Animation { .default } }
                 "Private dictation must use local speech without cleanup, retention, sync or replay")
         Paster.result = .pasteUnconfirmed
         await hidden.probeASR()
+        require(hidden.discovery.isEmpty && hidden.diagnosticEvents.isEmpty, "private takes must not record paste or recognition events")
         require(hidden.hud.notices.last?.contains("No private copy saved") == true &&
                 hidden.historyStore.rows.isEmpty && hidden.lifecycle.pending.isEmpty &&
                 hidden.usageCounters.count==0 && hidden.pasteLastID==nil && NSPasteboard.general.text==prior,
@@ -243,6 +250,7 @@ enum DT { static var settle:Animation { .default } }
         routed.routerConsent=UUID(); Paster.delivered=[]
         routed.transcriber.onTranscribe={fatalError("Router success ran local ASR")}
         await routed.probeASR()
+        require(routed.discovery == [.transcriptionCompleted, .pasteDispatched], "count recognition separately from dispatch")
         require(Paster.delivered==["Router final."] && routed.historyStore.rows==["Router final."],"Router final delivered once")
         let live=AppController()
         live.muse.result="Live final."
@@ -266,6 +274,8 @@ enum DT { static var settle:Animation { .default } }
         let copied=AppController(); copied.settings.selectClipboardCopy(true); Paster.result = .fieldUnverified; Paster.delivered=[]
         _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("prior copy",forType:.string)
         await copied.probeASR()
+        require(copied.discovery == [.transcriptionCompleted] && copied.diagnosticEvents.contains(.fieldUnverified),
+                "a copy after a blocked paste must not count as a paste command")
         require(Paster.delivered==[copied.transcriber.text] && NSPasteboard.general.text==copied.transcriber.text &&
                 copied.lastRecognizedText==copied.transcriber.text && copied.lastTranscript==copied.transcriber.text &&
                 copied.lifecycle.pending.first?.completed == true && copied.historyStore.rows==[copied.transcriber.text],
@@ -280,6 +290,7 @@ enum DT { static var settle:Animation { .default } }
             c.transcriber.text=empty
             let subscription=c.$__SIGNAL__.dropFirst().receive(on: DispatchQueue.main).sink { view.onSignalChange($0) }
             await c.probeASR(); await flushViewUpdates()
+            require(c.discovery.isEmpty,"an empty transcription must not count as a speech result")
             require(view.step==3 && !view.helloDone && c.lastRecognizedText==nil,"empty recognition advanced onboarding")
             withExtendedLifetime(subscription) {}
         }

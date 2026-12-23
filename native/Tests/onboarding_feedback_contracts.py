@@ -252,6 +252,75 @@ precondition(skippedFirstTake && helloDone && step == 4, "Skip did not own attri
 
 
 class FeedbackHandoffContracts(unittest.TestCase):
+    def test_missed_paste_requires_explicit_bug_submission_and_respects_diagnostic_choice(self):
+        source = FEEDBACK.read_text()
+        self.assertIn("@State private var pasteMissed = false", source)
+        self.assertIn('Toggle("My dictation didn’t paste", isOn: $pasteMissed)', source)
+        self.assertIn("pendingReport = nil", extract_block(source, ".onChange(of: pasteMissed)"))
+        diagnostics = (FEEDBACK.parent / "DictationDiagnostics.swift").read_text()
+        run_swift(diagnostics + '''
+@MainActor final class Draft {
+    enum Category { case bug, idea }
+    enum Event { case feedbackSent }
+    var controller: Draft { self }
+    var usageCounters: Draft { self }
+    var diagnostics: Draft { self }
+    var category = Category.bug
+    var contact = "", message = ""
+    var pasteMissed = false, includeDiagnostics = true, privateMode = false
+    var submitted = false, sendingReport = false, reportFailed = false
+    var pendingReport: DiagnosticReport?
+    var recent: [DiagnosticEvent] = []
+    var attempts: [DiagnosticReport] = []
+    var accepts = false, receipts = 0
+    func record(_ event: Event) { receipts += 1 }
+    func submit(_ report: DiagnosticReport) async -> Bool {
+        attempts.append(report)
+        return accepts
+    }
+''' + "\n".join(extract_block(source, marker) for marker in (
+            "private var reportLengthValid:", "private var canSend:", "private func submitProblem()")) + '''
+    func sendAndWait() async {
+        submitProblem()
+        for _ in 0..<100 where sendingReport { await Task.yield() }
+        precondition(!sendingReport)
+    }
+    func check() async {
+        precondition(!canSend)
+        pasteMissed = true
+        precondition(canSend && attempts.isEmpty)
+        category = .idea
+        precondition(!canSend)
+        category = .bug
+        message = String(repeating: "x", count: 8001)
+        precondition(!canSend)
+        message = ""
+        recent = [.init(stage: .paste, reason: .dispatched, destination: "chrome", model: "base",
+            backend: "none", engine: "local", durationMs: 250, autoPaste: true,
+            cursorPaste: true, clipboardCopy: false)]
+        includeDiagnostics = false
+        await sendAndWait()
+        precondition(reportFailed && receipts == 0 && attempts.count == 1)
+        let first = attempts[0]
+        precondition(first.kind == .manual && first.pasteMissed == true && first.events.isEmpty)
+        precondition(first.message == nil && first.email == nil)
+        accepts = true
+        await sendAndWait()
+        precondition(submitted && receipts == 1 && attempts == [first, first] && !canSend)
+
+        for isPrivate in [false, true] {
+            let draft = Draft()
+            draft.privateMode = isPrivate
+            draft.recent = recent
+            draft.pasteMissed = true
+            await draft.sendAndWait()
+            precondition(draft.attempts.first?.events == (isPrivate ? [] : recent))
+        }
+    }
+}
+await Draft().check()
+''')
+
     def test_failed_handoff_retains_draft_and_receipt_only_on_acceptance(self):
         source = FEEDBACK.read_text()
         send = extract_block(source, "private func send()")

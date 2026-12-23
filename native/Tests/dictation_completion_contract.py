@@ -33,6 +33,7 @@ methods = "\n".join(
     member(s, optional)
     for s, optional in [
         ("private func deliver(", False),
+        ("private func recordPasteOutcome(", False),
         ("private func pasteDiagnostic(", False),
         ("func copyPending(", False),
         ("func historyCopied(", False),
@@ -78,6 +79,10 @@ __COPY_PROTOCOLS__
     }
 }
 enum DiagnosticStage: String { case capture, transcription, cleanup, paste, history }
+@MainActor final class DictationDiagnostics {
+    static let shared = DictationDiagnostics()
+    var enabled = true
+}
 enum DiagnosticReason: String {
     case ok, disabled, dispatched, superseded, emptyTranscription, transcriptionFailed, transcriptionStillRunning, cloudFallback
     case pasteUnconfirmed, targetChanged, fieldUnverified, unsafeField, accessibilityMissing
@@ -86,7 +91,7 @@ enum DiagnosticReason: String {
 }
 enum PasteFailureDetail: String { case superseded, clipboardChanged, clipboardSnapshotFailed, clipboardWriteFailed, pasteEventFailed }
 enum DeliveryStatus { case copyAvailable, targetChanged, fieldUnverified, unsafeField, accessibilityMissing, pasteDispatched, pasteUnconfirmed }
-struct DictationDestination { let appName: String; let clipboardVersion: Int }
+struct DictationDestination { let appName: String; let clipboardVersion: Int; var bundleID: String? = nil }
 struct FixtureSettings {
     var didOnboard = true
     var autoPaste=true; var copyToClipboard=false; var shareAnalytics=true
@@ -101,7 +106,7 @@ struct FixtureSettings {
     static var queued = false
     static func deliver(_ text:String,to:DictationDestination,isCurrent:()->Bool,
                         keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },
-                        onCopy:(()->Void)?=nil, onWait:(Bool)->Void = { _ in },
+                        onCopy:(()->Void)?=nil, onExtendedWait:()->Void = {}, onWait:(Bool)->Void = { _ in },
                         onFailure:(PasteFailureDetail)->Void = { _ in }) async -> DeliveryStatus {
         if queued { onWait(false) }
         if result == .pasteDispatched || result == .pasteUnconfirmed { onWait(result == .pasteDispatched) }
@@ -127,7 +132,7 @@ final class History {
     func acknowledgeDelivery(_ id:UUID)->String? { missed.removeValue(forKey:id) }
 }
 final class Counters {
-    enum Event { case dictationCompleted, pasteLastRequested }
+    enum Event { case dictationCompleted, pasteLastRequested, pasteDispatched, pasteUnconfirmed, transcriptionCompleted }
     var count=0
     func record(_ event:Event) { count+=1 }
 }
@@ -146,13 +151,16 @@ final class HUD {
     }
 }
 @MainActor final class AppController {
-    func recordDiscovery(_ event: Counters.Event) {}
+    var discovery:[Counters.Event] = []
+    func recordDiscovery(_ event: Counters.Event) { discovery.append(event) }
     struct Take { let id:UUID; let settings:FixtureSettings }
     var take:Take?
     var diagnosticEvents: [DiagnosticReason] = []
     func reportDiagnostic(_ stage: DiagnosticStage, _ reason: DiagnosticReason,
                           take: Take? = nil, duration: Double = 0, engine: String = "unknown",
-                          destination: DictationDestination? = nil) { diagnosticEvents.append(reason) }
+                          destination: DictationDestination? = nil, allowAutomatic: Bool = true) {
+        if allowAutomatic { diagnosticEvents.append(reason) }
+    }
     func transcriptionDiagnostic(_ error: Error) -> DiagnosticReason { .transcriptionFailed }
     var settings=FixtureSettings()
     enum FixtureShortcut { case off, commandShiftV }
@@ -182,6 +190,7 @@ final class HUD {
         require(c.lifecycle.pending.count==1 && c.hud.notices.last!.contains("ready to copy"),"pending text/accurate notice missing")
         require(c.hud.dwells.last! <= 2.5,"copy fallback feedback must clear promptly")
         require(c.diagnosticEvents.contains(.disabled) && c.diagnosticEvents.contains(.ok), "disabled paste and successful History need an accurate manual trace")
+        require(c.discovery.isEmpty, "disabled auto-paste must not count as a command")
         let lost=AppController(); lost.historyStore.saves=false
         _ = await lost.probe()
         require(lost.diagnosticEvents.contains(.historyWriteFailed) && lost.diagnosticEvents.contains(.pasteUnavailable), "failed History and paste need distinct reports")
@@ -234,18 +243,34 @@ final class HUD {
         }
         let unreadID = await unread.probe("Unread dictation")
         Paster.onDelivery=nil
+        require(unread.discovery == [.pasteDispatched, .pasteUnconfirmed] && unread.diagnosticEvents.last == .pasteUnconfirmed,
+                "an unread command needs one dispatch, one unconfirmed outcome and an automatic failure diagnostic")
         require(unread.historyStore.rows==["Unread dictation"] && unread.usageCounters.count==0 &&
                 unread.lastTranscript==nil && unread.pasteLastID==unreadID &&
                 unread.hud.notices.last!.contains("History") && !unread.hud.notices.last!.contains("dispatched"),
                 "unread paste needs recovery without claiming delivery")
         unread.historyCopied(unreadID)
         unread.historyCopied(unreadID)
+        require(unread.discovery == [.pasteDispatched, .pasteUnconfirmed], "Copy cannot backfill paste counts")
         require(unread.usageCounters.count==1 && unread.historyStore.rows.count==1,
                 "recovering an unread paste must count once")
         let nextTake=AppController()
         Paster.onDelivery={ _ = nextTake.lifecycle.begin() }
         _ = await nextTake.probe("Previous final text")
         Paster.onDelivery=nil
+        require(nextTake.discovery == [.pasteDispatched, .pasteUnconfirmed] && nextTake.diagnosticEvents.last == .pasteUnconfirmed,
+                "starting another recording must not hide a previously sent but unread command")
+        let optedOut=AppController()
+        optedOut.settings.shareAnalytics=false
+        DictationDiagnostics.shared.enabled=false
+        Paster.onDelivery={
+            optedOut.settings.shareAnalytics=true
+            DictationDiagnostics.shared.enabled=true
+        }
+        _ = await optedOut.probe()
+        Paster.onDelivery=nil
+        require(optedOut.discovery.isEmpty && !optedOut.diagnosticEvents.contains(.pasteUnconfirmed),
+                "opting in during a paste must not report its earlier command")
         require(nextTake.historyStore.rows==["Previous final text"] && nextTake.usageCounters.count==0 &&
                 nextTake.lifecycle.interrupted.isEmpty && nextTake.hud.notices.isEmpty &&
                 nextTake.lastTranscript==nil && nextTake.pasteLastID==nil,
@@ -319,6 +344,8 @@ final class HUD {
         }
         _ = await pasteOnly.probe()
         Paster.onDelivery=nil
+        require(pasteOnly.discovery == [.pasteDispatched] && pasteOnly.diagnosticEvents.last == .dispatched,
+                "a dispatched paste is a single command, never a claim that text was inserted")
         require(!pasteOnly.settings.copyToClipboard && pasteOnly.settings.autoPaste &&
                 NSPasteboard.general.text=="default protected copy" && pasteOnly.usageCounters.count==1 &&
                 !pasteOnly.hud.notices.last!.contains("copied to clipboard"),

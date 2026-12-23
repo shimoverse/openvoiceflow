@@ -809,10 +809,15 @@ final class AppController: ObservableObject {
             let text = try await transcriber.transcribe(samples, language: speechLanguage(take))
             guard lifecycle.isCurrent(take.id), privateMode, !Task.isCancelled else { return }
             guard !text.isEmpty else { hud.show(.tooShort); return }
+            var showedDispatch = false
             let status = await Paster.deliver(text, to: take.destination, isCurrent: {
                 self.lifecycle.isCurrent(take.id) && self.privateMode && self.settings.autoPaste && !Task.isCancelled
+            }, onExtendedWait: {
+                showedDispatch = true
+                self.hud.show(.result(tail: "Private paste sent"), autoHideAfter: HUDPresentationPolicy.dwell(for: .routineReceipt))
             })
             guard lifecycle.isCurrent(take.id) else { return }
+            if showedDispatch && status == .pasteDispatched { return }
             let notice: String
             switch status {
             case .pasteDispatched: notice = "Private paste sent"
@@ -877,12 +882,13 @@ final class AppController: ObservableObject {
         // paste, even if ordinary dictation is configured to leave a copy.
         let pasteStarted = ProcessInfo.processInfo.systemUptime
         var pasteDetail: PasteFailureDetail?
+        let original = take
+        let reporting = (settings.shareAnalytics, DictationDiagnostics.shared.enabled)
         let status = await Paster.deliver(result.text, to: destination, isCurrent: valid,
                                            onFailure: { pasteDetail = $0 })
-        if valid() {
-            reportDiagnostic(.paste, pasteDiagnostic(status, attempted: true, detail: pasteDetail),
-                             duration: ProcessInfo.processInfo.systemUptime - pasteStarted, destination: destination)
-        }
+        recordPasteOutcome(status, attempted: true, detail: pasteDetail, take: original,
+                           destination: destination, current: valid(), reporting: reporting,
+                           duration: ProcessInfo.processInfo.systemUptime - pasteStarted)
         if status == .pasteDispatched {
             completePending(result.id, updateTranscript: valid())
         }
@@ -944,7 +950,8 @@ final class AppController: ObservableObject {
 
     private func reportDiagnostic(_ stage: DiagnosticStage, _ reason: DiagnosticReason,
                                   take captured: Take? = nil, duration: TimeInterval = 0,
-                                  engine: String = "unknown", destination: DictationDestination? = nil) {
+                                  engine: String = "unknown", destination: DictationDestination? = nil,
+                                  allowAutomatic: Bool = true) {
         guard !privateMode, !settings.settingsLoadFailed, let captured = captured ?? take else { return }
         let target = destination ?? captured.destination
         DictationDiagnostics.shared.record(.init(
@@ -953,7 +960,8 @@ final class AppController: ObservableObject {
             engine: engine, durationMs: DiagnosticEvent.milliseconds(duration),
             autoPaste: captured.settings.autoPaste && settings.autoPaste,
             cursorPaste: DestinationAccess.cursorPasteEnabled(in: .standard),
-            clipboardCopy: captured.settings.copyToClipboard && settings.copyToClipboard), operation: captured.id)
+            clipboardCopy: captured.settings.copyToClipboard && settings.copyToClipboard),
+            operation: captured.id, allowAutomatic: allowAutomatic)
     }
 
     private func transcriptionDiagnostic(_ error: Error) -> DiagnosticReason {
@@ -965,6 +973,23 @@ final class AppController: ObservableObject {
         case LocalSpeechError.language, WhistleError.unsupportedLanguage: return .unsupportedLanguage
         default: return .transcriptionFailed
         }
+    }
+
+    private func recordPasteOutcome(_ status: DeliveryStatus, attempted: Bool, detail: PasteFailureDetail?,
+                                    take: Take?, destination: DictationDestination, current: Bool,
+                                    reporting: (usage: Bool, errors: Bool), duration: Double) {
+        // A new take can start after dispatch but before the previous editor
+        // reads. Attribute a late outcome to the command that actually ran.
+        let sent = status == .pasteDispatched || status == .pasteUnconfirmed
+        guard current || sent else { return }
+        // An opt-in during the clipboard wait can't enable earlier activity.
+        // Both recorders also check the current preferences.
+        if reporting.usage && sent {
+            recordDiscovery(.pasteDispatched)
+            if status == .pasteUnconfirmed { recordDiscovery(.pasteUnconfirmed) }
+        }
+        reportDiagnostic(.paste, pasteDiagnostic(status, attempted: attempted, detail: detail),
+                         take: take, duration: duration, destination: destination, allowAutomatic: reporting.errors)
     }
 
     private func pasteDiagnostic(_ status: DeliveryStatus, attempted: Bool, detail: PasteFailureDetail?) -> DiagnosticReason {
@@ -1218,6 +1243,7 @@ final class AppController: ObservableObject {
                                  engine: capturedRouter != nil ? "openrouter" : "meta")
             }
             reportDiagnostic(.transcription, .ok, take: take, duration: transcriptionDuration, engine: speechEngine)
+            if take.settings.shareAnalytics { recordDiscovery(.transcriptionCompleted) }
             tools.recognized()
             let engine = live == nil ? "On Mac" : (capturedRouter == nil ? "Meta" : "OpenRouter")
             lastRecognizedText = raw // Current ASR result; delivery/completion remains separate.
@@ -1319,17 +1345,24 @@ final class AppController: ObservableObject {
         let copyAllowed = take.settings.copyToClipboard && settings.copyToClipboard
         var copied = false
         var savedWhileWaiting = false
+        var showedDispatch = false
         let canDeliver = {
             currentTake() && (!savedWhileWaiting || self.lifecycle.pending.contains { $0.id == take.id })
         }
         let status: DeliveryStatus
         let pasteStarted = ProcessInfo.processInfo.systemUptime
         let attempted = take.settings.autoPaste && settings.autoPaste
+        let reporting = (take.settings.shareAnalytics && settings.shareAnalytics, DictationDiagnostics.shared.enabled)
         var pasteDetail: PasteFailureDetail?
         if attempted {
             status = await Paster.deliver(text, to: destination, isCurrent: { canDeliver() && self.settings.autoPaste },
                 keepOnClipboard: copyAllowed, shouldKeep: { self.settings.copyToClipboard },
-                onCopy: { copied = true }, onWait: { delivered in
+                onCopy: { copied = true }, onExtendedWait: {
+                    guard !onboarding, currentTake() else { return }
+                    showedDispatch = true
+                    self.hud.show(.result(tail: "\(label) — paste dispatched"),
+                                  autoHideAfter: HUDPresentationPolicy.dwell(for: .routineReceipt))
+                }, onWait: { delivered in
                     guard !onboarding, !savedWhileWaiting, currentTake() else { return }
                     // The final text is ready. Save it once, after sending ⌘V
                     // or while queued behind another paste, never before a ready paste.
@@ -1368,6 +1401,14 @@ final class AppController: ObservableObject {
         }
         let current = currentTake()
         let pasteDuration = ProcessInfo.processInfo.systemUptime - pasteStarted
+        defer {
+            // The built-in onboarding preview intentionally has no input field.
+            let preview = onboarding && destination.bundleID == "app.openvoiceflow"
+            if !preview || (status != .fieldUnverified && status != .unsafeField) {
+                recordPasteOutcome(status, attempted: attempted, detail: pasteDetail, take: take,
+                                   destination: destination, current: current, reporting: reporting, duration: pasteDuration)
+            }
+        }
         let delivered = status == .pasteDispatched || copied
         if savedWhileWaiting {
             guard let result = lifecycle.finishDelivery(take.id, notice: notice) else {
@@ -1388,11 +1429,10 @@ final class AppController: ObservableObject {
             completePending(take.id, updateTranscript: current, delivered: delivered)
         }
         guard current else { return }
-        reportDiagnostic(.paste, pasteDiagnostic(status, attempted: attempted, detail: pasteDetail),
-                         take: take, duration: pasteDuration)
         producedRaw = nil
         lastError = nil
         partialTranscript = nil
+        if showedDispatch && status == .pasteDispatched && !copied { return }
         let dwell = HUDPresentationPolicy.dwell(for: status == .pasteDispatched || copied ? .routineReceipt : .copyRequired)
         hud.show(.result(tail: onboarding && !delivered ? "Speech recognized" : notice), autoHideAfter: dwell)
     }

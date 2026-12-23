@@ -32,6 +32,19 @@ def run_swift(source):
             raise AssertionError(result.stdout + result.stderr)
 
 
+class OnboardingPrivacyContracts(unittest.TestCase):
+    def test_google_analytics_choice_lives_only_in_privacy_settings(self):
+        onboarding = ONBOARDING.read_text()
+        self.assertNotIn("Google Analytics", onboarding)
+        self.assertNotIn("googleAnalyticsPreference", onboarding)
+        dashboard = (ONBOARDING.parent / "DashboardView.swift").read_text()
+        privacy = extract_block(dashboard, "private var privacySettings:")
+        choice = extract_block(privacy, "if ProductUsageReporter.available && controller.settings.shareAnalytics")
+        self.assertIn('Picker("Google Analytics"', choice)
+        self.assertIn("controller.settings.googleAnalyticsPreference", choice)
+        self.assertIn("controller.setGoogleAnalyticsPreference($0)", choice)
+
+
 class OnboardingModelContracts(unittest.TestCase):
     def test_engine_symbols_render_and_comparison_uses_the_live_preview_capability(self):
         sources = ONBOARDING.parent

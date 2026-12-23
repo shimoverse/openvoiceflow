@@ -132,18 +132,6 @@ struct OnboardingView: View {
             if step > 0 && step < 4 {
                 Button("‹ Back") { step -= 1 }
                     .buttonStyle(.plain).foregroundStyle(p.ink2)
-            } else if step == 0 && ProductUsageReporter.available && controller.settings.shareAnalytics {
-                VStack(alignment: .leading, spacing: 3) {
-                    Picker("Google Analytics", selection: Binding(
-                        get: { controller.settings.googleAnalyticsPreference },
-                        set: { controller.setGoogleAnalyticsPreference($0) })) {
-                        ForEach(Settings.GoogleAnalyticsPreference.allCases, id: \.self) { choice in
-                            Text(choice.title).tag(choice)
-                        }
-                    }.fixedSize()
-                    Text("Optional usage statistics. Audio and text stay private.")
-                        .font(.caption2).foregroundStyle(p.ink3)
-                }
             } else {
                 Text("Takes about a minute.")
                     .font(.system(size: 12.5)).foregroundStyle(p.ink3)

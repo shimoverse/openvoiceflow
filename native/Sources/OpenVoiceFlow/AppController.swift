@@ -1389,9 +1389,10 @@ final class AppController: ObservableObject {
         switch status {
         case .pasteDispatched:
             notice = copied ? "\(label) — paste dispatched · copied to clipboard"
-                : copyAllowed ? "\(label) — paste dispatched" : "\(label) — text inserted"
+                : copyAllowed ? "\(label) — paste dispatched" : "Text inserted · \(label)"
         case .pasteUnconfirmed:
-            notice = "Check the editor. If missing, copy from History."
+            notice = copied ? "Check the editor. If missing, press ⌘V."
+                            : "Check the editor. If missing, copy from History."
         case .copyAvailable:
             notice = copied ? "Dictation copied to clipboard. Paste with ⌘V." : "Dictation ready to copy in History."
         case .targetChanged:

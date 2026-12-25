@@ -73,7 +73,7 @@ Open **Settings → Paste & Clipboard → Paste into**. The choice applies acros
 
 Updates keep your choice. **Paste at cursor** On becomes **Current field** and Off becomes **Original field only**. Since 0.8.5, new installs and upgrades with no saved choice use **Current field**.
 
-If you see **Check paste** in History, check the editor first. If the text is missing, use **History → Copy**. Finished non-private dictations appear once in local History even if paste and copy fail. Private dictations have no saved copy.
+If you see **Ready to copy** in History, check the editor first. If the text is missing, use **History → Copy**. Finished non-private dictations appear once in local History even if paste and copy fail. Private dictations have no saved copy.
 
 **Paste last dictation** is an optional shortcut under **Settings → Paste & Clipboard**. Choose ⌘⇧V, ⌃⌥V or Off (default). Click a field in any app and press the shortcut to send your latest result again without repeating transcription or adding a History entry. The shortcut works even when **Paste automatically** is off. It uses your **Paste into** choice for the newly selected field. While listening, OpenVoiceFlow takes over the chosen shortcut, which may replace Paste Without Formatting. Ordinary ⌘V stays available.
 

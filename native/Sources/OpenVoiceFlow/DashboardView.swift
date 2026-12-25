@@ -2694,7 +2694,7 @@ private struct HistoryRow: View {
                 .lineLimit(1).truncationMode(.tail)
             Spacer()
             if entry.awaitingDelivery == true && !isCopied {
-                Label("Check paste", systemImage: "questionmark.circle")
+                Label("Ready to copy", systemImage: "doc.badge.clock")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(ink)
                     .fixedSize()

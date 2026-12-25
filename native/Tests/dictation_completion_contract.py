@@ -260,6 +260,20 @@ final class HUD {
         require(unread.discovery == [.pasteDispatched, .pasteUnconfirmed], "Copy cannot backfill paste counts")
         require(unread.usageCounters.count==1 && unread.historyStore.rows.count==1,
                 "recovering an unread paste must count once")
+        let retained = AppController()
+        retained.settings.selectClipboardCopy(true)
+        _ = await retained.probe("Retained copy")
+        require(retained.hud.recoveryHints.last?.contains("⌘V") == true &&
+                NSPasteboard.general.text == "Retained copy" && retained.historyStore.rows == ["Retained copy"],
+                "an unconfirmed paste with a retained copy should offer manual paste")
+        let replaced = AppController()
+        replaced.settings.selectClipboardCopy(true)
+        Paster.onDelivery = { NSPasteboard.general.text = "newer copy"; NSPasteboard.general.changeCount += 1 }
+        _ = await replaced.probe("Unconfirmed")
+        Paster.onDelivery = nil
+        require(replaced.hud.recoveryHints.last?.contains("History") == true &&
+                NSPasteboard.general.text == "newer copy" && replaced.usageCounters.count == 0,
+                "an unconfirmed paste must not recommend pasting an unrelated copy")
         let nextTake=AppController()
         Paster.onDelivery={ _ = nextTake.lifecycle.begin() }
         _ = await nextTake.probe("Previous final text")

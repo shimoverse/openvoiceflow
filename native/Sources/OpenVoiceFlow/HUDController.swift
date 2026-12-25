@@ -640,6 +640,7 @@ private struct HUDView: View {
                 Text("Polishing").font(.system(size: 12)).foregroundStyle(sideInk)
             case .result(let tail), .recovery(let tail):
                 Text(tail)
+                    .layoutPriority(1)
                     .font(.system(size: 12.5))
                     .foregroundStyle(dark ? DT.hudMsgDark : DT.hudMsgLight)
                     .lineLimit(1)

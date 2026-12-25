@@ -20,6 +20,8 @@ Under **Settings → Paste & Clipboard**, check **Paste automatically** and **Pa
 - **Current field** is the default with no saved preference. Stay in the same app and keep the cursor where you want the text. Moving focus can redirect the paste to another window. With clipboard copying on, this can include a password field.
 - **Original field only** requires the same verified editable field and skips protected or unrecognized editors. Updates translate the old Paste at cursor switch to Current field for On or Original field only for Off.
 
+In **ChatGPT for Mac**, keep the same composer focused from the start of recording until the text appears. Both settings protect against switching drafts. If you see **Ready to copy** in History, check the composer before copying so you don’t insert the same text twice. With Copy off, multiline text, control characters and text too large for one input event require **History → Copy**. Private dictation has no recovery copy.
+
 With **Copy finished dictation to clipboard** off, OpenVoiceFlow leaves the clipboard untouched. Some editors can’t accept direct paste. Check the field, then use **History → Copy** for a missed non-private dictation.
 
 With Copy on, ordinary dictation can leave a clipboard copy. Private dictation and **Paste last dictation** can use it temporarily. Clipboard managers can keep a copy.

@@ -62,9 +62,9 @@ struct FixtureSettings {
 """,
 )
 fixture = fixture.replace(
-    "enum HUDState { case result(tail:String) }",
+    "enum HUDState { case result(tail:String), recovery(String) }",
     """enum HUDError { case timeout }
-enum HUDState { case result(tail:String), tooShort, cleaning, error(HUDError) }""",
+enum HUDState { case result(tail:String), recovery(String), tooShort, cleaning, error(HUDError) }""",
 )
 fixture = fixture.replace(
     "    var notices:[String]=[]", "    var notices:[String]=[]\n    func setModeLabel(_ text:String) {}"

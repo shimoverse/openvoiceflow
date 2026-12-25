@@ -28,7 +28,7 @@ struct DestinationFocus {
     }
 }
 
-/// Injectable OS boundary. Only verified-field mode needs AX field lookups.
+/// Injectable boundary for app identity, permissions and field metadata.
 struct DestinationAccess {
     let frontmost: () -> DestinationApplication?
     let focused: (pid_t) -> DestinationFocus?
@@ -138,9 +138,9 @@ struct DictationDestination {
     }
     func captureFocusedFieldAtStart(using access: DestinationAccess = .live) -> Self {
         guard release == .unchecked, focus == nil else { return self }
-        // Keep field verification inside OpenVoiceFlow, including onboarding.
-        // External apps handle Paste without any field queries or retry sleeps.
-        if access.pasteAtCursor(), bundleID != "app.openvoiceflow" {
+        // ChatGPT receives process-directed input. Bind the original editor even
+        // in Current field mode so moving to another draft cannot redirect it.
+        if access.pasteAtCursor(), bundleID != "app.openvoiceflow", !isCodex {
             if let failure = cursorFailure(using: access) {
                 return replacing(focus: nil, release: .failed(failure))
             }
@@ -175,13 +175,13 @@ struct DictationDestination {
         if release == .cursorReleased { return inspect(using: access, matching: nil) }
         return (focus, nil)
     }
-    func deliveryFailure(using access: DestinationAccess = .live) -> DestinationFailure? {
+    func deliveryFailure(using access: DestinationAccess = .live, retry: Bool = true) -> DestinationFailure? {
         if release == .cursorReleased { return cursorFailure(using: access) }
         guard access.trusted() else { return .accessibilityMissing }
         if case .failed(let failure) = release { return failure }
         if release == .cursorStarted { return .targetChanged }
         guard release == .matched, let focus else { return .fieldUnverified }
-        return inspect(using: access, matching: focus).1
+        return inspect(using: access, matching: focus, retry: retry).1
     }
     /// Called at start, release, and both sides of the temporary clipboard
     /// write. Never promote an ordinary take or retry to cursor mode later.
@@ -190,7 +190,8 @@ struct DictationDestination {
         guard access.pasteAtCursor(), matchesApplication(using: access) else { return .targetChanged }
         return nil
     }
-    private func inspect(using access: DestinationAccess, matching expected: DestinationFocus?) -> (DestinationFocus?, DestinationFailure?) {
+    private func inspect(using access: DestinationAccess, matching expected: DestinationFocus?,
+                         retry: Bool = true) -> (DestinationFocus?, DestinationFailure?) {
         guard access.trusted() else { return (nil, .accessibilityMissing) }
         guard matchesApplication(using: access) else { return (nil, .targetChanged) }
         // Allow one extra Codex lookup only for a previously verified field.
@@ -198,8 +199,10 @@ struct DictationDestination {
         // but still check the original field before giving up.
         let finalRetry = ProcessInfo.processInfo.systemUptime + 0.08
         var current = access.focused(processID)
-        let retries = isCodex && expected != nil ? 2 : 1
-        for attempt in 0..<retries {
+        // Don't wait for a different field to appear before recording in
+        // ChatGPT. Only a previously bound editor may recover a transient loss.
+        let retries = isCodex ? (expected == nil ? 0 : 2) : 1
+        for attempt in 0..<(retry ? retries : 0) {
             guard current == nil else { break }
             guard access.trusted() else { return (nil, .accessibilityMissing) }
             guard matchesApplication(using: access) else { return (nil, .targetChanged) }

@@ -190,7 +190,7 @@ final class AppController: ObservableObject {
     func copyPending(_ item: DictationLifecycle.Pending, clipboard: DictationPasteboard? = nil) {
         guard let stored = lifecycle.pending.first(where: { $0.id == item.id }) else { return }
         guard Paster.copy(stored.text, clipboard: clipboard) else {
-            hud.show(.result(tail: "Copy unavailable — result retained"),
+            hud.show(.recovery("Copy unavailable — result retained"),
                      autoHideAfter: HUDPresentationPolicy.dwell(for: .copyRequired))
             return
         }
@@ -830,10 +830,10 @@ final class AppController: ObservableObject {
             case .pasteUnconfirmed: notice = "Check the editor. No private copy saved."
             default: notice = "Private paste unavailable. Nothing saved."
             }
-            hud.show(.result(tail: notice), autoHideAfter: 2)
+            hud.show(status == .pasteDispatched ? .result(tail: notice) : .recovery(notice), autoHideAfter: 2)
         } catch {
             guard lifecycle.isCurrent(take.id) else { return }
-            hud.show(.result(tail: "Local dictation failed. Nothing saved."), autoHideAfter: 2)
+            hud.show(.recovery("Local dictation failed. Nothing saved."), autoHideAfter: 2)
         }
     }
 
@@ -860,7 +860,7 @@ final class AppController: ObservableObject {
         guard isListening, !privateMode, !streamPartials, !isWorking, !isRecording, !replaying else { return }
         guard let id = pasteLastID, lifecycle.isCurrent(id),
               let result = lifecycle.pending.first(where: { $0.id == id }) else {
-            hud.show(.result(tail: "No recent dictation. Dictate first or open History."),
+            hud.show(.recovery("No recent dictation. Dictate first or open History."),
                      autoHideAfter: HUDPresentationPolicy.dwell(for: .copyRequired))
             return
         }
@@ -902,13 +902,13 @@ final class AppController: ObservableObject {
         let notice: String
         switch status {
         case .pasteDispatched: notice = "Last dictation sent"
-        case .pasteUnconfirmed: notice = "Check the editor. Copy from History if missing."
+        case .pasteUnconfirmed: notice = "Check the editor. If missing, copy from History."
         case .accessibilityMissing: notice = "Allow Accessibility to paste"
         case .targetChanged: notice = "Focus changed. Try the shortcut again."
         case .fieldUnverified, .unsafeField: notice = "Select an editable field or open History."
         case .copyAvailable: notice = "Paste unavailable. Try again or open History."
         }
-        hud.show(.result(tail: notice), autoHideAfter: HUDPresentationPolicy.dwell(
+        hud.show(status == .pasteDispatched ? .result(tail: notice) : .recovery(notice), autoHideAfter: HUDPresentationPolicy.dwell(
             for: status == .pasteDispatched ? .routineReceipt : .copyRequired))
     }
 
@@ -1058,7 +1058,7 @@ final class AppController: ObservableObject {
     private func canBegin(_ capture: DictationCapture?) -> Bool {
         guard (capture?.privateMode ?? privateMode) == privateMode else { return false }
         if privateMode && !settings.autoPaste {
-            hud.show(.result(tail:"Private dictation needs Paste automatically."), autoHideAfter:2)
+            hud.show(.recovery("Private dictation needs Paste automatically."), autoHideAfter:2)
             return false
         }
         return true
@@ -1100,7 +1100,7 @@ final class AppController: ObservableObject {
         let snapshot = configuration?.settings ?? settings
         let mode = configuration?.mode ?? RewriteRouting.resolve(bundleID: destination.bundleID, settings: snapshot)
         let style = configuration?.style ?? snapshot.style
-        // The default path checks the app without waiting on its editor before audio.start().
+        // Bind the editor for destinations that require the original field.
         let startDestination = destination.captureFocusedFieldAtStart()
         take = Take(id: id, destination: startDestination, settings: snapshot, mode: mode, style: style,
             context: profileStore.promptFragment + dictionaryStore.promptFragment + snippetHints())
@@ -1371,8 +1371,8 @@ final class AppController: ObservableObject {
                                   autoHideAfter: HUDPresentationPolicy.dwell(for: .routineReceipt))
                 }, onWait: { delivered in
                     guard !onboarding, !savedWhileWaiting, currentTake() else { return }
-                    // The final text is ready. Save it once, after sending ⌘V
-                    // or while queued behind another paste, never before a ready paste.
+                    // Save once after dispatch or while queued, including when
+                    // the editor has not yet acknowledged direct input.
                     savedWhileWaiting = true
                     self.producedRaw = nil
                     self.lifecycle.recover(text, operation: take.id, notice: label,
@@ -1388,9 +1388,11 @@ final class AppController: ObservableObject {
         let notice: String
         switch status {
         case .pasteDispatched:
-            notice = copied ? "\(label) — paste dispatched · copied to clipboard" : "\(label) — paste dispatched"
+            notice = copied ? "\(label) — paste dispatched · copied to clipboard"
+                : copyAllowed ? "\(label) — paste dispatched" : "Text inserted · \(label)"
         case .pasteUnconfirmed:
-            notice = "Check the editor. Copy from History if missing."
+            notice = copied ? "Check the editor. If missing, press ⌘V."
+                            : "Check the editor. If missing, copy from History."
         case .copyAvailable:
             notice = copied ? "Dictation copied to clipboard. Paste with ⌘V." : "Dictation ready to copy in History."
         case .targetChanged:
@@ -1440,8 +1442,12 @@ final class AppController: ObservableObject {
         lastError = nil
         partialTranscript = nil
         if showedDispatch && status == .pasteDispatched && !copied { return }
-        let dwell = HUDPresentationPolicy.dwell(for: status == .pasteDispatched || copied ? .routineReceipt : .copyRequired)
-        hud.show(.result(tail: onboarding && !delivered ? "Speech recognized" : notice), autoHideAfter: dwell)
+        if !onboarding && attempted && status != .pasteDispatched {
+            hud.show(.recovery(notice), autoHideAfter: HUDPresentationPolicy.dwell(for: .copyRequired))
+        } else {
+            hud.show(.result(tail: onboarding && !delivered ? "Speech recognized" : notice),
+                     autoHideAfter: HUDPresentationPolicy.dwell(for: delivered ? .routineReceipt : .copyRequired))
+        }
     }
 
     func historyCopied(_ id: UUID) {

@@ -142,13 +142,15 @@ final class Counters {
     var calls=0
     func syncIfDue(controller:AppController) { calls+=1 }
 }
-enum HUDState { case result(tail:String) }
+enum HUDState { case result(tail:String), recovery(String) }
 final class HUD {
+    var recoveryHints:[String]=[]
     var notices:[String]=[]
     var dwells:[Double]=[]
     var hidden=false
     func hide() { hidden=true }
     func show(_ state:HUDState,autoHideAfter:Double = 6) {
+        if case let .recovery(hint)=state { recoveryHints.append(hint); notices.append(hint); dwells.append(autoHideAfter) }
         if case let .result(tail)=state { notices.append(tail); dwells.append(autoHideAfter) }
     }
 }
@@ -251,11 +253,27 @@ final class HUD {
                 unread.lastTranscript==nil && unread.pasteLastID==unreadID &&
                 unread.hud.notices.last!.contains("History") && !unread.hud.notices.last!.contains("dispatched"),
                 "unread paste needs recovery without claiming delivery")
+        require(unread.hud.recoveryHints == unread.hud.notices && unread.hud.dwells.last == HUDPresentationPolicy.dwell(for: .copyRequired),
+                "uncertain insertion must show a recovery hint instead of a success checkmark")
         unread.historyCopied(unreadID)
         unread.historyCopied(unreadID)
         require(unread.discovery == [.pasteDispatched, .pasteUnconfirmed], "Copy cannot backfill paste counts")
         require(unread.usageCounters.count==1 && unread.historyStore.rows.count==1,
                 "recovering an unread paste must count once")
+        let retained = AppController()
+        retained.settings.selectClipboardCopy(true)
+        _ = await retained.probe("Retained copy")
+        require(retained.hud.recoveryHints.last?.contains("⌘V") == true &&
+                NSPasteboard.general.text == "Retained copy" && retained.historyStore.rows == ["Retained copy"],
+                "an unconfirmed paste with a retained copy should offer manual paste")
+        let replaced = AppController()
+        replaced.settings.selectClipboardCopy(true)
+        Paster.onDelivery = { NSPasteboard.general.text = "newer copy"; NSPasteboard.general.changeCount += 1 }
+        _ = await replaced.probe("Unconfirmed")
+        Paster.onDelivery = nil
+        require(replaced.hud.recoveryHints.last?.contains("History") == true &&
+                NSPasteboard.general.text == "newer copy" && replaced.usageCounters.count == 0,
+                "an unconfirmed paste must not recommend pasting an unrelated copy")
         let nextTake=AppController()
         Paster.onDelivery={ _ = nextTake.lifecycle.begin() }
         _ = await nextTake.probe("Previous final text")
@@ -347,6 +365,8 @@ final class HUD {
         }
         _ = await pasteOnly.probe()
         Paster.onDelivery=nil
+        require(pasteOnly.hud.recoveryHints.isEmpty && pasteOnly.hud.dwells.last == HUDPresentationPolicy.dwell(for: .routineReceipt),
+                "successful direct insertion should stay fast")
         require(pasteOnly.discovery == [.pasteDispatched] && pasteOnly.diagnosticEvents.last == .dispatched,
                 "a dispatched paste is a single command, never a claim that text was inserted")
         require(!pasteOnly.settings.copyToClipboard && pasteOnly.settings.autoPaste &&

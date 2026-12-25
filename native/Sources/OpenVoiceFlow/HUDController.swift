@@ -24,6 +24,8 @@ final class HUDController {
         /// Result notice or transcription tail. Neither a sent paste command
         /// nor its preview proves that the destination inserted text.
         case result(tail: String)
+        /// A click-through recovery hint, never a success checkmark.
+        case recovery(String)
         /// Released too soon / nothing heard — a gentle nudge, not an error.
         case tooShort
         case error(HUDError)
@@ -94,6 +96,7 @@ final class HUDController {
             switch state {
             case .error: return seconds ?? HUDPresentationPolicy.dwell(for: .actionableError)
             case .tooShort: return seconds ?? HUDPresentationPolicy.dwell(for: .shortNudge)
+            case .recovery: return seconds ?? HUDPresentationPolicy.dwell(for: .copyRequired)
             case .result: return seconds ?? HUDPresentationPolicy.dwell(for: .routineReceipt)
             default: return seconds
             }
@@ -187,6 +190,7 @@ final class HUDController {
         switch state {
         case .recording: return .recording
         case .result: return .routineReceipt
+        case .recovery: return .copyRequired
         case .tooShort: return .shortNudge
         case .error: return .actionableError
         case .hidden, .transcribing, .cleaning: return .processing
@@ -416,7 +420,7 @@ final class HUDModel: ObservableObject {
         case .transcribing: return .coil
         case .cleaning: return .flat
         case .result: return .tick
-        case .error: return .broken
+        case .error, .recovery: return .broken
         case .tooShort, .hidden: return .flat
         }
     }
@@ -447,7 +451,7 @@ private struct HUDView: View {
     /// Per-state widths: the capsule is only as wide as its content needs.
     private var stateWidth: CGFloat {
         switch model.state {
-        case .result: return HUDPresentationPolicy.width(for: .routineReceipt)
+        case .result, .recovery: return HUDPresentationPolicy.width(for: .routineReceipt)
         case .recording: return HUDPresentationPolicy.width(for: .recording)
         case .tooShort: return HUDPresentationPolicy.width(for: .shortNudge)
         case .error: return HUDPresentationPolicy.width(for: .actionableError)
@@ -524,11 +528,14 @@ private struct HUDView: View {
     /// is tracking a live signal), 20 fps while the coil and shimmer run (they
     /// read identically), and nothing at all when hidden.
     @ViewBuilder private var waveform: some View {
-        if reduceMotion {
+        if case .recovery = model.state {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(DT.warnAmber)
+        } else if reduceMotion {
             reducedMotionIndicator
         } else {
             switch model.state {
-            case .hidden:
+            case .hidden, .recovery:
                 EmptyView()
             case .recording, .result:
                 TimelineView(.animation) { context in canvas(context.date) }
@@ -631,8 +638,9 @@ private struct HUDView: View {
                 Text("Transcribing").font(.system(size: 12)).foregroundStyle(sideInk)
             case .cleaning:
                 Text("Polishing").font(.system(size: 12)).foregroundStyle(sideInk)
-            case .result(let tail):
+            case .result(let tail), .recovery(let tail):
                 Text(tail)
+                    .layoutPriority(1)
                     .font(.system(size: 12.5))
                     .foregroundStyle(dark ? DT.hudMsgDark : DT.hudMsgLight)
                     .lineLimit(1)
@@ -792,7 +800,7 @@ private struct HUDView: View {
         case .transcribing: return "Transcribing."
         case .cleaning: return "Cleaning up."
         // Announce what landed, not how much of it: the tail is the useful part.
-        case .result(let tail): return tail
+        case .result(let tail), .recovery(let tail): return tail
         case .tooShort: return "Too short — hold a moment longer."
         case .error(let err):
             switch err {

@@ -31,6 +31,21 @@ enum PasteFailureDetail: String {
             await withCheckedContinuation { waiters.append($0) }
         }
     }
+
+    private func finish() {
+        busy = false
+        let ready = waiters
+        waiters.removeAll()
+        for waiter in ready { waiter.resume() }
+    }
+
+    func direct(_ insert: () async -> DeliveryStatus) async -> DeliveryStatus {
+        guard !busy else { return .copyAvailable }
+        busy = true
+        defer { finish() }
+        return await insert()
+    }
+
     func deliver(expectedClipboard: Int, current: () -> Bool, targetStatus: () -> DeliveryStatus?,
                  clipboardVersion: () -> Int, prepare: () -> Int?, dispatch: () -> Bool,
                  restore: () -> Void, wait: () async -> Void,
@@ -41,12 +56,7 @@ enum PasteFailureDetail: String {
         if let failure = targetStatus() { return failure }
         guard clipboardVersion() == expectedClipboard else { onFailure(.clipboardChanged); return .copyAvailable }
         busy = true
-        defer {
-            busy = false
-            let ready = waiters
-            waiters.removeAll()
-            for waiter in ready { waiter.resume() }
-        }
+        defer { finish() }
         guard let ownership = prepare() else { return .copyAvailable }
         let failure = targetStatus()
         guard failure == nil, current(), clipboardVersion() == ownership else {
@@ -176,6 +186,8 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
 @MainActor enum Paster {
     private static let delivery = SafeDelivery()
     private static let temporaryClipboard = SystemDictationPasteboard()
+    private static let observationWindow = Duration.milliseconds(250)
+    private static let observationStep = Duration.milliseconds(16)
 
     static func waitForPendingPaste() async {
         await delivery.waitForIdle()
@@ -205,22 +217,49 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                         onExtendedWait: () -> Void = {},
                         onWait: (_ countAsDelivered: Bool) -> Void = { _ in },
                         onFailure: (PasteFailureDetail) -> Void = { _ in },
+                        postTextEvent: (CGEvent, pid_t) -> Void = { $0.postToPid($1) },
                         sendCommandV: (() -> Bool)? = nil,
                         wait: (() async -> Void)? = nil) async -> DeliveryStatus {
-        if !allowClipboard() { return insert(text, into: target, access: access, isCurrent: isCurrent) }
-        let clipboard = clipboard ?? temporaryClipboard
-        // A completed result may be superseded while the previous paste owns
-        // the clipboard. Give History a chance to save it before suspending.
+        let mayUseClipboard = allowClipboard()
+        // A completed result may be superseded while the previous editor
+        // acknowledges its input. Preserve the final text before suspending.
         if delivery.busy && isCurrent() { onWait(false) }
         await delivery.waitForIdle()
-        if !allowClipboard() { return insert(text, into: target, access: access, isCurrent: isCurrent) }
+        if !mayUseClipboard || !allowClipboard() {
+            return await delivery.direct {
+                await insert(text, into: target, access: access, isCurrent: isCurrent,
+                             postTextEvent: postTextEvent, onWait: onWait)
+            }
+        }
+        let clipboard = clipboard ?? temporaryClipboard
         func canWrite() -> Bool { isCurrent() && allowClipboard() }
         let expected = clipboard.expectedVersion(for: target.clipboardVersion)
         var saved: [[NSPasteboard.PasteboardType: Data]] = []
         var didProvideText: (() -> Bool)?
         var writtenVersion: Int?
+        var pasteStart: (field: AXUIElement, selection: NSRange)?
+        var inserted = false
+        func checkPaste() {
+            guard !inserted, let pasteStart, target.deliveryFailure(using: access, retry: false) == nil else { return }
+            inserted = confirmed(text, in: pasteStart.field, at: pasteStart.selection.location)
+        }
         let status = await delivery.deliver(expectedClipboard: expected, current: { canWrite() },
-            targetStatus: { target.deliveryFailure(using: access).map(DeliveryStatus.init) }, clipboardVersion: { clipboard.changeCount },
+            targetStatus: {
+                if !target.isCodex { return target.deliveryFailure(using: access).map(DeliveryStatus.init) }
+                if let pasteStart {
+                    // A final focus retry could outlive the selection we just checked.
+                    guard selectedRange(pasteStart.field) == pasteStart.selection else { return .targetChanged }
+                    return target.deliveryFailure(using: access, retry: false).map(DeliveryStatus.init)
+                }
+                // Capture before even a lazy clipboard snapshot. Without a
+                // selection we cannot detect a draft selected during preparation.
+                let (focus, failure) = target.directInsertionFocus(using: access)
+                guard let focus, let range = selectedRange(focus.field) else {
+                    return .init(failure ?? .fieldUnverified)
+                }
+                pasteStart = (focus.field, range)
+                return nil
+            }, clipboardVersion: { clipboard.changeCount },
             prepare: {
                 guard let snapshot = clipboard.snapshot() else { onFailure(.clipboardSnapshotFailed); return nil }
                 saved = snapshot
@@ -239,34 +278,45 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                 }
                 return write.ownership
             }, dispatch: {
-                (sendCommandV ?? postCommandV)()
+                sendCommandV?() ?? postCommandV(to: target.isCodex ? target.processID : nil)
             }, restore: { clipboard.restore(saved) },
             wait: {
                 // Always send first. History work overlaps the clipboard hold
                 // and a promised paste stays pending until a read is observed.
                 let sentAt = ContinuousClock.now
                 let extended = !keepOnClipboard || target.isCodex
-                if !keepOnClipboard { onExtendedWait() }
-                onWait(didProvideText == nil)
-                if let wait { await wait() }
-                else {
+                if !keepOnClipboard && !target.isCodex { onExtendedWait() }
+                onWait(!target.isCodex && didProvideText == nil)
+                if let wait {
+                    await wait()
+                    checkPaste()
+                } else {
                     // Do not shorten the hold on cancellation or the first
                     // read. A clipboard manager can beat the actual editor.
                     await Task { @MainActor in
                         let deadline = sentAt.advanced(by: extended ? .seconds(2) : .milliseconds(250))
-                        while ContinuousClock.now < deadline && clipboard.changeCount == writtenVersion && allowClipboard() {
-                            let next = ContinuousClock.now.advanced(by: .milliseconds(250))
+                        while true {
+                            checkPaste()
+                            guard ContinuousClock.now < deadline, clipboard.changeCount == writtenVersion, allowClipboard() else { break }
+                            // Observe the edit before continued typing moves the
+                            // caret. Never send again or shorten the clipboard hold.
+                            let now = ContinuousClock.now
+                            let observing = pasteStart != nil && !inserted && now < sentAt.advanced(by: observationWindow)
+                            let next = now.advanced(by: observing ? observationStep : .milliseconds(250))
                             try? await Task.sleep(until: min(next, deadline), clock: .continuous)
                         }
                     }.value
                 }
             }, keepOnClipboard: keepOnClipboard, shouldKeep: shouldKeep, onCopy: onCopy, onFailure: onFailure)
-        if status == .pasteDispatched, didProvideText?() == false { return .pasteUnconfirmed }
+        guard status == .pasteDispatched else { return status }
+        if didProvideText?() == false { return .pasteUnconfirmed }
+        if target.isCodex && !inserted { return .pasteUnconfirmed }
         return status
     }
 
     private static func insert(_ text: String, into target: DictationDestination, access: DestinationAccess,
-                               isCurrent: () -> Bool) -> DeliveryStatus {
+                               isCurrent: () -> Bool, postTextEvent: (CGEvent, pid_t) -> Void,
+                               onWait: (Bool) -> Void) async -> DeliveryStatus {
         guard isCurrent() else { return .copyAvailable }
         let (focus, failure) = target.directInsertionFocus(using: access)
         guard let focus else { return .init(failure ?? .fieldUnverified) }
@@ -276,25 +326,75 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
               writable.boolValue, let selection = selectedRange(field) else {
             return .fieldUnverified
         }
-        let length = text.utf16.count
-        let (end, overflow) = selection.location.addingReportingOverflow(length)
-        guard !overflow else { return .fieldUnverified }
+        guard selection.location <= Int.max - text.utf16.count else { return .fieldUnverified }
+        // ChatGPT for Mac advertises writable AXSelectedText and returns
+        // success while leaving the composer empty. Choose one input method
+        // BEFORE writing. Retrying an ambiguous write can duplicate text.
+        let usesTextEvent = target.isCodex && focus.role == "AXTextArea"
+        let events = usesTextEvent ? textEvents(text) : nil
+        if usesTextEvent && events == nil { return .fieldUnverified }
+
         let (current, currentFailure) = target.directInsertionFocus(using: access)
-        guard let current, current.sameIdentity(as: focus), selectedRange(field) == selection, isCurrent() else {
-            return .init(currentFailure ?? .targetChanged)
+        guard let current, current.sameIdentity(as: focus) else { return .init(currentFailure ?? .targetChanged) }
+        guard let checked = selectedRange(field) else { return .fieldUnverified }
+        guard checked == selection, isCurrent(), target.matchesApplication(using: access) else { return .targetChanged }
+
+        if let (down, up) = events {
+            // Even the final selection read can block long enough for a
+            // different field in this process to receive focus.
+            if let failure = target.deliveryFailure(using: access, retry: false) { return .init(failure) }
+            guard isCurrent(), !Task.isCancelled else { return .copyAvailable }
+            postTextEvent(down, target.processID)
+            postTextEvent(up, target.processID)
+            // The event is asynchronous. Only observe the original editor,
+            // stopping as soon as it acknowledges the exact inserted range.
+            let deadline = ContinuousClock.now.advanced(by: observationWindow)
+            if confirmed(text, in: field, at: selection.location) { return .pasteDispatched }
+            onWait(false)
+            while ContinuousClock.now < deadline && isCurrent() && !Task.isCancelled {
+                do { try await Task.sleep(for: observationStep) }
+                catch { break }
+                guard isCurrent(), target.deliveryFailure(using: access, retry: false) == nil else { break }
+                if confirmed(text, in: field, at: selection.location) { return .pasteDispatched }
+            }
+            return .pasteUnconfirmed
         }
 
         let result = AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString)
         if result == .cannotComplete { return .pasteUnconfirmed }
         guard result == .success else { return .fieldUnverified }
-        var insertedRange = CFRange(location: selection.location, length: length)
-        var insertedText: CFTypeRef?
-        guard selectedRange(field) == NSRange(location: end, length: 0),
-              let rangeValue = AXValueCreate(.cfRange, &insertedRange),
+        return confirmed(text, in: field, at: selection.location) ? .pasteDispatched : .pasteUnconfirmed
+    }
+
+    private static func confirmed(_ text: String, in field: AXUIElement, at start: Int) -> Bool {
+        let length = text.utf16.count
+        let (end, overflow) = start.addingReportingOverflow(length)
+        var range = CFRange(location: start, length: length)
+        var inserted: CFTypeRef?
+        guard !overflow, selectedRange(field) == NSRange(location: end, length: 0),
+              let value = AXValueCreate(.cfRange, &range),
               AXUIElementCopyParameterizedAttributeValue(field, kAXStringForRangeParameterizedAttribute as CFString,
-                                                        rangeValue, &insertedText) == .success,
-              insertedText as? String == text else { return .pasteUnconfirmed }
-        return .pasteDispatched
+                                                        value, &inserted) == .success else { return false }
+        return inserted as? String == text
+    }
+
+    /// A single Unicode payload, never a sequence of simulated shortcuts,
+    /// Return presses, or chunks that could land in different fields.
+    private static func textEvents(_ text: String) -> (CGEvent, CGEvent)? {
+        guard !text.isEmpty, text.utf16.count <= Int(UInt16.max),
+              !text.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }),
+              let source = CGEventSource(stateID: .privateState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { return nil }
+        down.flags = []
+        up.flags = []
+        let payload = Array(text.utf16)
+        down.keyboardSetUnicodeString(stringLength: payload.count, unicodeString: payload)
+        // CoreGraphics can silently truncate a large payload.
+        var encoded = 0
+        down.keyboardGetUnicodeString(maxStringLength: 0, actualStringLength: &encoded, unicodeString: nil)
+        guard encoded == payload.count else { return nil }
+        return (down, up)
     }
 
     private static func selectedRange(_ field: AXUIElement) -> NSRange? {
@@ -306,12 +406,18 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         return NSRange(location: range.location, length: range.length)
     }
 
-    private static func postCommandV() -> Bool {
+    private static func postCommandV(to pid: pid_t?) -> Bool {
         guard AXIsProcessTrusted(), let source = CGEventSource(stateID: .combinedSessionState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false) else { return false }
         down.flags = .maskCommand; up.flags = .maskCommand
-        down.post(tap: .cgAnnotatedSessionEventTap); up.post(tap: .cgAnnotatedSessionEventTap)
+        if let pid {
+            down.postToPid(pid)
+            up.postToPid(pid)
+        } else {
+            down.post(tap: .cgAnnotatedSessionEventTap)
+            up.post(tap: .cgAnnotatedSessionEventTap)
+        }
         return true
     }
 }

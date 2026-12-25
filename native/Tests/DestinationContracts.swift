@@ -110,9 +110,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         print("PASS: default Cursor paste skips field lookups, respects opt-out, app identity, permissions and clipboard ownership")
         // ChatGPT may not read the temporary clipboard until well after the key event.
         let chat = DestinationApplication(bundleID: "com.openai.codex", processID: 7100)
-        let chatAccess = DestinationAccess(frontmost: { chat }, focused: { _ in
-            preconditionFailure("cursor mode should not query field data")
-        }, pasteAtCursor: { true })
+        let chatAccess = DestinationAccess(frontmost: { chat }, focused: { _ in focused }, pasteAtCursor: { true })
         func chatTarget(_ version: Int) -> DictationDestination {
             DictationDestination(bundleID: chat.bundleID, processID: chat.processID,
                 appName: "ChatGPT", clipboardVersion: version)
@@ -135,7 +133,8 @@ private final class SyntheticClipboard: DictationPasteboard {
             print("FAIL: delayed reader received the previous clipboard instead of the first dictation")
             exit(1)
         }
-        precondition(firstPaste == .pasteDispatched && commands == 1 && slow.text == "user clipboard")
+        precondition(firstPaste == .pasteUnconfirmed && commands == 1 && slow.text == "user clipboard",
+                     "reading the pasteboard alone is not insertion")
         print("PASS: delayed first paste, exactly one command and original clipboard restored")
 
         // Exercise the actual macOS pasteboard implementation on a private board.
@@ -169,7 +168,7 @@ private final class SyntheticClipboard: DictationPasteboard {
                 precondition(isolated.string(forType: .string) == "one")
             })
         let secondStatus = await followUp?.value
-        precondition(prior == .pasteDispatched && secondStatus == .pasteDispatched)
+        precondition(prior == .pasteUnconfirmed && secondStatus == .pasteUnconfirmed)
         precondition(isolated.string(forType: .string) == "previous")
         isolated.clearContents()
         isolated.setString("newer copy", forType: .string)

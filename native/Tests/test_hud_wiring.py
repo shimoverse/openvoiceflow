@@ -14,7 +14,12 @@ class HUDWiringContracts(unittest.TestCase):
         self.assertNotIn("frame.midX - size.width / 2", HUD)
 
     def test_delivery_receipts_use_short_state_specific_dwell(self):
-        self.assertIn("HUDPresentationPolicy.dwell(for: status == .pasteDispatched", APP)
+        self.assertIn("HUDPresentationPolicy.dwell(for: delivered ? .routineReceipt : .copyRequired)", APP)
+        self.assertIn(
+            "hud.show(.recovery(notice), autoHideAfter: HUDPresentationPolicy.dwell(for: .copyRequired))", APP
+        )
+        self.assertIn("case .recovery: return .copyRequired", HUD)
+        self.assertIn('Image(systemName: "exclamationmark.triangle.fill")', HUD)
         self.assertNotIn("hud.show(.result(tail: notice), autoHideAfter: 6)", APP)
         self.assertNotIn('hud.show(.result(tail: "Copied — paste manually"), autoHideAfter: 6)', APP)
 

@@ -1660,7 +1660,7 @@ struct DashboardView: View {
                 }
                 if canPaste {
                     settingsHint(pasteAtCursor
-                        ? "Pastes at the current field in the same app, including password fields when Copy is on. With Copy off, the field must support direct insertion."
+                        ? "Pastes at the current field in the same app, including password fields when Copy is on. With Copy off, the field must support direct insertion. ChatGPT for Mac always requires the original field."
                         : "Skips changed fields, password fields and editors macOS can’t verify.")
                 } else {
                     settingsHint("Turn on automatic paste or choose a shortcut below to use this setting.")
@@ -2693,7 +2693,15 @@ private struct HistoryRow: View {
                 .font(.system(size: 12.5)).foregroundStyle(ink)
                 .lineLimit(1).truncationMode(.tail)
             Spacer()
-            Text("\(entry.words)").font(.system(size: 11)).foregroundStyle(ink2)
+            if entry.awaitingDelivery == true && !isCopied {
+                Label("Check paste", systemImage: "questionmark.circle")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ink)
+                    .fixedSize()
+                    .help("Check the editor first. If the text is missing, choose Copy.")
+            } else {
+                Text("\(entry.words)").font(.system(size: 11)).foregroundStyle(ink2)
+            }
             Button(action:favorite) {
                 Image(systemName:entry.favorite == true ? "star.fill" : "star")
             }.buttonStyle(.plain).foregroundStyle(DT.moss)

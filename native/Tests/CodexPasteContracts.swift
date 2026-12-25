@@ -10,9 +10,7 @@ import ApplicationServices
         let field = DestinationFocus(window: window, field: AXUIElementCreateApplication(7102),
             role: "AXTextArea", subrole: nil, editable: true, enabled: true)
         let verified = DestinationAccess(frontmost: { app }, focused: { _ in field }, pasteAtCursor: { false })
-        let cursor = DestinationAccess(frontmost: { app }, focused: { _ in
-            preconditionFailure("cursor mode must not inspect the editor")
-        }, pasteAtCursor: { true })
+        let cursor = DestinationAccess(frontmost: { app }, focused: { _ in field }, pasteAtCursor: { true })
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let clipboard = SystemDictationPasteboard(board)
@@ -29,6 +27,8 @@ import ApplicationServices
         }
         func read() -> String? { board.string(forType: .string) }
 
+        // These readers never insert into a field. Every dispatch must stay
+        // unconfirmed even when the offered text is read or retained.
         // A manager reading immediately must not trigger an early restore. A
         // second take arriving during the first paste must wait its turn.
         let one = "First dictation\n第二行 🎙️"
@@ -58,7 +58,7 @@ import ApplicationServices
             })
         let observed = await firstReader?.value
         let followUp = await second?.value
-        guard first == .pasteDispatched, observed == [one, one], followUp == .pasteDispatched,
+        guard first == .pasteUnconfirmed, observed == [one, one], followUp == .pasteUnconfirmed,
               commands == 2, read() == original else {
             print("FAIL: a 750 or 1300 ms Codex read raced restoration or the next dictation")
             exit(1)
@@ -83,7 +83,7 @@ import ApplicationServices
         }
         let sent = await cancelled?.value
         let delayed = await reader?.value
-        precondition(sent == .pasteDispatched && delayed == "delayed" && commands == 3 && read() == original,
+        precondition(sent == .pasteUnconfirmed && delayed == "delayed" && commands == 3 && read() == original,
                      "cancellation must not expose the previous clipboard to a slow reader")
         print("PASS: delayed cursor paste survives cancellation and restores the original copy")
 
@@ -110,7 +110,7 @@ import ApplicationServices
         let retained = await Paster.deliver("keep", allowClipboard: { true }, to: target(verified), isCurrent: { true },
             access: verified, clipboard: clipboard, keepOnClipboard: true, onCopy: { copies += 1 },
             sendCommandV: { commands += 1; return true }, wait: {})
-        precondition(retained == .pasteDispatched && commands == 6 && copies == 1 && read() == "keep")
+        precondition(retained == .pasteUnconfirmed && commands == 6 && copies == 1 && read() == "keep")
         print("PASS: unread paste is recoverable, newer copy wins, opted-in copy remains available")
 
         var reads = 0

@@ -11,7 +11,7 @@ private final class Editor {
     let other = AXUIElementCreateApplication(7103)
     var text = ""
     var selection = NSRange(location: 0, length: 0)
-    var moved = false, secure = false
+    var moved = false, secure = false, selectionTimedOut = false
     var reads = 0, axWrites = 0
     var onRead: (Int) -> Void = { _ in }
 
@@ -54,6 +54,7 @@ func AXUIElementCopyAttributeValue(_ field: AXUIElement, _ name: CFString,
     precondition(CFEqual(field, editor.field) && name as String == kAXSelectedTextRangeAttribute)
     editor.reads += 1
     editor.onRead(editor.reads)
+    if editor.selectionTimedOut && editor.reads == 1 { return .cannotComplete }
     var range = CFRange(location: editor.selection.location, length: editor.selection.length)
     out.pointee = AXValueCreate(.cfRange, &range)
     return .success
@@ -143,6 +144,18 @@ func AXUIElementCopyParameterizedAttributeValue(_ field: AXUIElement, _ name: CF
                 clipboard: clipboard, sendCommandV: { preconditionFailure("selection changed during paste") })
             precondition(replaced == .targetChanged && board.string(forType: .string) == before)
             editor.onRead = { _ in }
+            // A timeout cannot leave the paste without a selection guard.
+            // The next successful read may describe an entirely new selection.
+            editor.reads = 0
+            editor.selectionTimedOut = true
+            let version = board.changeCount
+            var commands = 0
+            let unreadable = await Paster.deliver(sample, allowClipboard: { true },
+                to: start().validatedAtRelease(using: access), isCurrent: { true }, access: access,
+                clipboard: clipboard, sendCommandV: { commands += 1; return true }, wait: {})
+            precondition(unreadable == .fieldUnverified && commands == 0 && board.changeCount == version,
+                         "an unreadable selection must stop paste before changing the clipboard")
+            editor.selectionTimedOut = false
             await direct(sample, expected: .copyAvailable, current: false)
             for unsafe in ["a\nb", "x\t", "a\0b", String(repeating: "x", count: 65_537)] {
                 await direct(unsafe, expected: .fieldUnverified)

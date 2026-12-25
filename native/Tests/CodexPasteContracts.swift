@@ -139,7 +139,17 @@ import ApplicationServices
         }, pasteAtCursor: { false })
         let blocked = await Paster.deliver("must not paste", allowClipboard: { true }, to: target(verified), isCurrent: { true },
             access: late, clipboard: clipboard, sendCommandV: { preconditionFailure("field changed") })
-        precondition(blocked == .targetChanged && reads == 3 && read() == "keep")
+        precondition(blocked == .fieldUnverified && reads == 1 && read() == "keep",
+                     "the final guard must not wait for another field")
+        let movedBefore = board.changeCount
+        reads = 2
+        let finalFocus = DestinationAccess(frontmost: { app }, focused: { pid in
+            board.changeCount == movedBefore ? field : changed.focused(pid)
+        }, pasteAtCursor: { false })
+        let redirected = await Paster.deliver("must not paste", allowClipboard: { true }, to: target(verified),
+            isCurrent: { true }, access: finalFocus, clipboard: clipboard,
+            sendCommandV: { preconditionFailure("field changed") })
+        precondition(redirected == .targetChanged && reads == 3 && read() == "keep")
         print("PASS: transient missing focus recovers only on the original field")
     }
 }

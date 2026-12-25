@@ -186,6 +186,8 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
 @MainActor enum Paster {
     private static let delivery = SafeDelivery()
     private static let temporaryClipboard = SystemDictationPasteboard()
+    private static let observationWindow = Duration.milliseconds(250)
+    private static let observationStep = Duration.milliseconds(16)
 
     static func waitForPendingPaste() async {
         await delivery.waitForIdle()
@@ -243,19 +245,24 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         }
         let status = await delivery.deliver(expectedClipboard: expected, current: { canWrite() },
             targetStatus: {
-                if let pasteStart, selectedRange(pasteStart.field) != pasteStart.selection { return .targetChanged }
-                // A final focus retry could outlive the selection we just checked.
-                return target.deliveryFailure(using: access, retry: pasteStart == nil).map(DeliveryStatus.init)
+                if !target.isCodex { return target.deliveryFailure(using: access).map(DeliveryStatus.init) }
+                if let pasteStart {
+                    // A final focus retry could outlive the selection we just checked.
+                    guard selectedRange(pasteStart.field) == pasteStart.selection else { return .targetChanged }
+                    return target.deliveryFailure(using: access, retry: false).map(DeliveryStatus.init)
+                }
+                // Capture before even a lazy clipboard snapshot. Without a
+                // selection we cannot detect a draft selected during preparation.
+                let (focus, failure) = target.directInsertionFocus(using: access)
+                guard let focus, let range = selectedRange(focus.field) else {
+                    return .init(failure ?? .fieldUnverified)
+                }
+                pasteStart = (focus.field, range)
+                return nil
             }, clipboardVersion: { clipboard.changeCount },
             prepare: {
                 guard let snapshot = clipboard.snapshot() else { onFailure(.clipboardSnapshotFailed); return nil }
                 saved = snapshot
-                // A clipboard read (even by a manager) does not tell us that
-                // ChatGPT edited the draft. Check the same range as direct input.
-                if target.isCodex, let focus = target.directInsertionFocus(using: access).0,
-                   let range = selectedRange(focus.field) {
-                    pasteStart = (focus.field, range)
-                }
                 // Lazy pasteboard providers can block while another process copies.
                 // Abort BEFORE replacing a newer value, not only before Cmd-V.
                 guard canWrite() else { onFailure(.superseded); return nil }
@@ -291,7 +298,11 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                         while true {
                             checkPaste()
                             guard ContinuousClock.now < deadline, clipboard.changeCount == writtenVersion, allowClipboard() else { break }
-                            let next = ContinuousClock.now.advanced(by: .milliseconds(250))
+                            // Observe the edit before continued typing moves the
+                            // caret. Never send again or shorten the clipboard hold.
+                            let now = ContinuousClock.now
+                            let observing = pasteStart != nil && !inserted && now < sentAt.advanced(by: observationWindow)
+                            let next = now.advanced(by: observing ? observationStep : .milliseconds(250))
                             try? await Task.sleep(until: min(next, deadline), clock: .continuous)
                         }
                     }.value
@@ -337,11 +348,11 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
             postTextEvent(up, target.processID)
             // The event is asynchronous. Only observe the original editor,
             // stopping as soon as it acknowledges the exact inserted range.
-            let deadline = ContinuousClock.now.advanced(by: .milliseconds(250))
+            let deadline = ContinuousClock.now.advanced(by: observationWindow)
             if confirmed(text, in: field, at: selection.location) { return .pasteDispatched }
             onWait(false)
             while ContinuousClock.now < deadline && isCurrent() && !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(16)) }
+                do { try await Task.sleep(for: observationStep) }
                 catch { break }
                 guard isCurrent(), target.deliveryFailure(using: access, retry: false) == nil else { break }
                 if confirmed(text, in: field, at: selection.location) { return .pasteDispatched }

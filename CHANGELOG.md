@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.16] — 2026-12-25
+
+### Fixed
+- **Dictation in ChatGPT for Mac.** With Copy off, a single line of dictation could leave the message box empty. OpenVoiceFlow now uses a different way to enter that text without touching your clipboard. If you switch to another draft or field, it stops to protect both drafts.
+- **Clearer recovery when a paste is uncertain.** Check your draft first. If the text is missing, open History, look for **Ready to copy** and click **Copy**. Private dictation stays out of History.
+
 ## [0.8.15] — 2026-12-24
 
 ### Fixed

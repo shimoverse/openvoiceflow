@@ -814,7 +814,9 @@ final class AppController: ObservableObject {
             guard lifecycle.isCurrent(take.id), privateMode, !Task.isCancelled else { return }
             guard !text.isEmpty else { hud.show(.tooShort); return }
             var showedDispatch = false
-            let status = await Paster.deliver(text, to: take.destination, isCurrent: {
+            let status = await Paster.deliver(text, allowClipboard: {
+                take.settings.copyToClipboard && self.settings.copyToClipboard
+            }, to: take.destination, isCurrent: {
                 self.lifecycle.isCurrent(take.id) && self.privateMode && self.settings.autoPaste && !Task.isCancelled
             }, onExtendedWait: {
                 showedDispatch = true
@@ -882,14 +884,14 @@ final class AppController: ObservableObject {
         }
         guard valid() else { return }
         let destination = target.captureFocusedFieldAtStart().validatedAtRelease()
-        // No automatic Copy or editor fallback here. Always restore a temporary
-        // paste, even if ordinary dictation is configured to leave a copy.
+        // The shortcut uses the clipboard only with consent and restores any temporary write.
         let pasteStarted = ProcessInfo.processInfo.systemUptime
         var pasteDetail: PasteFailureDetail?
         let original = take
         let reporting = (settings.shareAnalytics, DictationDiagnostics.shared.enabled)
-        let status = await Paster.deliver(result.text, to: destination, isCurrent: valid,
-                                           onFailure: { pasteDetail = $0 })
+        let copyAllowed = settings.copyToClipboard
+        let status = await Paster.deliver(result.text, allowClipboard: { copyAllowed && self.settings.copyToClipboard },
+                                           to: destination, isCurrent: valid, onFailure: { pasteDetail = $0 })
         recordPasteOutcome(status, attempted: true, detail: pasteDetail, take: original,
                            destination: destination, current: valid(), reporting: reporting,
                            duration: ProcessInfo.processInfo.systemUptime - pasteStarted)
@@ -1359,7 +1361,8 @@ final class AppController: ObservableObject {
         let reporting = (take.settings.shareAnalytics && settings.shareAnalytics, DictationDiagnostics.shared.enabled)
         var pasteDetail: PasteFailureDetail?
         if attempted {
-            status = await Paster.deliver(text, to: destination, isCurrent: { canDeliver() && self.settings.autoPaste },
+            status = await Paster.deliver(text, allowClipboard: { copyAllowed && self.settings.copyToClipboard },
+                to: destination, isCurrent: { canDeliver() && self.settings.autoPaste },
                 keepOnClipboard: copyAllowed, shouldKeep: { self.settings.copyToClipboard },
                 onCopy: { copied = true }, onExtendedWait: {
                     guard !onboarding, currentTake() else { return }

@@ -24,7 +24,7 @@ Requires macOS 14 (Sonoma) or newer. On macOS 12–13, the download page offers 
 
 - **Push-to-talk dictation** — hold your chosen key (default: `fn`), speak, release. By default the app sends ⌘V to the current field in the same app. Choose **Original field only** for stricter checks. If paste fails, use **History** or the optional Paste last dictation shortcut.
 - **Local speech models** — Parakeet supports 25 languages and needs 6 GB free for setup. When Parakeet isn’t recommended, setup suggests Whisper Turbo or Small and waits for your choice. Intel starts with Whisper Small. Updates keep your model. Compare Whisper, Parakeet, Qwen, Tara and Whistle in **Settings → Speech → Compare models**. [See languages and live previews](docs/choose-speech-model.md).
-- **Private dictation** — Settings → Dictation keeps the take local and skips cleanup, History, usage and recovery. Use with automatic paste on. Your destination and clipboard managers can still retain text.
+- **Private dictation** — Settings → Dictation keeps the take local and skips cleanup, History, usage and recovery. Use with automatic paste on. Your destination can retain the text. Clipboard managers may retain it when Copy is on.
 - **History and corrections** — search, favorite, edit or delete individual results. Approve a suggested correction to use that spelling locally in future dictations. Manage rules in Personalize → Dictionary.
 - **Dictation performance** — Home shows how long speech recognition and cleanup took after release, words per minute and estimated speech charges for up to 100 recent results this session.
 - **What’s new** in the dashboard bell shows release notes and tips for Paste last dictation, Dictionary and Performance. Open an item to mark it read or clear the count with **Mark all as read**.
@@ -68,7 +68,7 @@ Dictation retries once if macOS rejects the microphone connection. If it still f
 
 Open **Settings → Paste & Clipboard → Paste into**. The choice applies across apps, including the Cursor editor. Automatic paste checks that the app where you started dictating is still active.
 
-- **Current field** sends ⌘V where you’re typing, even in editors macOS can’t identify. Moving to another window or field in the same app can redirect the paste, including to password fields. Avoid dictating secrets.
+- **Current field** follows the field where you’re typing in the same app. With clipboard copying on, this can include fields macOS can’t identify, including password fields. Avoid dictating secrets.
 - **Original field only** requires macOS to verify the same editable field when recording starts, when you release the key and when the text is ready. It skips password fields and editors macOS can’t verify.
 
 Updates keep your choice. **Paste at cursor** On becomes **Current field** and Off becomes **Original field only**. Since 0.8.5, new installs and upgrades with no saved choice use **Current field**.
@@ -77,9 +77,9 @@ If an app refuses the paste, use **History → Copy**. Finished non-private dict
 
 **Paste last dictation** is an optional shortcut under **Settings → Paste & Clipboard**. Choose ⌘⇧V, ⌃⌥V or Off (default). Click a field in any app and press the shortcut to send your latest result again without repeating transcription or adding a History entry. The shortcut works even when **Paste automatically** is off. It uses your **Paste into** choice for the newly selected field. While listening, OpenVoiceFlow takes over the chosen shortcut, which may replace Paste Without Formatting. Ordinary ⌘V stays available.
 
-**Copy finished dictation to clipboard** is off by default. Starting in 0.8.14, OpenVoiceFlow sends ⌘V immediately and gives every app **two seconds** to read a temporary paste. It then restores your previous copy unless you copied something newer. This also applies to private dictation and **Paste last dictation**. A second paste may wait for the first to finish.
+**Copy finished dictation to clipboard** is off by default. With it off, automatic paste, private dictation and **Paste last dictation** leave the clipboard untouched. Direct paste requires a compatible editable field. If your editor can’t accept it, use **History → Copy** for non-private dictation.
 
-During those two seconds, pressing ⌘V elsewhere may paste your dictation. Other apps can read it and clipboard managers can keep a copy. Check the field before trying again because sending ⌘V cannot confirm insertion.
+With Copy on, ordinary dictation can leave a copy on the clipboard. Private dictation and **Paste last dictation** can use it temporarily and restore your previous copy unless you copied something newer. Clipboard managers can retain the text.
 
 ### Checking rewrites
 

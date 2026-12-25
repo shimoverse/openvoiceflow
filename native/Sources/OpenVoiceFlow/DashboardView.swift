@@ -1627,7 +1627,7 @@ struct DashboardView: View {
                 settingsToggle("Private dictation", isOn: Binding(
                     get: { controller.privateMode }, set: controller.setPrivateMode))
                     .disabled(controller.isRecording || controller.isWorking || controller.replaying)
-                settingsHint("Stays on this Mac. Skips cleanup, History, previews and recovery. Other apps can keep clipboard copies.")
+                settingsHint("Stays on this Mac. Skips cleanup, History, previews and recovery. The clipboard is used only when Copy is on.")
                 if controller.privateMode && !controller.settings.autoPaste {
                     settingsHint("To use private dictation, turn on Paste automatically in Paste & Clipboard.", warning: true)
                 }
@@ -1660,7 +1660,7 @@ struct DashboardView: View {
                 }
                 if canPaste {
                     settingsHint(pasteAtCursor
-                        ? "Pastes where you’re typing in the same app, including password fields."
+                        ? "Pastes at the current field in the same app. With Copy off, the field must support direct insertion."
                         : "Skips changed fields, password fields and editors macOS can’t verify.")
                 } else {
                     settingsHint("Turn on automatic paste or choose a shortcut below to use this setting.")
@@ -1678,15 +1678,15 @@ struct DashboardView: View {
                 } else if controller.pasteShortcut == .commandShiftV {
                     settingsHint("⌘⇧V replaces Paste Without Formatting in some apps while listening. Choose Off to release it.")
                 } else {
-                    settingsHint("Use the shortcut in any app to paste your latest non-private dictation. ⌘V stays unchanged.")
+                    settingsHint("Use the shortcut to paste your latest non-private dictation. ⌘V stays unchanged.")
                 }
             }
 
             settingsCard("CLIPBOARD") {
                 settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)
-                settingsHint("After two seconds, paste restores your previous copy unless you copy something else or turn Copy on. Clipboard managers can retain text.")
+                settingsHint("With Copy off, the clipboard stays untouched. If the editor can’t accept direct paste, use History → Copy.")
                 settingsDisclosure("Advanced paste options") {
-                    Text("Copy is off by default. Paste briefly uses the clipboard even during private dictation. Other apps can read the text during those two seconds.")
+                    Text("With Copy on, ordinary dictation can leave a copy. Private dictation and Paste last dictation use the clipboard temporarily. Clipboard managers can retain text.")
                     Text("Non-private dictation goes to History and may go to your cleanup provider. If a paste fails, use History → Copy.")
                     Divider()
                     settingsToggle("Prepare VS Code accessibility", isOn: bind(\.prepareVSCodeAccessibility))

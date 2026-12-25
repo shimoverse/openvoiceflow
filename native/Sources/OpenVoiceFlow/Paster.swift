@@ -197,7 +197,7 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         }
         return true
     }
-    static func deliver(_ text: String, to target: DictationDestination,
+    static func deliver(_ text: String, allowClipboard: @escaping () -> Bool, to target: DictationDestination,
                         isCurrent: () -> Bool, access: DestinationAccess = .live,
                         clipboard: DictationPasteboard? = nil,
                         keepOnClipboard: Bool = false, shouldKeep: () -> Bool = { true },
@@ -207,23 +207,26 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                         onFailure: (PasteFailureDetail) -> Void = { _ in },
                         sendCommandV: (() -> Bool)? = nil,
                         wait: (() async -> Void)? = nil) async -> DeliveryStatus {
+        if !allowClipboard() { return insert(text, into: target, access: access, isCurrent: isCurrent) }
         let clipboard = clipboard ?? temporaryClipboard
         // A completed result may be superseded while the previous paste owns
         // the clipboard. Give History a chance to save it before suspending.
         if delivery.busy && isCurrent() { onWait(false) }
         await delivery.waitForIdle()
+        if !allowClipboard() { return insert(text, into: target, access: access, isCurrent: isCurrent) }
+        func canWrite() -> Bool { isCurrent() && allowClipboard() }
         let expected = clipboard.expectedVersion(for: target.clipboardVersion)
         var saved: [[NSPasteboard.PasteboardType: Data]] = []
         var didProvideText: (() -> Bool)?
         var writtenVersion: Int?
-        let status = await delivery.deliver(expectedClipboard: expected, current: isCurrent,
+        let status = await delivery.deliver(expectedClipboard: expected, current: { canWrite() },
             targetStatus: { target.deliveryFailure(using: access).map(DeliveryStatus.init) }, clipboardVersion: { clipboard.changeCount },
             prepare: {
                 guard let snapshot = clipboard.snapshot() else { onFailure(.clipboardSnapshotFailed); return nil }
                 saved = snapshot
                 // Lazy pasteboard providers can block while another process copies.
                 // Abort BEFORE replacing a newer value, not only before Cmd-V.
-                guard isCurrent() else { onFailure(.superseded); return nil }
+                guard canWrite() else { onFailure(.superseded); return nil }
                 guard clipboard.changeCount == expected else { onFailure(.clipboardChanged); return nil }
                 let write = keepOnClipboard
                     ? clipboard.replace(with: text) : clipboard.offerTemporaryText(text)
@@ -251,7 +254,7 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                     // read. A clipboard manager can beat the actual editor.
                     await Task { @MainActor in
                         let deadline = sentAt.advanced(by: extended ? .seconds(2) : .milliseconds(250))
-                        while ContinuousClock.now < deadline && clipboard.changeCount == writtenVersion {
+                        while ContinuousClock.now < deadline && clipboard.changeCount == writtenVersion && allowClipboard() {
                             let next = ContinuousClock.now.advanced(by: .milliseconds(250))
                             try? await Task.sleep(until: min(next, deadline), clock: .continuous)
                         }
@@ -260,6 +263,47 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
             }, keepOnClipboard: keepOnClipboard, shouldKeep: shouldKeep, onCopy: onCopy, onFailure: onFailure)
         if status == .pasteDispatched, didProvideText?() == false { return .pasteUnconfirmed }
         return status
+    }
+
+    private static func insert(_ text: String, into target: DictationDestination, access: DestinationAccess,
+                               isCurrent: () -> Bool) -> DeliveryStatus {
+        guard isCurrent() else { return .copyAvailable }
+        let (focus, failure) = target.directInsertionFocus(using: access)
+        guard let focus else { return .init(failure ?? .fieldUnverified) }
+        let field = focus.field
+        var writable = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &writable) == .success,
+              writable.boolValue, let selection = selectedRange(field) else {
+            return .fieldUnverified
+        }
+        let length = text.utf16.count
+        let (end, overflow) = selection.location.addingReportingOverflow(length)
+        guard !overflow else { return .fieldUnverified }
+        let (current, currentFailure) = target.directInsertionFocus(using: access)
+        guard let current, current.sameIdentity(as: focus), selectedRange(field) == selection, isCurrent() else {
+            return .init(currentFailure ?? .targetChanged)
+        }
+
+        let result = AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString)
+        if result == .cannotComplete { return .pasteUnconfirmed }
+        guard result == .success else { return .fieldUnverified }
+        var insertedRange = CFRange(location: selection.location, length: length)
+        var insertedText: CFTypeRef?
+        guard selectedRange(field) == NSRange(location: end, length: 0),
+              let rangeValue = AXValueCreate(.cfRange, &insertedRange),
+              AXUIElementCopyParameterizedAttributeValue(field, kAXStringForRangeParameterizedAttribute as CFString,
+                                                        rangeValue, &insertedText) == .success,
+              insertedText as? String == text else { return .pasteUnconfirmed }
+        return .pasteDispatched
+    }
+
+    private static func selectedRange(_ field: AXUIElement) -> NSRange? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0 else { return nil }
+        return NSRange(location: range.location, length: range.length)
     }
 
     private static func postCommandV() -> Bool {

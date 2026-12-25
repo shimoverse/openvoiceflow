@@ -26,12 +26,14 @@ swift = swift.replace("    var lifecycle=DictationLifecycle()", """
 """ + "\n".join(completion.member(s) for s in ("private func requestLastPaste(", "private func pasteLast(", "func dismissPending(")))
 swift = swift.replace("    static var result=DeliveryStatus.copyAvailable", """
     static var transfers = [String]()
+    static var clipboardPermissions = [Bool]()
     static var result=DeliveryStatus.copyAvailable""")
 swift = swift.replace("        onDelivery?()", """
         if target.appName == "New App" {
             precondition(!keepOnClipboard)
             precondition(isCurrent() && target.clipboardVersion == NSPasteboard.general.changeCount)
             transfers.append(text)
+            clipboardPermissions.append(allowClipboard())
         }
         onDelivery?()""").replace("to:DictationDestination,isCurrent:", "to target:DictationDestination,isCurrent:")
 swift += r"""
@@ -91,6 +93,7 @@ swift += r"""
         _ = await c.probe("Latest only")
         await replay()
         precondition(Paster.transfers.last == "Latest only" && c.historyStore.rows.count == 2)
+        precondition(Paster.clipboardPermissions == [false, true, true, false])
         c.pressShortcut()
         c.pasteShortcut = .off
         while c.replaying { await Task.yield() }

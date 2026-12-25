@@ -36,7 +36,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         var dispatches = 0
         let clipboard = SyntheticClipboard()
         func deliver(_ target: DictationDestination) async -> DeliveryStatus {
-            await Paster.deliver("synthetic dictation", to: target, isCurrent: { true }, access: access,
+            await Paster.deliver("synthetic dictation", allowClipboard: { true }, to: target, isCurrent: { true }, access: access,
                 clipboard: clipboard, sendCommandV: { dispatches += 1; return true }, wait: {})
         }
         // First launch and upgrades without a saved choice must use the same
@@ -56,7 +56,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         var cursorDispatches = 0
         func pasteAtCursor(_ target: DictationDestination, _ board: SyntheticClipboard) async -> DeliveryStatus {
             var sent = false, saved = false
-            return await Paster.deliver("cursor sample", to: target, isCurrent: { true }, access: cursor,
+            return await Paster.deliver("cursor sample", allowClipboard: { true }, to: target, isCurrent: { true }, access: cursor,
                 clipboard: board, onWait: { delivered in
                     precondition(delivered && sent && !saved, "ready paste must precede History I/O")
                     saved = true
@@ -96,7 +96,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         let newerResult = await pasteAtCursor(ready, newerBoard)
         precondition(newerResult == .copyAvailable && newerBoard.writes == 0 && cursorDispatches == 1)
         let failedBoard = SyntheticClipboard()
-        let failedSend = await Paster.deliver("sample", to: ready, isCurrent: { true }, access: cursor,
+        let failedSend = await Paster.deliver("sample", allowClipboard: { true }, to: ready, isCurrent: { true }, access: cursor,
             clipboard: failedBoard, onCopy: { preconditionFailure("Copy is off") },
             sendCommandV: { false }, wait: { preconditionFailure("nothing sent") })
         precondition(failedSend == .copyAvailable && failedBoard.text == "user clipboard")
@@ -121,7 +121,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         let slow = SyntheticClipboard()
         var delayedRead: Task<String, Never>?
         var commands = 0
-        let firstPaste = await Paster.deliver("first dictation", to: chatTarget(slow.changeCount),
+        let firstPaste = await Paster.deliver("first dictation", allowClipboard: { true }, to: chatTarget(slow.changeCount),
             isCurrent: { true }, access: chatAccess, clipboard: slow, sendCommandV: {
                 commands += 1
                 delayedRead = Task { @MainActor in
@@ -148,14 +148,14 @@ private final class SyntheticClipboard: DictationPasteboard {
         var next: DictationDestination?
         var followUp: Task<DeliveryStatus, Never>?
         var queued = false
-        let prior = await Paster.deliver("one", to: chatTarget(isolated.changeCount), isCurrent: { true },
+        let prior = await Paster.deliver("one", allowClipboard: { true }, to: chatTarget(isolated.changeCount), isCurrent: { true },
             access: chatAccess, clipboard: pasteboard, sendCommandV: {
                 precondition(isolated.string(forType: .string) == "one")
                 return true
             }, wait: {
                 let second = chatTarget(isolated.changeCount)
                 followUp = Task { @MainActor in
-                    await Paster.deliver("two", to: second, isCurrent: { true },
+                    await Paster.deliver("two", allowClipboard: { true }, to: second, isCurrent: { true },
                         access: chatAccess, clipboard: pasteboard, onWait: { delivered in
                             precondition(!delivered, "queued and unread pastes must stay pending")
                             queued = true
@@ -173,7 +173,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         precondition(isolated.string(forType: .string) == "previous")
         isolated.clearContents()
         isolated.setString("newer copy", forType: .string)
-        let superseded = await Paster.deliver("three", to: next!, isCurrent: { true },
+        let superseded = await Paster.deliver("three", allowClipboard: { true }, to: next!, isCurrent: { true },
             access: chatAccess, clipboard: pasteboard,
             sendCommandV: { preconditionFailure("newer user copy must win") }, wait: {})
         precondition(superseded == .copyAvailable && isolated.string(forType: .string) == "newer copy")
@@ -237,7 +237,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         }, pasteAtCursor: { false })
         let recoveryClipboard = SyntheticClipboard()
         var recoveryCopies = 0
-        let lateRecovery = await Paster.deliver("finished result", to: stable, isCurrent: { true },
+        let lateRecovery = await Paster.deliver("finished result", allowClipboard: { true }, to: stable, isCurrent: { true },
             access: unavailableAfterPrepare, clipboard: recoveryClipboard,
             onCopy: { recoveryCopies += 1 },
             sendCommandV: { dispatches += 1; return true }, wait: {})
@@ -253,7 +253,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         }, pasteAtCursor: { false })
         let unsafeClipboard = SyntheticClipboard()
         var unsafeCopies = 0
-        let lateUnsafe = await Paster.deliver("private result", to: stable, isCurrent: { true },
+        let lateUnsafe = await Paster.deliver("private result", allowClipboard: { true }, to: stable, isCurrent: { true },
             access: unsafeAfterPrepare, clipboard: unsafeClipboard,
             onCopy: { unsafeCopies += 1 },
             sendCommandV: { dispatches += 1; return true }, wait: {})
@@ -264,7 +264,7 @@ private final class SyntheticClipboard: DictationPasteboard {
             preconditionFailure("revoked access must not read the focused field")
         }, trusted: { false }, pasteAtCursor: { false })
         let beforeRevoked = clipboard.changeCount
-        let revoked = await Paster.deliver("synthetic dictation", to: stable, isCurrent: { true }, access: missingAccess,
+        let revoked = await Paster.deliver("synthetic dictation", allowClipboard: { true }, to: stable, isCurrent: { true }, access: missingAccess,
             clipboard: clipboard, sendCommandV: { dispatches += 1; return true }, wait: {})
         precondition(revoked == .accessibilityMissing && clipboard.changeCount == beforeRevoked && dispatches == 1,
             "revoked Accessibility after release must report a distinct recoverable status without mutating clipboard")
@@ -342,7 +342,7 @@ private final class SyntheticClipboard: DictationPasteboard {
         var consumer: Task<String, Never>?
         let started = Date()
         task = Task { @MainActor in
-            await Paster.deliver("synthetic dictation", to: cancellationTarget, isCurrent: { true }, access: access,
+            await Paster.deliver("synthetic dictation", allowClipboard: { true }, to: cancellationTarget, isCurrent: { true }, access: access,
                 clipboard: clipboard, sendCommandV: {
                     task?.cancel()
                     consumer = Task { @MainActor in
@@ -362,14 +362,14 @@ private final class SyntheticClipboard: DictationPasteboard {
         let keepTarget = event().captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access)
         let keptClipboard = SyntheticClipboard()
         var keptDispatches = 0; var keptCopies = 0
-        let kept = await Paster.deliver("final rewritten text", to: keepTarget, isCurrent: { true }, access: access,
+        let kept = await Paster.deliver("final rewritten text", allowClipboard: { true }, to: keepTarget, isCurrent: { true }, access: access,
             clipboard: keptClipboard, keepOnClipboard: true, onCopy: { keptCopies += 1 },
             sendCommandV: { keptDispatches += 1; return true }, wait: {})
         precondition(kept == .pasteDispatched && keptDispatches == 1 && keptCopies == 1 &&
                      keptClipboard.text == "final rewritten text",
                      "opted-in copy must retain exactly the finished text after paste dispatch")
         let newerClipboard = SyntheticClipboard(); var newerCopies = 0
-        let newer = await Paster.deliver("dictated text", to: keepTarget, isCurrent: { true }, access: access,
+        let newer = await Paster.deliver("dictated text", allowClipboard: { true }, to: keepTarget, isCurrent: { true }, access: access,
             clipboard: newerClipboard, keepOnClipboard: true, onCopy: { newerCopies += 1 },
             sendCommandV: { true }, wait: {
                 newerClipboard.text = "newer user copy"; newerClipboard.changeCount += 1
@@ -377,13 +377,13 @@ private final class SyntheticClipboard: DictationPasteboard {
         precondition(newer == .pasteDispatched && newerCopies == 0 && newerClipboard.text == "newer user copy",
                      "a newer copy during delivery must win over automatic dictation copy")
         let disabledClipboard = SyntheticClipboard(); var disabledCopies = 0; var stillEnabled = true
-        let turnedOff = await Paster.deliver("dictated text", to: keepTarget, isCurrent: { true }, access: access,
+        let turnedOff = await Paster.deliver("dictated text", allowClipboard: { true }, to: keepTarget, isCurrent: { true }, access: access,
             clipboard: disabledClipboard, keepOnClipboard: true, shouldKeep: { stillEnabled },
             onCopy: { disabledCopies += 1 }, sendCommandV: { true }, wait: { stillEnabled = false })
         precondition(turnedOff == .pasteDispatched && disabledCopies == 0 && disabledClipboard.text == "user clipboard",
                      "turning Copy off while paste is in flight must restore the original clipboard")
         let cancelledClipboard = SyntheticClipboard(); var cancelledCopies = 0; var stillCurrent = true
-        let cancelledAfterDispatch = await Paster.deliver("dictated text", to: keepTarget,
+        let cancelledAfterDispatch = await Paster.deliver("dictated text", allowClipboard: { true }, to: keepTarget,
             isCurrent: { stillCurrent }, access: access, clipboard: cancelledClipboard,
             keepOnClipboard: true, onCopy: { cancelledCopies += 1 },
             sendCommandV: { true }, wait: { stillCurrent = false })
@@ -391,13 +391,13 @@ private final class SyntheticClipboard: DictationPasteboard {
                      cancelledClipboard.text == "user clipboard",
                      "superseding a take during paste wait must restore its owned clipboard")
         let failedClipboard = SyntheticClipboard(); var failedCopies = 0
-        let failed = await Paster.deliver("dictated text", to: keepTarget, isCurrent: { true }, access: access,
+        let failed = await Paster.deliver("dictated text", allowClipboard: { true }, to: keepTarget, isCurrent: { true }, access: access,
             clipboard: failedClipboard, keepOnClipboard: true, onCopy: { failedCopies += 1 },
             sendCommandV: { false }, wait: {})
         precondition(failed == .copyAvailable && failedCopies == 1 && failedClipboard.text == "dictated text",
                      "failed paste dispatch may retain the owned clipboard without claiming insertion")
         let staleClipboard = SyntheticClipboard()
-        let stale = await Paster.deliver("must stay private", to: keepTarget, isCurrent: { false }, access: access,
+        let stale = await Paster.deliver("must stay private", allowClipboard: { true }, to: keepTarget, isCurrent: { false }, access: access,
             clipboard: staleClipboard, keepOnClipboard: true, sendCommandV: { true }, wait: {})
         precondition(stale == .copyAvailable && staleClipboard.text == "user clipboard",
                      "cancelled takes must not auto-copy")

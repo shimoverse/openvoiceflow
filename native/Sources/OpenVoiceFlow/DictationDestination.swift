@@ -170,6 +170,11 @@ struct DictationDestination {
     func matchesFocusedField(using access: DestinationAccess = .live) -> Bool {
         deliveryFailure(using: access) == nil
     }
+    func directInsertionFocus(using access: DestinationAccess) -> (DestinationFocus?, DestinationFailure?) {
+        if let failure = deliveryFailure(using: access) { return (nil, failure) }
+        if release == .cursorReleased { return inspect(using: access, matching: nil) }
+        return (focus, nil)
+    }
     func deliveryFailure(using access: DestinationAccess = .live) -> DestinationFailure? {
         if release == .cursorReleased { return cursorFailure(using: access) }
         guard access.trusted() else { return .accessibilityMissing }

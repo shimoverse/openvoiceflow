@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.15] — 2026-12-24
+
+### Fixed
+- **Copy off keeps dictation out of the clipboard.** OpenVoiceFlow inserts directly in compatible fields. When an editor can’t accept direct paste, use History → Copy for ordinary dictation. The existing Copy setting also controls clipboard use for private dictation and Paste last dictation.
+
 ### Changed
 - **A head start for Parakeet.** On compatible new installations, the welcome screen automatically starts downloading Parakeet V3 (about 2.5 GB) from Hugging Face before you click anything. Canceling or choosing another engine discards the temporary download and keeps existing models.
 - **Easier speech engine selection.** Hover over a model for details or click its language count to search. Google Analytics preferences remain in Settings → Privacy + Updates.

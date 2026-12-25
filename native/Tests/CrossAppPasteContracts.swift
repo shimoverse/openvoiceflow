@@ -25,13 +25,13 @@ import AppKit
                    "com.microsoft.edgemac", "com.apple.TextEdit", "example.unknown", nil] {
             var commands = 0
             let (ignored, access) = destination(id)
-            let missed = await Paster.deliver("ignored", to: ignored, isCurrent: { true },
+            let missed = await Paster.deliver("ignored", allowClipboard: { true }, to: ignored, isCurrent: { true },
                 access: access, clipboard: clipboard, onWait: { delivered in
                     precondition(!delivered && commands == 1, "preserve History without claiming insertion")
                 }, sendCommandV: { commands += 1; return true }, wait: {})
             precondition(missed == .pasteUnconfirmed && commands == 1 && read() == original)
             let (ready, _) = destination(id)
-            let accepted = await Paster.deliver("one", to: ready, isCurrent: { true },
+            let accepted = await Paster.deliver("one", allowClipboard: { true }, to: ready, isCurrent: { true },
                 access: access, clipboard: clipboard, sendCommandV: {
                     commands += 1
                     return read() == "one"
@@ -40,13 +40,24 @@ import AppKit
         }
         print("PASS: unread temporary paste is unconfirmed across browsers, native and unknown apps")
 
+        let (directTarget, directAccess) = destination("com.google.Chrome")
+        let noField = DestinationAccess(frontmost: directAccess.frontmost, focused: { _ in nil },
+                                        pasteAtCursor: directAccess.pasteAtCursor)
+        let priorVersion = board.changeCount
+        let direct = await Paster.deliver("direct or no paste", allowClipboard: { false }, to: directTarget,
+            isCurrent: { true }, access: noField, clipboard: clipboard,
+            sendCommandV: { preconditionFailure("Copy off must never dispatch Command-V") })
+        precondition(direct == .fieldUnverified && read() == original && board.changeCount == priorVersion)
+        print("PASS: unsupported direct paste never writes to the clipboard or dispatches Command-V")
+
+
         for id in ["com.google.Chrome", "example.unknown"] {
             let (target, access) = destination(id)
             var slowReader: Task<String?, Never>?
             var commands = 0
             var sent = false
             let pending = Task { @MainActor in
-                await Paster.deliver("slow editor", to: target, isCurrent: { true },
+                await Paster.deliver("slow editor", allowClipboard: { true }, to: target, isCurrent: { true },
                     access: access, clipboard: clipboard, onExtendedWait: {
                         precondition(commands == 1)
                         sent = true

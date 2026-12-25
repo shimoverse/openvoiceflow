@@ -8,10 +8,9 @@ def test_settings_exposes_independent_opt_in_clipboard_toggle():
     assert 'settingsToggle("Paste automatically", isOn: bind(\\.autoPaste, event: .settingsPasteChanged))' in DASHBOARD
     assert 'settingsToggle("Copy finished dictation to clipboard", isOn: clipboardCopyBinding)' in DASHBOARD
     assert "controller.settings.selectClipboardCopy(enabled)" in DASHBOARD
-    assert "Copy is off by default. Paste briefly uses the clipboard" in DASHBOARD
-    assert "restores your previous copy unless you copy something else" in DASHBOARD
-    assert "After two seconds, paste restores" in DASHBOARD
-    assert "Other apps can read the text during those two seconds." in DASHBOARD
+    assert "With Copy off, the clipboard stays untouched." in DASHBOARD
+    assert "the field must support direct insertion" in DASHBOARD
+    assert "Paste last dictation use the clipboard temporarily." in DASHBOARD
     assert (
         "@AppStorage(DestinationAccess.cursorPasteKey) private var pasteAtCursor = "
         "DestinationAccess.cursorPasteDefault"
@@ -22,7 +21,6 @@ def test_settings_exposes_independent_opt_in_clipboard_toggle():
     assert "let canPaste = controller.settings.autoPaste || controller.pasteShortcut != .off" in DASHBOARD
     assert ".disabled(!canPaste)" in DASHBOARD
     assert "Paste at cursor" not in DASHBOARD
-    assert "including password fields" in DASHBOARD
     assert "Skips changed fields, password fields and editors macOS can’t verify" in DASHBOARD
     assert "Non-private dictation goes to History" in DASHBOARD
     assert "if controller.settings.copyToClipboard" not in DASHBOARD

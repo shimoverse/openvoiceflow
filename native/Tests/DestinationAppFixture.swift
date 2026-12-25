@@ -72,7 +72,7 @@ import ApplicationServices
         guard richTarget.matchesFocusedField(using: verified) else {
             print("FAIL: focused editable NSTextView was classified as unverified"); return
         }
-        let richStatus = await Paster.deliver("Synthetic rich editor paste.", to: richTarget, isCurrent: { true }, access: verified)
+        let richStatus = await Paster.deliver("Synthetic rich editor paste.", allowClipboard: { true }, to: richTarget, isCurrent: { true }, access: verified)
         guard richStatus == .pasteDispatched, richText.string == "Synthetic rich editor paste.", snapshotClipboard() == clipboardBefore else {
             print("FAIL: rich editor did not receive a safe paste and restore clipboard; status=\(richStatus)"); return
         }
@@ -81,7 +81,7 @@ import ApplicationServices
         await focus(richText)
         let readOnly = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: verified).validatedAtRelease(using: verified)
         let beforeReadOnly = NSPasteboard.general.changeCount
-        let blockedReadOnly = await Paster.deliver("MUST NOT PASTE", to: readOnly, isCurrent: { true }, access: verified)
+        let blockedReadOnly = await Paster.deliver("MUST NOT PASTE", allowClipboard: { true }, to: readOnly, isCurrent: { true }, access: verified)
         guard blockedReadOnly == .unsafeField, richText.string == "Synthetic rich editor paste.",
               NSPasteboard.general.changeCount == beforeReadOnly else {
             print("FAIL: read-only NSTextView was treated as an editable target; status=\(blockedReadOnly)"); return
@@ -93,7 +93,7 @@ import ApplicationServices
         guard stable.matchesFocusedField(using: verified) else {
             print("BLOCKED: real AX focused-field identity/editability unavailable; no paste attempted"); status = 2; return
         }
-        let result = await Paster.deliver("Synthetic stable-field paste.", to: stable, isCurrent: { true }, access: verified)
+        let result = await Paster.deliver("Synthetic stable-field paste.", allowClipboard: { true }, to: stable, isCurrent: { true }, access: verified)
         for _ in 0..<20 where first.stringValue != "Synthetic stable-field paste." {
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -110,14 +110,14 @@ import ApplicationServices
         await focus(second)
         let changedRelease = start.validatedAtRelease(using: verified)
         let before = NSPasteboard.general.changeCount
-        let blockedRelease = await Paster.deliver("MUST NOT PASTE", to: changedRelease, isCurrent: { true }, access: verified)
+        let blockedRelease = await Paster.deliver("MUST NOT PASTE", allowClipboard: { true }, to: changedRelease, isCurrent: { true }, access: verified)
         guard blockedRelease == .targetChanged, second.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
             print("FAIL: release field switch was not blocked"); return
         }
         await focus(first)
         let stableRelease = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: verified).validatedAtRelease(using: verified)
         await focus(second)
-        let blockedFinal = await Paster.deliver("MUST NOT PASTE", to: stableRelease, isCurrent: { true }, access: verified)
+        let blockedFinal = await Paster.deliver("MUST NOT PASTE", allowClipboard: { true }, to: stableRelease, isCurrent: { true }, access: verified)
         guard blockedFinal == .targetChanged, second.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
             print("FAIL: final field switch was not blocked"); return
         }
@@ -125,7 +125,7 @@ import ApplicationServices
 
         await focus(secure)
         let secretTarget = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: verified).validatedAtRelease(using: verified)
-        let blockedSecure = await Paster.deliver("MUST NOT PASTE", to: secretTarget, isCurrent: { true }, access: verified)
+        let blockedSecure = await Paster.deliver("MUST NOT PASTE", allowClipboard: { true }, to: secretTarget, isCurrent: { true }, access: verified)
         guard blockedSecure == .unsafeField, secure.stringValue.isEmpty, NSPasteboard.general.changeCount == before else {
             print("FAIL: secure field was not blocked; status=\(blockedSecure)"); return
         }
@@ -139,7 +139,7 @@ import ApplicationServices
         let cursorStart = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: cursor)
         await focus(second)
         let cursorTarget = cursorStart.validatedAtRelease(using: cursor)
-        let cursorStatus = await Paster.deliver("Synthetic cursor paste", to: cursorTarget,
+        let cursorStatus = await Paster.deliver("Synthetic cursor paste", allowClipboard: { true }, to: cursorTarget,
                                                isCurrent: { true }, access: cursor)
         guard cursorStatus == .pasteDispatched, second.stringValue == "Synthetic cursor paste",
               snapshotClipboard() == clipboardBefore else {
@@ -148,7 +148,7 @@ import ApplicationServices
         await focus(secure)
         let secureCursor = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: cursor)
             .validatedAtRelease(using: cursor)
-        let secureStatus = await Paster.deliver("Synthetic test only", to: secureCursor,
+        let secureStatus = await Paster.deliver("Synthetic test only", allowClipboard: { true }, to: secureCursor,
                                                isCurrent: { true }, access: cursor)
         guard secureStatus == .pasteDispatched, secure.stringValue == "Synthetic test only",
               snapshotClipboard() == clipboardBefore else {

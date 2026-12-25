@@ -104,10 +104,12 @@ struct FixtureSettings {
     static var result=DeliveryStatus.copyAvailable
     static var onDelivery: (() -> Void)?
     static var queued = false
-    static func deliver(_ text:String,to:DictationDestination,isCurrent:()->Bool,
+    static var clipboardAttempts = 0
+    static func deliver(_ text:String,allowClipboard:()->Bool,to:DictationDestination,isCurrent:()->Bool,
                         keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },
                         onCopy:(()->Void)?=nil, onExtendedWait:()->Void = {}, onWait:(Bool)->Void = { _ in },
                         onFailure:(PasteFailureDetail)->Void = { _ in }) async -> DeliveryStatus {
+        if allowClipboard() { clipboardAttempts += 1 }
         if queued { onWait(false) }
         if result == .pasteDispatched || result == .pasteUnconfirmed { onWait(result == .pasteDispatched) }
         onDelivery?()
@@ -338,6 +340,7 @@ final class HUD {
                 !copyBlocked.hud.notices.last!.contains("paste dispatched"),
                 "failed automatic paste must still copy the final result without claiming insertion")
         let pasteOnly=AppController(); Paster.result = .pasteDispatched
+        let priorClipboardAttempts = Paster.clipboardAttempts
         _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("default protected copy",forType:.string)
         Paster.onDelivery = {
             require(pasteOnly.historyStore.rows == ["synthetic text"], "History must not wait for clipboard restore")
@@ -350,6 +353,8 @@ final class HUD {
                 NSPasteboard.general.text=="default protected copy" && pasteOnly.usageCounters.count==1 &&
                 !pasteOnly.hud.notices.last!.contains("copied to clipboard"),
                 "default Copy OFF must preserve automatic paste and the prior clipboard")
+        require(Paster.clipboardAttempts == priorClipboardAttempts,
+                "Copy OFF must never offer the dictation to the clipboard, even temporarily")
         let queued=AppController(); Paster.queued=true
         _ = await queued.probe("Second")
         require(queued.historyStore.rows==["Second"] && queued.usageCounters.count==1 &&

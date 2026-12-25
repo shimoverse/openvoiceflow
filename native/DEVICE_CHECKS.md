@@ -72,14 +72,14 @@ Use generated text and an isolated destination. Leave automatic Copy off. Copy a
 ## Browser and cross-app paste qualification
 
 1. In an empty local rich-text editor and a plain text area in Chrome, test normal input, a slow reader and a blocked paste. Repeat in another browser and a native editor. Check the actual field independently of any sent status. Never type into customer documents.
-2. Use the default settings. Repeat with a clipboard manager that reads immediately and an editor that reads after 650 ms. Confirm one insertion per command, the previous clipboard restored after two seconds and any newer copy preserved. Check rapid pairs and Paste last dictation.
+2. Turn Copy on and test Paste last dictation with a clipboard manager that reads immediately and an editor that reads after 650 ms. Confirm one insertion per command, the previous clipboard restored after two seconds and any newer copy preserved. Check rapid pairs and Paste last dictation.
 3. With no clipboard manager and no editor read, verify the unconfirmed outcome. A third-party read may hide a miss. Confirm manual reporting can flag a missed paste even without a technical trace. Test opted-out and private dictations without sending live test reports.
 
 ## ChatGPT / Codex paste qualification
 
 Run `bash native/scripts/test-delivery-contracts.sh` for the isolated timing and focus tests. Then use the signed candidate on the affected Mac with a fresh, empty test draft. Never send the draft. Record app versions, macOS, the HUD outcome and pass counts only. Keep dictation, clipboard and conversation contents out of diagnostics.
 
-1. With Paste automatically on, Paste into set to Original field only and Copy off, copy a formatted sample. Dictate unique short phrases after launch, while the editor is busy, and in rapid pairs. Repeat with a clipboard manager active. Check each phrase appears exactly once, in order, and the formatted sample returns after two seconds.
+1. With Copy off and Paste automatically on, copy a formatted sample. Dictate unique short phrases in native and browser editors in both field modes. Check the clipboard stays unchanged throughout. For unsupported editors, verify one recoverable History entry and no claim of insertion. With Copy on, repeat in busy editors and in rapid pairs and verify each successful paste appears exactly once.
 2. Check a newer copy survives. Switch fields or apps before release and during processing. Confirm no paste reaches the new field. Verify an undelivered ordinary take is recoverable once in History, with no automatic retry.
 3. Repeat with Current field, Paste last dictation and private dictation separately. Current field can follow a change of field in the same app. Confirm private failures never add History or offer a saved copy. Restore the test settings afterward.
 

@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.17] — 2026-12-28
+
+### Fixed
+- **Dictation in Discord for Mac.** A finished dictation could appear in History while the message box stayed empty. With Copy off, OpenVoiceFlow now enters a single line directly and checks that it appeared, without changing your clipboard.
+- **Safer insertion in chat apps and browsers.** Discord, Slack, Claude, Brave, Chrome and Edge now require the original field to stay focused, like ChatGPT for Mac. If you switch drafts, OpenVoiceFlow stops.
+- **Clearer paste recovery.** If History shows **Check paste**, check the editor first. If the text is missing, click **Copy** and paste it manually. The warning stays visible after copying. Private dictation stays out of History.
+
 ## [0.8.16] — 2026-12-25
 
 ### Fixed

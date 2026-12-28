@@ -1660,7 +1660,7 @@ struct DashboardView: View {
                 }
                 if canPaste {
                     settingsHint(pasteAtCursor
-                        ? "Pastes at the current field in the same app, including password fields when Copy is on. With Copy off, the field must support direct insertion. ChatGPT for Mac always requires the original field."
+                        ? "Pastes at the current field in the same app, including password fields when Copy is on. With Copy off, the field must support direct insertion. Discord, Slack, ChatGPT, Claude, Brave, Chrome and Edge require the original field."
                         : "Skips changed fields, password fields and editors macOS can’t verify.")
                 } else {
                     settingsHint("Turn on automatic paste or choose a shortcut below to use this setting.")
@@ -2693,7 +2693,14 @@ private struct HistoryRow: View {
                 .font(.system(size: 12.5)).foregroundStyle(ink)
                 .lineLimit(1).truncationMode(.tail)
             Spacer()
-            if entry.awaitingDelivery == true && !isCopied {
+            if entry.pasteIssue != nil {
+                Label("Check paste", systemImage: "exclamationmark.circle")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ink)
+                    .fixedSize()
+                    .help("Automatic insertion wasn’t confirmed. Check the editor first. If the text is missing, use Copy and paste it manually.")
+                    .accessibilityHint("Check the editor before pasting manually.")
+            } else if entry.awaitingDelivery == true && !isCopied {
                 Label("Ready to copy", systemImage: "doc.badge.clock")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(ink)

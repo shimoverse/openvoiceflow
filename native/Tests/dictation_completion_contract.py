@@ -125,6 +125,8 @@ final class History {
     var rows:[String]=[]
     var firstDictationDay: Date? { nil }
     var missed:[UUID:String]=[:]
+    var issues:[UUID:String]=[:]
+    func notePasteIssue(_ reason:String, for id:UUID) { issues[id]=reason }
     var saves = true
     func record(app:String,text:String,words:Int,id:UUID,delivered:Bool) -> Bool {
         rows.append(text)
@@ -257,6 +259,8 @@ final class HUD {
                 "uncertain insertion must show a recovery hint instead of a success checkmark")
         unread.historyCopied(unreadID)
         unread.historyCopied(unreadID)
+        require(unread.historyStore.issues[unreadID] == "pasteUnconfirmed", "manual Copy erased the original miss")
+        require(c.historyStore.issues.isEmpty, "disabled paste is not a failed insertion")
         require(unread.discovery == [.pasteDispatched, .pasteUnconfirmed], "Copy cannot backfill paste counts")
         require(unread.usageCounters.count==1 && unread.historyStore.rows.count==1,
                 "recovering an unread paste must count once")

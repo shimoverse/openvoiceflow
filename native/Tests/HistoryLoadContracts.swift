@@ -60,13 +60,17 @@ struct Settings {
 
         let missed = UUID()
         empty.record(app: "Synthetic Editor", text: "Missed paste", words: 2, id: missed, delivered: false)
+        empty.notePasteIssue("caretMismatch", for: missed)
         let afterUpdate = HistoryStore(directory: fresh)
+        precondition(afterUpdate.entries.first?.pasteIssue == "caretMismatch")
         precondition(afterUpdate.acknowledgeDelivery(freshEntries[0].id) == nil)
         precondition(afterUpdate.acknowledgeDelivery(missed) == "Missed paste")
         precondition(afterUpdate.acknowledgeDelivery(missed) == nil)
         let afterCopy = HistoryStore(directory: fresh)
         precondition(afterCopy.entries.count == 2 && afterCopy.acknowledgeDelivery(missed) == nil)
-        print("A missed paste can be recovered after restart and counts only once")
+        precondition(afterCopy.entries.first?.pasteIssue == "caretMismatch")
+        precondition(afterCopy.entries.first?.awaitingDelivery == nil && afterCopy.entries.last?.pasteIssue == nil)
+        print("Recovery counts once and retains the original paste issue across restart")
 
         let valid = directory.appending(path: "valid")
         try FileManager.default.createDirectory(at: valid, withIntermediateDirectories: true)

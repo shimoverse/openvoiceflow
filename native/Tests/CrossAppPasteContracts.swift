@@ -21,8 +21,7 @@ import AppKit
                 .captureFocusedFieldAtStart(using: access).validatedAtRelease(using: access)
             return (target, access)
         }
-        for id in ["com.google.Chrome", "com.brave.Browser", "com.apple.Safari", "org.mozilla.firefox",
-                   "com.microsoft.edgemac", "com.apple.TextEdit", "example.unknown", nil] {
+        for id in ["com.apple.Safari", "org.mozilla.firefox", "com.apple.TextEdit", "example.unknown", nil] {
             var commands = 0
             let (ignored, access) = destination(id)
             let missed = await Paster.deliver("ignored", allowClipboard: { true }, to: ignored, isCurrent: { true },
@@ -40,18 +39,25 @@ import AppKit
         }
         print("PASS: unread temporary paste is unconfirmed across browsers, native and unknown apps")
 
-        let (directTarget, directAccess) = destination("com.google.Chrome")
-        let noField = DestinationAccess(frontmost: directAccess.frontmost, focused: { _ in nil },
-                                        pasteAtCursor: directAccess.pasteAtCursor)
-        let priorVersion = board.changeCount
-        let direct = await Paster.deliver("direct or no paste", allowClipboard: { false }, to: directTarget,
-            isCurrent: { true }, access: noField, clipboard: clipboard,
-            sendCommandV: { preconditionFailure("Copy off must never dispatch Command-V") })
-        precondition(direct == .fieldUnverified && read() == original && board.changeCount == priorVersion)
+        for id in ["com.google.Chrome", "com.brave.Browser", "com.hnc.Discord", "com.tinyspeck.slackmacgap"] {
+            let app = DestinationApplication(bundleID: id, processID: 7100)
+            let noField = DestinationAccess(frontmost: { app }, focused: { _ in nil }, pasteAtCursor: { true })
+            let priorVersion = board.changeCount
+            let target = DictationDestination(bundleID: id, processID: app.processID,
+                appName: "Fixture", clipboardVersion: priorVersion)
+                .captureFocusedFieldAtStart(using: noField).validatedAtRelease(using: noField)
+            for copy in [false, true] {
+                let status = await Paster.deliver("no field", allowClipboard: { copy }, to: target,
+                    isCurrent: { true }, access: noField, clipboard: clipboard,
+                    postTextEvent: { _, _ in preconditionFailure("unbound text event") },
+                    sendCommandV: { preconditionFailure("unbound paste") })
+                precondition(status == .fieldUnverified && read() == original && board.changeCount == priorVersion)
+            }
+        }
         print("PASS: unsupported direct paste never writes to the clipboard or dispatches Command-V")
 
 
-        for id in ["com.google.Chrome", "example.unknown"] {
+        for id in ["com.apple.Safari", "example.unknown"] {
             let (target, access) = destination(id)
             var slowReader: Task<String?, Never>?
             var commands = 0
@@ -64,7 +70,7 @@ import AppKit
                     }, sendCommandV: {
                         commands += 1
                         // An immediate manager read must not release a delayed editor's clipboard.
-                        if id == "com.google.Chrome" { precondition(read() == "slow editor") }
+                        if id == "com.apple.Safari" { precondition(read() == "slow editor") }
                         slowReader = Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(650))
                             precondition(sent)

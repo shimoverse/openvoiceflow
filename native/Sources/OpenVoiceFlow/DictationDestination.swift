@@ -108,7 +108,16 @@ struct DestinationAccess {
 /// cursor. Verified mode binds the field at accepted start, before audio.
 struct DictationDestination {
     let bundleID: String?
-    var isCodex: Bool { bundleID == "com.openai.codex" }
+    // Only these editors get process-directed events. Bind the original
+    // field in both modes so a delayed event cannot follow a different draft.
+    var requiresVerifiedEditor: Bool {
+        switch bundleID {
+        case "com.openai.codex", "com.hnc.Discord", "com.tinyspeck.slackmacgap",
+             "com.anthropic.claudefordesktop", "com.brave.Browser", "com.google.Chrome",
+             "com.google.Chrome.canary", "com.microsoft.edgemac": return true
+        default: return false
+        }
+    }
     let processID: pid_t
     let appName: String
     let clipboardVersion: Int
@@ -138,9 +147,7 @@ struct DictationDestination {
     }
     func captureFocusedFieldAtStart(using access: DestinationAccess = .live) -> Self {
         guard release == .unchecked, focus == nil else { return self }
-        // ChatGPT receives process-directed input. Bind the original editor even
-        // in Current field mode so moving to another draft cannot redirect it.
-        if access.pasteAtCursor(), bundleID != "app.openvoiceflow", !isCodex {
+        if access.pasteAtCursor(), bundleID != "app.openvoiceflow", !requiresVerifiedEditor {
             if let failure = cursorFailure(using: access) {
                 return replacing(focus: nil, release: .failed(failure))
             }
@@ -194,14 +201,14 @@ struct DictationDestination {
                          retry: Bool = true) -> (DestinationFocus?, DestinationFailure?) {
         guard access.trusted() else { return (nil, .accessibilityMissing) }
         guard matchesApplication(using: access) else { return (nil, .targetChanged) }
-        // Allow one extra Codex lookup only for a previously verified field.
+        // Allow one extra lookup only for a previously verified field.
         // A busy Mac may resume late. Skip any remaining delay in that case,
         // but still check the original field before giving up.
         let finalRetry = ProcessInfo.processInfo.systemUptime + 0.08
         var current = access.focused(processID)
-        // Don't wait for a different field to appear before recording in
-        // ChatGPT. Only a previously bound editor may recover a transient loss.
-        let retries = isCodex ? (expected == nil ? 0 : 2) : 1
+        // For process-directed input, never wait for another field to appear
+        // at recording start. Only an already bound editor may recover.
+        let retries = requiresVerifiedEditor ? (expected == nil ? 0 : 2) : 1
         for attempt in 0..<(retry ? retries : 0) {
             guard current == nil else { break }
             guard access.trusted() else { return (nil, .accessibilityMissing) }

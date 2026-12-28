@@ -1413,6 +1413,12 @@ final class AppController: ObservableObject {
         defer {
             // The built-in onboarding preview intentionally has no input field.
             let preview = onboarding && destination.bundleID == "app.openvoiceflow"
+            // The row may already have been saved while we waited for the
+            // editor. Keep the original failure even after a successful Copy.
+            if attempted && !onboarding && status != .pasteDispatched {
+                let issue = pasteDetail?.rawValue ?? pasteDiagnostic(status, attempted: true, detail: nil).rawValue
+                historyStore.notePasteIssue(issue, for: take.id)
+            }
             if !preview || (status != .fieldUnverified && status != .unsafeField) {
                 recordPasteOutcome(status, attempted: attempted, detail: pasteDetail, take: take,
                                    destination: destination, current: current, reporting: reporting, duration: pasteDuration)

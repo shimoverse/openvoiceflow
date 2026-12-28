@@ -1077,11 +1077,14 @@ struct DashboardView: View {
                             edit: { editingEntry = entry },
                             delete: { deletingEntry = entry },
                             isCopied: copyFeedback.isCopied(entry.id),
+                            copyFailed: copyFeedback.failedEntryID == entry.id,
                             onCopy: {
                                 if Paster.copy(entry.text) {
                                     controller.historyCopied(entry.id)
                                     copyFeedback.markCopied(entry.id)
                                     usageCounters.record(.historyCopied)
+                                } else {
+                                    copyFeedback.markFailed(entry.id)
                                 }
                             }
                         )
@@ -1660,7 +1663,7 @@ struct DashboardView: View {
                 }
                 if canPaste {
                     settingsHint(pasteAtCursor
-                        ? "Pastes at the current field in the same app, including password fields when Copy is on. With Copy off, the field must support direct insertion. Discord, Slack, ChatGPT, Claude, Brave, Chrome and Edge require the original field."
+                        ? "Keep the field selected until your words appear. Known password fields are skipped. With Copy on, an unidentified field could still be a password field. With Copy off, the field must support direct insertion."
                         : "Skips changed fields, password fields and editors macOS can’t verify.")
                 } else {
                     settingsHint("Turn on automatic paste or choose a shortcut below to use this setting.")
@@ -2663,6 +2666,7 @@ private struct HistoryRow: View {
     let edit: () -> Void
     let delete: () -> Void
     let isCopied: Bool
+    let copyFailed: Bool
     let onCopy: () -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -2719,8 +2723,12 @@ private struct HistoryRow: View {
             } label: { Image(systemName:"ellipsis.circle") }.menuStyle(.borderlessButton)
                 .fixedSize().accessibilityLabel("Dictation actions")
             Button(action: onCopy) {
-                Label(isCopied ? "Copied" : "Copy",
-                      systemImage: isCopied ? "checkmark" : "doc.on.doc")
+                if copyFailed {
+                    Label("Copy failed", systemImage: "exclamationmark.circle")
+                        .help("Try again or choose Edit to select the full text.")
+                } else {
+                    Label(isCopied ? "Copied" : "Copy", systemImage: isCopied ? "checkmark" : "doc.on.doc")
+                }
             }
             .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(dark ? DT.emberDark : DT.emberLight)
             .animation(.easeOut(duration: 0.15), value: isCopied)

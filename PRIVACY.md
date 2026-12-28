@@ -8,10 +8,14 @@ Routing uses the app’s bundle identifier. The hotkey captures the app’s iden
 
 **Settings → Paste & Clipboard → Paste into** applies across apps. OpenVoiceFlow keeps the old **Paste at cursor** choice. On maps to **Current field** and Off maps to **Original field only**. With no saved choice, the default changed from **Original field only** in 0.8.4 to **Current field** in 0.8.5.
 
-- **Current field** follows the focused field in the original app. When Copy is on, it can send ⌘V to a field macOS can’t identify, including a password field. With Copy off, direct insertion requires a compatible editable field.
+- **Current field** uses the field selected in the original app when you release the hotkey. Keep it selected until your words appear. For extra protection, Discord, Slack, ChatGPT for Mac, Claude, Chrome (including Canary), Brave and Edge require the original field in both modes. Known password and read-only fields are skipped.
 - **Original field only** requires the original editable field. In this mode and inside OpenVoiceFlow itself, Accessibility checks window and field identity, role, editability and enabled status at recording start, release and delivery. A changed, secure, read-only or unverifiable field blocks automatic paste.
 
-In **ChatGPT for Mac** (`com.openai.codex`), Discord, Slack, Claude, Chrome (including Canary), Brave and Edge, both modes require the same verified field at recording start, release and delivery. With Copy off, OpenVoiceFlow sends a single Unicode keyboard event to the app’s process for a compatible text area. It never sends a Return key. Keyboard monitoring software may observe synthetic input. With either Copy choice, OpenVoiceFlow checks the caret and expected inserted range locally. In Discord, when a field reports two characters and the caret is between them, it checks for the invisible empty-editor marker before insertion. It does not store or transmit editor content. If the result is uncertain, it never types or pastes the text again automatically. Focus can still change after the last check.
+The input method depends on the editor’s capabilities. If a newly opened app does not report a focused field, OpenVoiceFlow can ask for the app’s Accessibility role and briefly recheck the same window. It does not request access to individual websites. With Copy off it sends one Unicode input to the active app for a compatible single line. Multiline text requires a writable text area and uses direct replacement, never a Return key. Keyboard monitoring software may observe synthetic input.
+
+With Copy on, if an app explicitly does not support identifying the focused control, Current field may send ⌘V to the same active window. An unidentified control could be a password field. Private dictation and Original field only require an identified editor. A timeout or missing focus does not authorize a window paste.
+
+With either Copy choice, OpenVoiceFlow checks the caret and expected inserted range locally where available. When a field reports two characters and the caret is between them, it checks for an invisible empty-editor marker before insertion. It does not store or transmit editor content. If insertion cannot be confirmed, OpenVoiceFlow never repeats the input automatically. Focus may still change after the last check.
 
 If automatic insertion fails or cannot be confirmed, non-private History keeps a local reason code with the dictation, even after Copy. This adds no fields to automatic reports.
 
@@ -157,7 +161,7 @@ You can change these defaults in the app.
 | **Cleanup backend** | **Off** | Skip rewriting, use on-device Apple or local Ollama, or send transcript text and applicable context to a cloud provider you choose. |
 | **Spelling corrections** | Approve individually | Edit a result in History and approve a suggested replacement. Manage local rules under Personalize → Dictionary. |
 | **Paste automatically** | **on** | Delivers the ready dictation in the original app through direct insertion or clipboard paste, depending on Copy. |
-| **Paste into** | **Current field** | With Copy on, the current field can include password fields. Choose **Original field only** to require the same verified editable field. |
+| **Paste into** | **Current field** | Keep the field selected after release. Known password fields are skipped. With Copy on, an unidentified control could still be a password field. Choose **Original field only** to require the same verified editable field. |
 | **Paste last dictation** | **off** | Registers the selected shortcut while listening. Sends the latest session result. Uses the clipboard temporarily only when Copy is on. |
 | **Copy finished dictation to clipboard** | **off** | Allows clipboard use and leaves an ordinary result available to paste. When off, automatic delivery leaves the clipboard untouched. Use History for manual Copy. |
 | **OpenRouter speech** | **off** | Enable separately with your own OpenRouter key to send the full recording after release. |

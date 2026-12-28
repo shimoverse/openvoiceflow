@@ -56,12 +56,14 @@ struct Runner {
         feedback.markCopied(first, dismissAfterNanoseconds: 800_000_000)
         let firstIsCopied = feedback.isCopied(first)
         precondition(firstIsCopied)
+        feedback.markFailed(first)
+        precondition(!feedback.isCopied(first) && feedback.failedEntryID == first)
 
         feedback.markCopied(second, dismissAfterNanoseconds: 100_000_000)
         let firstWasCleared = !feedback.isCopied(first)
         let secondIsCopied = feedback.isCopied(second)
         precondition(firstWasCleared)
-        precondition(secondIsCopied)
+        precondition(secondIsCopied && feedback.failedEntryID == nil)
 
         try? await Task.sleep(nanoseconds: 400_000_000)
         let secondWasDismissed = !feedback.isCopied(second)

@@ -21,7 +21,7 @@ import ApplicationServices
         let menu = NSMenu()
         let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
         let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(NSMenuItem(title: "Paste", action: Selector(("paste:")), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
         editItem.submenu = editMenu
         menu.addItem(editItem)
         NSApp.mainMenu = menu
@@ -65,7 +65,7 @@ import ApplicationServices
         }
         let clipboardBefore = snapshotClipboard()
         let live = DestinationAccess.live
-        let verified = DestinationAccess(frontmost: live.frontmost, focused: live.focused,
+        let verified = DestinationAccess(frontmost: live.frontmost, focused: live.focused, recheck: live.recheck,
                                          trusted: live.trusted, pasteAtCursor: { false })
         await focus(richText)
         let richTarget = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: verified).validatedAtRelease(using: verified)
@@ -130,12 +130,11 @@ import ApplicationServices
             print("FAIL: secure field was not blocked; status=\(blockedSecure)"); return
         }
         print("PASS REAL-MAC: empty NSSecureTextField rejected; no secure content read or entered")
-        let cursor = DestinationAccess(frontmost: live.frontmost, focused: { _ in
-            preconditionFailure("default paste must not inspect the field")
-        }, trusted: live.trusted, pasteAtCursor: live.pasteAtCursor)
+        let cursor = DestinationAccess.live
         guard cursor.pasteAtCursor() else {
             print("BLOCKED: run the fixture in a clean preference domain"); status = 2; return
         }
+        await focus(first)
         let cursorStart = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: cursor)
         await focus(second)
         let cursorTarget = cursorStart.validatedAtRelease(using: cursor)
@@ -145,16 +144,28 @@ import ApplicationServices
               snapshotClipboard() == clipboardBefore else {
             print("FAIL: cursor delivery did not follow the current field or restore the clipboard"); return
         }
-        await focus(secure)
-        let secureCursor = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: cursor)
-            .validatedAtRelease(using: cursor)
-        let secureStatus = await Paster.deliver("Synthetic test only", allowClipboard: { true }, to: secureCursor,
-                                               isCurrent: { true }, access: cursor)
-        guard secureStatus == .pasteDispatched, secure.stringValue == "Synthetic test only",
-              snapshotClipboard() == clipboardBefore else {
-            print("FAIL: cursor paste in synthetic secure field or clipboard restoration failed"); return
+        for copy in [false, true] {
+            await focus(second)
+            let bound = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: cursor)
+                .validatedAtRelease(using: cursor)
+            let originalVersion = NSPasteboard.general.changeCount
+            await focus(first)
+            let moved = await Paster.deliver("MUST NOT PASTE", allowClipboard: { copy }, to: bound,
+                                             isCurrent: { true }, access: cursor)
+            guard moved == .targetChanged, first.stringValue == "Synthetic stable-field paste.",
+                  second.stringValue == "Synthetic cursor paste", NSPasteboard.general.changeCount == originalVersion else {
+                print("FAIL: Current field followed a field switch after release"); return
+            }
+            await focus(secure)
+            let secureCursor = DictationDestination.captureEvent().captureFocusedFieldAtStart(using: cursor)
+                .validatedAtRelease(using: cursor)
+            let secureStatus = await Paster.deliver("MUST NOT PASTE", allowClipboard: { copy }, to: secureCursor,
+                                                   isCurrent: { true }, access: cursor)
+            guard secureStatus == .unsafeField, secure.stringValue.isEmpty, NSPasteboard.general.changeCount == originalVersion else {
+                print("FAIL: Current field accepted a synthetic secure field"); return
+            }
         }
-        print("PASS REAL-MAC: cursor mode followed the active field and pasted into NSSecureTextField")
+        print("PASS REAL-MAC: Current field follows focus until release and blocks changed and secure fields")
         status = 0
     }
 }

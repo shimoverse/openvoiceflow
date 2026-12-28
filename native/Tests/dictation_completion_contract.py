@@ -106,7 +106,7 @@ struct FixtureSettings {
     static var queued = false
     static var clipboardAttempts = 0
     static func deliver(_ text:String,allowClipboard:()->Bool,to:DictationDestination,isCurrent:()->Bool,
-                        keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },
+                        allowWindowOnlyPaste:Bool=true,keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },
                         onCopy:(()->Void)?=nil, onExtendedWait:()->Void = {}, onWait:(Bool)->Void = { _ in },
                         onFailure:(PasteFailureDetail)->Void = { _ in }) async -> DeliveryStatus {
         if allowClipboard() { clipboardAttempts += 1 }

@@ -32,7 +32,8 @@ def test_paste_preference_maps_both_previous_choices_and_does_not_hide_the_risk(
     assert 'Text("Current field").tag(true)' in visible
     assert 'Text("Original field only").tag(false)' in visible
     assert "controller.settings.autoPaste || controller.pasteShortcut != .off" in visible
-    assert "including password fields" in visible
+    assert "Known password fields are skipped" in visible
+    assert "an unidentified field could still be a password field" in visible
     assert ".id(DiscoveryItem.paste)" in visible
     assert "Clipboard managers can retain text" in visible
     assert "Prepare VS Code accessibility" in advanced

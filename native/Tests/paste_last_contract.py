@@ -15,7 +15,8 @@ swift += r"""
 extension DictationDestination {
     static func captureEvent() -> Self { .init(appName:"New App",clipboardVersion: NSPasteboard.general.changeCount) }
     func captureFocusedFieldAtStart() -> Self { self }
-    func validatedAtRelease() -> Self { self }
+    static var bindings = 0
+    func validatedAtRelease() -> Self { Self.bindings += 1; return self }
 }
 """
 swift = swift.replace("import Foundation", "import Foundation\nimport Carbon.HIToolbox\nimport CoreGraphics", 1)
@@ -54,7 +55,9 @@ swift += r"""
         let c = AppController()
         c.pasteShortcut = .commandShiftV
         func replay() async {
+            let before = DictationDestination.bindings
             c.pressShortcut()
+            if c.replaying { precondition(DictationDestination.bindings == before + 1) }
             c.pressShortcut()
             while c.replaying { await Task.yield() }
         }

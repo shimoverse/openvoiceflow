@@ -6,7 +6,7 @@ import ApplicationServices
 private final class Editor {
     static var live = Editor()
     let app: DestinationApplication
-    init(_ id: String = "com.openai.codex") {
+    init(_ id: String? = "com.openai.codex") {
         app = DestinationApplication(bundleID: id, processID: 7100)
     }
     let window = AXUIElementCreateApplication(7101)
@@ -15,13 +15,16 @@ private final class Editor {
     var text = ""
     var selection = NSRange(location: 0, length: 0)
     var moved = false, secure = false, selectionTimedOut = false
+    var role = "AXTextArea"
+    var writable = true, applyWrite = false
+    var selectionResult = AXError.success, writeResult = AXError.success
     var reads = 0, axWrites = 0
     var onRead: (Int) -> Void = { _ in }
 
     func access(cursor: Bool) -> DestinationAccess {
         DestinationAccess(frontmost: { self.app }, focused: { _ in
             DestinationFocus(window: self.window, field: self.moved ? self.other : self.field,
-                             role: "AXTextArea", subrole: self.secure ? "AXSecureTextField" : nil,
+                             role: self.role, subrole: self.secure ? "AXSecureTextField" : nil,
                              editable: true, enabled: true)
         }, pasteAtCursor: { cursor })
     }
@@ -41,14 +44,17 @@ private final class Editor {
 func AXUIElementIsAttributeSettable(_ field: AXUIElement, _ name: CFString,
                                      _ out: UnsafeMutablePointer<DarwinBoolean>) -> AXError {
     precondition(name as String == kAXSelectedTextAttribute)
-    out.pointee = true
+    out.pointee = DarwinBoolean(Editor.live.writable)
     return .success
 }
 
 func AXUIElementSetAttributeValue(_ field: AXUIElement, _ name: CFString, _ value: CFTypeRef) -> AXError {
-    // Actual ChatGPT failure: writable, AXSuccess, unchanged caret and draft.
-    Editor.live.axWrites += 1
-    return .success
+    let editor = Editor.live
+    precondition(CFEqual(field, editor.field) && !editor.moved && !editor.secure && editor.writable)
+    precondition(name as String == kAXSelectedTextAttribute)
+    editor.axWrites += 1
+    if editor.applyWrite { editor.insert(value as! String) }
+    return editor.writeResult
 }
 
 func AXUIElementCopyAttributeValue(_ field: AXUIElement, _ name: CFString,
@@ -63,6 +69,7 @@ func AXUIElementCopyAttributeValue(_ field: AXUIElement, _ name: CFString,
     editor.reads += 1
     editor.onRead(editor.reads)
     if editor.selectionTimedOut && editor.reads == 1 { return .cannotComplete }
+    if editor.selectionResult != .success { return editor.selectionResult }
     var range = CFRange(location: editor.selection.location, length: editor.selection.length)
     out.pointee = AXValueCreate(.cfRange, &range)
     return .success
@@ -86,18 +93,21 @@ func AXUIElementCopyParameterizedAttributeValue(_ field: AXUIElement, _ name: CF
         precondition(board.setString("previous", forType: .string))
         let clipboard = SystemDictationPasteboard(board)
         let sample = "OVF 🧭 नमस्ते 世界!"
-        let apps = ["com.openai.codex", "com.hnc.Discord", "com.brave.Browser", "com.google.Chrome",
-                    "com.tinyspeck.slackmacgap", "com.microsoft.edgemac", "com.google.Chrome.canary",
-                    "com.anthropic.claudefordesktop"]
+        let unknown = "test.\(UUID().uuidString)"
+        let original = ["com.openai.codex", "com.hnc.Discord", "com.brave.Browser", "com.google.Chrome",
+                        "com.tinyspeck.slackmacgap", "com.microsoft.edgemac", "com.google.Chrome.canary",
+                        "com.anthropic.claudefordesktop"]
+        let apps: [String?] = original + ["com.apple.Safari", "org.mozilla.firefox", "com.apple.TextEdit", unknown, nil]
         for (id, cursor) in apps.flatMap({ [($0, true), ($0, false)] }) {
             let editor = Editor(id)
             Editor.live = editor
             let access = editor.access(cursor: cursor)
             func start() -> DictationDestination { editor.target(access, version: board.changeCount) }
-            func direct(_ text: String, expected: DeliveryStatus, events: Int = 0,
+            func direct(_ text: String, expected: DeliveryStatus, events: Int = 0, writes: Int = 0,
                         to captured: DictationDestination? = nil, current: Bool = true,
                         issue: PasteFailureDetail? = nil, onWait: () -> Void = {}, apply: (String) -> Void = { _ in }) async {
                 let before = board.changeCount
+                let beforeWrites = editor.axWrites
                 let target = (captured ?? start()).validatedAtRelease(using: access)
                 var keys: [CGEventType] = []
                 var actualIssue: PasteFailureDetail?
@@ -120,10 +130,10 @@ func AXUIElementCopyParameterizedAttributeValue(_ field: AXUIElement, _ name: CF
                     }, sendCommandV: { preconditionFailure("Copy off must never use the clipboard") })
                 if let issue { precondition(actualIssue == issue) }
                 precondition(keys == (events == 0 ? [] : [.keyDown, .keyUp]))
-                precondition(status == expected && editor.axWrites == 0 && before == board.changeCount)
+                precondition(status == expected && editor.axWrites == beforeWrites + writes && before == board.changeCount)
             }
 
-            if id == "com.hnc.Discord" {
+            if id == "com.hnc.Discord" || id == unknown {
                 // Empty Slate fields can start with the caret AFTER a marker.
                 // The actual first edit discards the marker and its newline.
                 func reset() {
@@ -166,7 +176,10 @@ func AXUIElementCopyParameterizedAttributeValue(_ field: AXUIElement, _ name: CF
             precondition(editor.text == "🙌 " + sample + sample + " draft")
             await direct("wrong", expected: .pasteUnconfirmed, events: 1, issue: .textMismatch, apply: { _ in editor.insert("other") })
 
-            let captured = start()
+            // Before release only Current field in a generic app may follow
+            // a move. After release even a retry must keep the same field.
+            let anchored = !cursor || original.contains(id ?? "")
+            let captured = anchored ? start() : start().validatedAtRelease(using: access)
             editor.moved = true
             await direct(sample, expected: .targetChanged, to: captured)
             editor.moved = false
@@ -201,8 +214,47 @@ func AXUIElementCopyParameterizedAttributeValue(_ field: AXUIElement, _ name: CF
                          "an unreadable selection must stop paste before changing the clipboard")
             editor.selectionTimedOut = false
             await direct(sample, expected: .copyAvailable, current: false)
-            for unsafe in ["a\nb", "x\t", "a\0b", String(repeating: "x", count: 65_537)] {
+            for unsafe in ["x\t", "a\0b", "a\n\tb", "\u{009D}", "\u{F700}", "a\n\u{F700}",
+                           String(repeating: "x", count: 65_537)] {
                 await direct(unsafe, expected: .fieldUnverified)
+            }
+            // Literal multiline replacement never simulates Return. Failure
+            // or timeout after a write must not trigger another input path.
+            editor.text = ""
+            editor.selection = NSRange(location: 0, length: 0)
+            editor.writable = false
+            await direct("a\nb", expected: .fieldUnverified, issue: .directInputUnsupported)
+            await direct(sample, expected: .pasteDispatched, events: 1, apply: editor.insert)
+            editor.writable = true
+            await direct("a\nb", expected: .pasteUnconfirmed, writes: 1, issue: .caretMismatch)
+            editor.applyWrite = true
+            let beforeLines = editor.text
+            await direct("a\nb", expected: .pasteDispatched, writes: 1)
+            editor.writeResult = .cannotComplete
+            await direct("c\nd", expected: .pasteUnconfirmed, writes: 1, issue: .writeTimedOut)
+            precondition(editor.text == beforeLines + "a\nbc\nd")
+            editor.applyWrite = false
+            editor.writeResult = .success
+            if id == unknown {
+                for role in ["AXTextField", "AXComboBox", "AXGroup", "AXWebArea", "AXSearchField"] {
+                    editor.role = role
+                    let draft = editor.text
+                    await direct(sample, expected: .pasteDispatched, events: 1, apply: editor.insert)
+                    await direct("a\nb", expected: .fieldUnverified, issue: .directInputUnsupported)
+                    precondition(editor.text == draft + sample)
+                }
+                editor.role = "AXTextArea"
+                for error in [AXError.attributeUnsupported, .noValue] {
+                    let draft = editor.text
+                    editor.selectionResult = error
+                    await direct(sample, expected: .pasteUnconfirmed, events: 1, issue: .selectionUnavailable,
+                                 apply: editor.insert)
+                    await direct("a\nb", expected: .fieldUnverified, issue: .directInputUnsupported)
+                    precondition(editor.text == draft + sample)
+                }
+                editor.selectionResult = .cannotComplete
+                await direct(sample, expected: .fieldUnverified, issue: .selectionUnavailable)
+                editor.selectionResult = .success
             }
             editor.text = ""
             editor.selection = NSRange(location: 0, length: 0)
@@ -251,6 +303,6 @@ func AXUIElementCopyParameterizedAttributeValue(_ field: AXUIElement, _ name: CF
                 precondition(!copied && board.string(forType: .string) == "newer")
             }
         }
-        print("PASS: 8 verified apps, both modes, Discord marker, exact UTF-16 replacement, delayed/ignored/wrong input, 800 rapid inserts, focus and clipboard safety")
+        print("PASS: \(apps.count) simulated app identities, both modes, web marker, exact UTF-16 replacement, delayed/ignored/wrong input, literal multiline, \(apps.count * 100) rapid inserts, focus and clipboard safety")
     }
 }

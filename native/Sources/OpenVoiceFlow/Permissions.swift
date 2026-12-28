@@ -72,7 +72,7 @@ enum Permission: CaseIterable {
         case .microphone:
             return "I only listen while the key is held. Nothing is recorded before or after."
         case .accessibility:
-            return "I press ⌘V on your behalf. I don't read what's on your screen."
+            return "I type or paste into the focused field and check the result on this Mac."
         case .inputMonitoring:
             return "One key — the one you choose. Every other keystroke passes straight through."
         }

@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.18] — 2026-12-28
+
+### Fixed
+- **Dictation across Mac apps and websites.** OpenVoiceFlow now uses the focused editor’s capabilities to enter text, including in apps it hasn’t seen before. It also handles a newly opened browser that takes a moment to report the active text field. With Copy off, the clipboard stays untouched.
+- **Keep your draft in the right field.** Keep the editor selected until the words appear. If the field changes after release or macOS identifies a password field, automatic insertion stops. Paste last dictation now captures the field when you press the shortcut.
+- **Check the result without repeating yourself.** If the editor can’t confirm insertion, check the draft before using History → Copy. OpenVoiceFlow never repeats an uncertain paste automatically. History now shows when a manual copy fails. Private dictation has no saved copy.
+
 ## [0.8.17] — 2026-12-28
 
 ### Fixed

@@ -37,7 +37,11 @@ private final class SyntheticClipboard: DictationPasteboard {
         let clipboard = SyntheticClipboard()
         func deliver(_ target: DictationDestination) async -> DeliveryStatus {
             await Paster.deliver("synthetic dictation", allowClipboard: { true }, to: target, isCurrent: { true }, access: access,
-                clipboard: clipboard, sendCommandV: { dispatches += 1; return true }, wait: {})
+                clipboard: clipboard, sendCommandV: {
+                    dispatches += 1
+                    ClipboardEditor.insert(clipboard.text)
+                    return true
+                }, wait: {})
         }
         // First launch and upgrades without a saved choice must use the same
         // path before the dashboard opens. Never touch the user's preferences.
@@ -47,29 +51,47 @@ private final class SyntheticClipboard: DictationPasteboard {
         let key = DestinationAccess.cursorPasteKey
         precondition(defaults.object(forKey: key) == nil)
         var permitted = true
+        var cursorQueries = 0
         let cursor = DestinationAccess(frontmost: { front }, focused: { _ in
-            preconditionFailure("default paste must never wait for an editable field or retry AX")
+            cursorQueries += 1
+            return focused
         }, trusted: { permitted }, pasteAtCursor: { DestinationAccess.cursorPasteEnabled(in: defaults) })
         let startCursor = event().captureFocusedFieldAtStart(using: cursor)
         precondition(startCursor.deliveryFailure(using: cursor) != nil, "cursor mode still requires release")
+        precondition(cursorQueries == 0, "Current field must not delay the start of audio")
         let ready = startCursor.validatedAtRelease(using: cursor)
+        precondition(cursorQueries == 1, "bind the current editor once at release")
         var cursorDispatches = 0
         func pasteAtCursor(_ target: DictationDestination, _ board: SyntheticClipboard) async -> DeliveryStatus {
             var sent = false, saved = false
             return await Paster.deliver("cursor sample", allowClipboard: { true }, to: target, isCurrent: { true }, access: cursor,
                 clipboard: board, onWait: { delivered in
-                    precondition(delivered && sent && !saved, "ready paste must precede History I/O")
+                    precondition(!delivered && sent && !saved, "post before History I/O but wait for editor acknowledgement")
                     saved = true
                 }, sendCommandV: {
                     precondition(board.text == "cursor sample")
                     cursorDispatches += 1
                     sent = true
+                    ClipboardEditor.insert(board.text)
                     return true
                 }, wait: { precondition(saved, "History should not wait for clipboard restoration") })
         }
         let original = SyntheticClipboard()
         let cursorResult = await pasteAtCursor(ready, original)
-        precondition(cursorResult == .pasteDispatched && original.text == "user clipboard" && cursorDispatches == 1)
+        precondition(cursorResult == .pasteDispatched && original.text == "user clipboard" &&
+                     cursorDispatches == 1 && ClipboardEditor.text == "cursor sample")
+        let first = focused
+        focused = DestinationFocus(window: window, field: secondField, role: "AXTextArea", subrole: nil,
+                                   editable: true, enabled: true)
+        precondition(startCursor.validatedAtRelease(using: cursor).deliveryFailure(using: cursor) == nil,
+                     "Current field may follow a move before release")
+        for target in [ready, ready.validatedAtRelease(using: cursor)] {
+            let untouched = SyntheticClipboard()
+            let blocked = await pasteAtCursor(target, untouched)
+            precondition(blocked == .targetChanged && untouched.writes == 0 && cursorDispatches == 1,
+                         "a delayed result or retry cannot follow focus after release")
+        }
+        focused = first
         let changed = SyntheticClipboard()
         changed.onSnapshot = { front = .init(bundleID: app.bundleID, processID: 7009) }
         let changedResult = await pasteAtCursor(ready, changed)
@@ -107,7 +129,7 @@ private final class SyntheticClipboard: DictationPasteboard {
             appName: "OpenVoiceFlow", clipboardVersion: 9)
             .captureFocusedFieldAtStart(using: ownAccess).validatedAtRelease(using: ownAccess)
         precondition(onboarding.deliveryFailure(using: ownAccess) == .fieldUnverified)
-        print("PASS: default Cursor paste skips field lookups, respects opt-out, app identity, permissions and clipboard ownership")
+        print("PASS: Current field binds at release, respects opt-out, app identity, permissions and clipboard ownership")
         // ChatGPT may not read the temporary clipboard until well after the key event.
         let chat = DestinationApplication(bundleID: "com.openai.codex", processID: 7100)
         let chatAccess = DestinationAccess(frontmost: { chat }, focused: { _ in focused }, pasteAtCursor: { true })
@@ -183,8 +205,9 @@ private final class SyntheticClipboard: DictationPasteboard {
             transientReads += 1
             return transientReads == 1 ? nil : focused
         }, pasteAtCursor: { false })
-        let recovered = event().captureFocusedFieldAtStart(using: flaky).validatedAtRelease(using: flaky)
-        precondition(recovered.matchesFocusedField(using: access), "transient missing AX focus at start must recover while the same app and field remain focused")
+        let missed = event().captureFocusedFieldAtStart(using: flaky).validatedAtRelease(using: flaky)
+        precondition(missed.deliveryFailure(using: access) == .fieldUnverified && transientReads == 1,
+                     "a failed initial capture cannot bind to a new field that appeared later")
         var releaseReads = 0
         let flakyRelease = DestinationAccess(frontmost: { front }, focused: { _ in
             releaseReads += 1
@@ -363,14 +386,14 @@ private final class SyntheticClipboard: DictationPasteboard {
         var keptDispatches = 0; var keptCopies = 0
         let kept = await Paster.deliver("final rewritten text", allowClipboard: { true }, to: keepTarget, isCurrent: { true }, access: access,
             clipboard: keptClipboard, keepOnClipboard: true, onCopy: { keptCopies += 1 },
-            sendCommandV: { keptDispatches += 1; return true }, wait: {})
+            sendCommandV: { keptDispatches += 1; ClipboardEditor.insert(keptClipboard.text); return true }, wait: {})
         precondition(kept == .pasteDispatched && keptDispatches == 1 && keptCopies == 1 &&
                      keptClipboard.text == "final rewritten text",
                      "opted-in copy must retain exactly the finished text after paste dispatch")
         let newerClipboard = SyntheticClipboard(); var newerCopies = 0
         let newer = await Paster.deliver("dictated text", allowClipboard: { true }, to: keepTarget, isCurrent: { true }, access: access,
             clipboard: newerClipboard, keepOnClipboard: true, onCopy: { newerCopies += 1 },
-            sendCommandV: { true }, wait: {
+            sendCommandV: { ClipboardEditor.insert(newerClipboard.text); return true }, wait: {
                 newerClipboard.text = "newer user copy"; newerClipboard.changeCount += 1
             })
         precondition(newer == .pasteDispatched && newerCopies == 0 && newerClipboard.text == "newer user copy",
@@ -378,14 +401,15 @@ private final class SyntheticClipboard: DictationPasteboard {
         let disabledClipboard = SyntheticClipboard(); var disabledCopies = 0; var stillEnabled = true
         let turnedOff = await Paster.deliver("dictated text", allowClipboard: { true }, to: keepTarget, isCurrent: { true }, access: access,
             clipboard: disabledClipboard, keepOnClipboard: true, shouldKeep: { stillEnabled },
-            onCopy: { disabledCopies += 1 }, sendCommandV: { true }, wait: { stillEnabled = false })
+            onCopy: { disabledCopies += 1 }, sendCommandV: { ClipboardEditor.insert(disabledClipboard.text); return true },
+            wait: { stillEnabled = false })
         precondition(turnedOff == .pasteDispatched && disabledCopies == 0 && disabledClipboard.text == "user clipboard",
                      "turning Copy off while paste is in flight must restore the original clipboard")
         let cancelledClipboard = SyntheticClipboard(); var cancelledCopies = 0; var stillCurrent = true
         let cancelledAfterDispatch = await Paster.deliver("dictated text", allowClipboard: { true }, to: keepTarget,
             isCurrent: { stillCurrent }, access: access, clipboard: cancelledClipboard,
             keepOnClipboard: true, onCopy: { cancelledCopies += 1 },
-            sendCommandV: { true }, wait: { stillCurrent = false })
+            sendCommandV: { ClipboardEditor.insert(cancelledClipboard.text); return true }, wait: { stillCurrent = false })
         precondition(cancelledAfterDispatch == .pasteDispatched && cancelledCopies == 0 &&
                      cancelledClipboard.text == "user clipboard",
                      "superseding a take during paste wait must restore its owned clipboard")

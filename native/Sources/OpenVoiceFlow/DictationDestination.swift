@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
 struct DestinationApplication: Equatable {
     let bundleID: String?
@@ -18,13 +19,18 @@ struct DestinationFocus {
     /// Some editable macOS text views omit AXEnabled entirely. An explicit
     /// `false` still blocks delivery; editability must be proven separately.
     let enabled: Bool?
+    /// Some apps explicitly don't implement AXFocusedUIElement. A window
+    /// can anchor a user-enabled paste but never authorize typing into it.
+    var windowOnly = false
 
     var acceptsPaste: Bool {
-        ["AXTextField", "AXTextArea"].contains(role)
+        !windowOnly && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField",
+                        "AXGroup", "AXWebArea"].contains(role)
             && subrole != "AXSecureTextField" && editable && enabled != false
     }
     func sameIdentity(as other: Self) -> Bool {
-        CFEqual(window, other.window) && CFEqual(field, other.field)
+        windowOnly == other.windowOnly && role == other.role && subrole == other.subrole
+            && CFEqual(window, other.window) && CFEqual(field, other.field)
     }
 }
 
@@ -32,6 +38,7 @@ struct DestinationFocus {
 struct DestinationAccess {
     let frontmost: () -> DestinationApplication?
     let focused: (pid_t) -> DestinationFocus?
+    let recheck: (pid_t) -> DestinationFocus?
     let trusted: () -> Bool
     static let cursorPasteKey = "pasteAtCursor"
     static let cursorPasteDefault = true
@@ -45,8 +52,10 @@ struct DestinationAccess {
     }
 
     init(frontmost: @escaping () -> DestinationApplication?, focused: @escaping (pid_t) -> DestinationFocus?,
+         recheck: ((pid_t) -> DestinationFocus?)? = nil,
          trusted: @escaping () -> Bool = { true }, pasteAtCursor: @escaping () -> Bool) {
         self.frontmost = frontmost; self.focused = focused; self.trusted = trusted
+        self.recheck = recheck ?? focused
         self.pasteAtCursor = pasteAtCursor
     }
 
@@ -54,22 +63,53 @@ struct DestinationAccess {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         return DestinationApplication(bundleID: app.bundleIdentifier, processID: app.processIdentifier)
     }, focused: { pid in
+        focusedElement(pid: pid) { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+    }, recheck: { pid in
+        focusedElement(pid: pid, wakeIfNeeded: false) { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+    }, trusted: { AXIsProcessTrusted() }, pasteAtCursor: {
+        DestinationAccess.cursorPasteEnabled(in: .standard)
+    })
+
+    static func focusedElement(pid: pid_t, wakeIfNeeded: Bool = true,
+                               waitForWake: () -> Void = { Thread.sleep(forTimeInterval: 0.035) },
+                               isFrontmost: () -> Bool) -> DestinationFocus? {
         guard AXIsProcessTrusted() else { return nil }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.1)
+        guard AXUIElementSetMessagingTimeout(app, 0.1) == .success else { return nil }
         func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
             var value: CFTypeRef?
             guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
             return value
         }
-        guard let w = value(app, kAXFocusedWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID(),
-              let f = value(app, kAXFocusedUIElementAttribute), CFGetTypeID(f) == AXUIElementGetTypeID() else { return nil }
+        guard let w = value(app, kAXFocusedWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() else { return nil }
         let window = w as! AXUIElement
+        var windowPID: pid_t = 0
+        guard AXUIElementGetPid(window, &windowPID) == .success, windowPID == pid else { return nil }
+        var focused: CFTypeRef?
+        var result = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused)
+        if result == .attributeUnsupported, !IsSecureEventInputEnabled() {
+            return DestinationFocus(window: window, field: window, role: "AXWindow", subrole: nil,
+                                    editable: false, enabled: nil, windowOnly: true)
+        }
+        // A cold browser may publish its accessibility tree only after
+        // the app's role is queried. No mutation or preference change.
+        // Allow one short wait at initial capture only, never at dispatch.
+        if result == .noValue && wakeIfNeeded {
+            let deadline = ProcessInfo.processInfo.systemUptime + 0.06
+            guard isFrontmost(), AXUIElementSetMessagingTimeout(app, 0.01) == .success,
+                  value(app, kAXRoleAttribute) as? String == kAXApplicationRole else { return nil }
+            waitForWake()
+            guard ProcessInfo.processInfo.systemUptime < deadline, AXIsProcessTrusted(), isFrontmost() else { return nil }
+            result = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused)
+            guard result == .success, let current = value(app, kAXFocusedWindowAttribute),
+                  CFEqual(window, current), isFrontmost(), ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+        }
+        // No current focus, a timeout or a denial cannot justify a window paste.
+        guard result == .success, let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() else { return nil }
         let field = f as! AXUIElement
-        AXUIElementSetMessagingTimeout(field, 0.1)
-        var windowPID: pid_t = 0; var fieldPID: pid_t = 0
-        guard AXUIElementGetPid(window, &windowPID) == .success, windowPID == pid,
-              AXUIElementGetPid(field, &fieldPID) == .success, fieldPID == pid,
+        guard AXUIElementSetMessagingTimeout(field, 0.1) == .success else { return nil }
+        var fieldPID: pid_t = 0
+        guard AXUIElementGetPid(field, &fieldPID) == .success, fieldPID == pid,
               let role = value(field, kAXRoleAttribute) as? String else { return nil }
         var subroleValue: CFTypeRef?
         let subroleResult = AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &subroleValue)
@@ -78,7 +118,8 @@ struct DestinationAccess {
             return DestinationFocus(window: window, field: field, role: role, subrole: subrole,
                 editable: false, enabled: nil)
         }
-        guard subroleResult == .success || subroleResult == .attributeUnsupported || subroleResult == .noValue else { return nil }
+        guard (subroleResult == .success && subrole != nil) ||
+                subroleResult == .attributeUnsupported || subroleResult == .noValue else { return nil }
         var enabledValue: CFTypeRef?
         let enabledResult = AXUIElementCopyAttributeValue(field, kAXEnabledAttribute as CFString, &enabledValue)
         let enabled: Bool?
@@ -95,22 +136,44 @@ struct DestinationAccess {
             return DestinationFocus(window: window, field: field, role: role, subrole: subrole,
                 editable: false, enabled: false)
         }
-        var editable = DarwinBoolean(false)
-        guard AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &editable) == .success else { return nil }
+        // A text editor can accept keyboard input without exposing its
+        // entire value for replacement. Never fetch that value to decide.
+        func writable(_ name: String) -> Bool? {
+            var flag = DarwinBoolean(false)
+            switch AXUIElementIsAttributeSettable(field, name as CFString, &flag) {
+            case .success: return flag.boolValue
+            case .attributeUnsupported, .noValue: return false
+            default: return nil
+            }
+        }
+        let editable: Bool
+        var explicit: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(field, "AXEditable" as CFString, &explicit) {
+        case .success:
+            guard let flag = explicit as? Bool else { return nil }
+            editable = flag
+        case .attributeUnsupported, .noValue:
+            // A writable AXValue on a combo box or custom control may be a
+            // non-text choice. Require specific evidence of editable text.
+            let standardText = ["AXTextArea", "AXTextField", "AXSearchField"].contains(role)
+            guard let canSetValue = standardText ? writable(kAXValueAttribute) : false,
+                  let canEdit = canSetValue ? true : writable(kAXSelectedTextAttribute) else { return nil }
+            editable = canEdit
+        default:
+            return nil
+        }
         return DestinationFocus(window: window, field: field, role: role, subrole: subrole,
-            editable: editable.boolValue, enabled: enabled)
-    }, trusted: { AXIsProcessTrusted() }, pasteAtCursor: {
-        DestinationAccess.cursorPasteEnabled(in: .standard)
-    })
+            editable: editable, enabled: enabled)
+    }
 }
 
-/// Capture the app on hotkey-down. By default the app handles ⌘V at its current
-/// cursor. Verified mode binds the field at accepted start, before audio.
+/// Capture the app on hotkey-down. Current field binds at release, Original
+/// field binds before audio. Neither may follow a different field afterward.
 struct DictationDestination {
     let bundleID: String?
-    // Only these editors get process-directed events. Bind the original
-    // field in both modes so a delayed event cannot follow a different draft.
-    var requiresVerifiedEditor: Bool {
+    // Preserve original-field protection for existing installations. This
+    // determines capture timing only, never input method or verification.
+    private var bindsAtStart: Bool {
         switch bundleID {
         case "com.openai.codex", "com.hnc.Discord", "com.tinyspeck.slackmacgap",
              "com.anthropic.claudefordesktop", "com.brave.Browser", "com.google.Chrome",
@@ -147,7 +210,7 @@ struct DictationDestination {
     }
     func captureFocusedFieldAtStart(using access: DestinationAccess = .live) -> Self {
         guard release == .unchecked, focus == nil else { return self }
-        if access.pasteAtCursor(), bundleID != "app.openvoiceflow", !requiresVerifiedEditor {
+        if access.pasteAtCursor(), bundleID != "app.openvoiceflow", !bindsAtStart {
             if let failure = cursorFailure(using: access) {
                 return replacing(focus: nil, release: .failed(failure))
             }
@@ -161,11 +224,13 @@ struct DictationDestination {
     /// later must not resurrect a take already known to have lost its target.
     func validatedAtRelease(using access: DestinationAccess = .live) -> Self {
         if case .failed = release { return self }
-        if release == .cursorStarted {
+        if release == .cursorStarted || release == .cursorReleased {
             if let failure = cursorFailure(using: access) {
                 return replacing(focus: nil, release: .failed(failure))
             }
-            return replacing(focus: nil, release: .cursorReleased)
+            let (current, failure) = inspect(using: access, matching: focus, retry: false, allowWindow: true)
+            if let failure { return replacing(focus: focus, release: .failed(failure)) }
+            return replacing(focus: current, release: .cursorReleased)
         }
         let (_, failure) = inspect(using: access, matching: focus)
         if let failure { return replacing(focus: focus, release: .failed(failure)) }
@@ -175,20 +240,20 @@ struct DictationDestination {
         processID > 0 && access.frontmost() == DestinationApplication(bundleID: bundleID, processID: processID)
     }
     func matchesFocusedField(using access: DestinationAccess = .live) -> Bool {
-        deliveryFailure(using: access) == nil
+        focus?.windowOnly == false && deliveryFailure(using: access) == nil
     }
-    func directInsertionFocus(using access: DestinationAccess) -> (DestinationFocus?, DestinationFailure?) {
+    func directInsertionFocus(using access: DestinationAccess, allowWindow: Bool = false) -> (DestinationFocus?, DestinationFailure?) {
         if let failure = deliveryFailure(using: access) { return (nil, failure) }
-        if release == .cursorReleased { return inspect(using: access, matching: nil) }
+        if focus?.windowOnly == true && !allowWindow { return (nil, .fieldUnverified) }
         return (focus, nil)
     }
     func deliveryFailure(using access: DestinationAccess = .live, retry: Bool = true) -> DestinationFailure? {
-        if release == .cursorReleased { return cursorFailure(using: access) }
         guard access.trusted() else { return .accessibilityMissing }
         if case .failed(let failure) = release { return failure }
         if release == .cursorStarted { return .targetChanged }
-        guard release == .matched, let focus else { return .fieldUnverified }
-        return inspect(using: access, matching: focus, retry: retry).1
+        if release == .cursorReleased, let failure = cursorFailure(using: access) { return failure }
+        guard release == .matched || release == .cursorReleased, let focus else { return .fieldUnverified }
+        return inspect(using: access, matching: focus, retry: retry, allowWindow: focus.windowOnly).1
     }
     /// Called at start, release, and both sides of the temporary clipboard
     /// write. Never promote an ordinary take or retry to cursor mode later.
@@ -198,18 +263,18 @@ struct DictationDestination {
         return nil
     }
     private func inspect(using access: DestinationAccess, matching expected: DestinationFocus?,
-                         retry: Bool = true) -> (DestinationFocus?, DestinationFailure?) {
+                         retry: Bool = true, allowWindow: Bool = false) -> (DestinationFocus?, DestinationFailure?) {
         guard access.trusted() else { return (nil, .accessibilityMissing) }
         guard matchesApplication(using: access) else { return (nil, .targetChanged) }
-        // Allow one extra lookup only for a previously verified field.
+        // Allow brief transient lookup failures for an already bound field.
         // A busy Mac may resume late. Skip any remaining delay in that case,
         // but still check the original field before giving up.
         let finalRetry = ProcessInfo.processInfo.systemUptime + 0.08
-        var current = access.focused(processID)
-        // For process-directed input, never wait for another field to appear
-        // at recording start. Only an already bound editor may recover.
-        let retries = requiresVerifiedEditor ? (expected == nil ? 0 : 2) : 1
-        for attempt in 0..<(retry ? retries : 0) {
+        var current = expected == nil ? access.focused(processID) : access.recheck(processID)
+        // The initial read owns its bounded wake. A second blind capture
+        // could bless a different field after a timeout or window switch.
+        let retries = retry && expected != nil ? 2 : 0
+        for attempt in 0..<retries {
             guard current == nil else { break }
             guard access.trusted() else { return (nil, .accessibilityMissing) }
             guard matchesApplication(using: access) else { return (nil, .targetChanged) }
@@ -217,11 +282,17 @@ struct DictationDestination {
             if delay > 0 { Thread.sleep(forTimeInterval: delay) }
             guard access.trusted() else { return (nil, .accessibilityMissing) }
             guard matchesApplication(using: access) else { return (nil, .targetChanged) }
-            current = access.focused(processID)
+            current = access.recheck(processID)
         }
         guard access.trusted() else { return (nil, .accessibilityMissing) }
         guard matchesApplication(using: access) else { return (nil, .targetChanged) }
         guard let current else { return (nil, .fieldUnverified) }
+        if current.windowOnly {
+            guard allowWindow, current.role == "AXWindow", current.subrole == nil,
+                  current.enabled != false, CFEqual(current.window, current.field) else { return (nil, .fieldUnverified) }
+            guard expected == nil || expected?.sameIdentity(as: current) == true else { return (nil, .targetChanged) }
+            return (current, nil)
+        }
         guard current.role != "AXSecureTextField", current.subrole != "AXSecureTextField",
               current.editable, current.enabled != false else {
             return (nil, .unsafeField)

@@ -818,7 +818,7 @@ final class AppController: ObservableObject {
                 take.settings.copyToClipboard && self.settings.copyToClipboard
             }, to: take.destination, isCurrent: {
                 self.lifecycle.isCurrent(take.id) && self.privateMode && self.settings.autoPaste && !Task.isCancelled
-            }, onExtendedWait: {
+            }, allowWindowOnlyPaste: false, onExtendedWait: {
                 showedDispatch = true
                 self.hud.show(.result(tail: "Private paste sent"), autoHideAfter: HUDPresentationPolicy.dwell(for: .routineReceipt))
             })
@@ -866,16 +866,19 @@ final class AppController: ObservableObject {
         }
         // Capture the new application and clipboard at the user's shortcut.
         // Never use the original recording's target or read old History.
-        let target = DictationDestination.captureEvent()
         let choice = pasteShortcut
         replaying = true
+        // The shortcut has no recording interval. Bind its field before a
+        // queued task can pick up a different editor in the same process.
+        let target = DictationDestination.captureEvent()
+            .captureFocusedFieldAtStart().validatedAtRelease()
         Task { @MainActor in
             defer { replaying = false }
             await pasteLast(result, to: target, shortcut: choice)
         }
     }
 
-    private func pasteLast(_ result: DictationLifecycle.Pending, to target: DictationDestination,
+    private func pasteLast(_ result: DictationLifecycle.Pending, to destination: DictationDestination,
                            shortcut: PasteShortcut) async {
         let valid = {
             self.isListening && !self.isRecording && !self.isWorking && !self.streamPartials &&
@@ -883,7 +886,6 @@ final class AppController: ObservableObject {
             self.lifecycle.isCurrent(result.id) && !Task.isCancelled
         }
         guard valid() else { return }
-        let destination = target.captureFocusedFieldAtStart().validatedAtRelease()
         // The shortcut uses the clipboard only with consent and restores any temporary write.
         let pasteStarted = ProcessInfo.processInfo.systemUptime
         var pasteDetail: PasteFailureDetail?

@@ -145,10 +145,10 @@ fixture = fixture.replace(
 fixture = fixture.replace("__CONTROLLER_MEMBERS__", controller_members)
 fixture = fixture.replace(
     "static var result=DeliveryStatus.copyAvailable",
-    "static var result=DeliveryStatus.copyAvailable\n    static var delivered:[String]=[]",
+    "static var result=DeliveryStatus.copyAvailable\n    static var delivered:[String]=[]\n    static var allowedWindowOnly = true",
 ).replace(
     "        onDelivery?()\n        if keepOnClipboard",
-    "        delivered.append(text)\n        onDelivery?()\n        if keepOnClipboard",
+    "        allowedWindowOnly = allowWindowOnlyPaste\n        delivered.append(text)\n        onDelivery?()\n        if keepOnClipboard",
 )
 fixture += r"""
 @MainActor final class FixtureTranscriber {
@@ -234,6 +234,7 @@ enum DT { static var settle:Animation { .default } }
         Paster.result = .pasteDispatched; Paster.delivered=[]
         let prior=NSPasteboard.general.text
         await hidden.probeASR()
+        require(!Paster.allowedWindowOnly, "Private dictation must see a field before posting keyboard input")
         require(Paster.delivered==[hidden.transcriber.text] && hidden.historyStore.rows.isEmpty &&
                 hidden.lifecycle.pending.isEmpty && hidden.usageCounters.count==0 && hidden.analyticsClient.calls==0 &&
                 hidden.lastRecognizedText==nil && hidden.lastTranscript==nil && NSPasteboard.general.text==prior,

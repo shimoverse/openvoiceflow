@@ -68,7 +68,7 @@ Dictation retries once if macOS rejects the microphone connection. If it still f
 
 Open **Settings → Paste & Clipboard → Paste into**. The choice applies across apps, including the Cursor editor. Automatic paste checks that the app where you started dictating is still active.
 
-- **Current field** follows the field where you’re typing in the same app. With clipboard copying on, this can include fields macOS can’t identify, including password fields. Avoid dictating secrets. Discord, Slack, ChatGPT for Mac, Claude, Chrome, Brave and Edge always require the original field.
+- **Current field** uses the field selected in the original app when you release the hotkey. Keep it selected until your words appear. For extra protection, Discord, Slack, ChatGPT for Mac, Claude, Chrome (including Canary), Brave and Edge require the original field in both modes. Known password and read-only fields are skipped. With Copy on, a field the app cannot identify might still be a password field. Avoid dictating secrets.
 - **Original field only** requires macOS to verify the same editable field when recording starts, when you release the key and when the text is ready. It skips password fields and editors macOS can’t verify.
 
 Updates keep your choice. **Paste at cursor** On becomes **Current field** and Off becomes **Original field only**. Since 0.8.5, new installs and upgrades with no saved choice use **Current field**.

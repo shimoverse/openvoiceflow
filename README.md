@@ -68,12 +68,12 @@ Dictation retries once if macOS rejects the microphone connection. If it still f
 
 Open **Settings → Paste & Clipboard → Paste into**. The choice applies across apps, including the Cursor editor. Automatic paste checks that the app where you started dictating is still active.
 
-- **Current field** follows the field where you’re typing in the same app. With clipboard copying on, this can include fields macOS can’t identify, including password fields. Avoid dictating secrets. ChatGPT for Mac always requires the original field.
+- **Current field** follows the field where you’re typing in the same app. With clipboard copying on, this can include fields macOS can’t identify, including password fields. Avoid dictating secrets. Discord, Slack, ChatGPT for Mac, Claude, Chrome, Brave and Edge always require the original field.
 - **Original field only** requires macOS to verify the same editable field when recording starts, when you release the key and when the text is ready. It skips password fields and editors macOS can’t verify.
 
 Updates keep your choice. **Paste at cursor** On becomes **Current field** and Off becomes **Original field only**. Since 0.8.5, new installs and upgrades with no saved choice use **Current field**.
 
-If you see **Ready to copy** in History, check the editor first. If the text is missing, use **History → Copy**. Finished non-private dictations appear once in local History even if paste and copy fail. Private dictations have no saved copy.
+If you see **Ready to copy** or **Check paste** in History, check the editor first. If the text is missing, use **History → Copy**. **Check paste** stays visible after copying because a manual copy cannot confirm the original insertion. Finished non-private dictations appear once in local History even if paste and copy fail. Private dictations have no saved copy.
 
 **Paste last dictation** is an optional shortcut under **Settings → Paste & Clipboard**. Choose ⌘⇧V, ⌃⌥V or Off (default). Click a field in any app and press the shortcut to send your latest result again without repeating transcription or adding a History entry. The shortcut works even when **Paste automatically** is off. It uses your **Paste into** choice for the newly selected field. While listening, OpenVoiceFlow takes over the chosen shortcut, which may replace Paste Without Formatting. Ordinary ⌘V stays available.
 

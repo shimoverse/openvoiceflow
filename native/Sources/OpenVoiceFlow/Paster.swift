@@ -17,6 +17,10 @@ enum DeliveryStatus: Equatable {
 
 enum PasteFailureDetail: String {
     case superseded, clipboardChanged, clipboardSnapshotFailed, clipboardWriteFailed, pasteEventFailed
+    // Local History only. The remote reporter keeps its existing categories.
+    case selectionUnavailable, directInputUnsupported, textEventUnsupported
+    case writeTimedOut, writeRejected, clipboardUnread, pasteUnverified
+    case caretMismatch, rangeUnavailable, textMismatch, focusLostAfterInput
 }
 
 /// Owns the final serialized transaction; tests inject clipboard/focus boundaries.
@@ -228,7 +232,7 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         if !mayUseClipboard || !allowClipboard() {
             return await delivery.direct {
                 await insert(text, into: target, access: access, isCurrent: isCurrent,
-                             postTextEvent: postTextEvent, onWait: onWait)
+                             postTextEvent: postTextEvent, onWait: onWait, onFailure: onFailure)
             }
         }
         let clipboard = clipboard ?? temporaryClipboard
@@ -237,15 +241,15 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         var saved: [[NSPasteboard.PasteboardType: Data]] = []
         var didProvideText: (() -> Bool)?
         var writtenVersion: Int?
-        var pasteStart: (field: AXUIElement, selection: NSRange)?
+        var pasteStart: (field: AXUIElement, selection: NSRange, start: Int)?
         var inserted = false
         func checkPaste() {
             guard !inserted, let pasteStart, target.deliveryFailure(using: access, retry: false) == nil else { return }
-            inserted = confirmed(text, in: pasteStart.field, at: pasteStart.selection.location)
+            inserted = confirmationFailure(text, in: pasteStart.field, at: pasteStart.start) == nil
         }
         let status = await delivery.deliver(expectedClipboard: expected, current: { canWrite() },
             targetStatus: {
-                if !target.isCodex { return target.deliveryFailure(using: access).map(DeliveryStatus.init) }
+                if !target.requiresVerifiedEditor { return target.deliveryFailure(using: access).map(DeliveryStatus.init) }
                 if let pasteStart {
                     // A final focus retry could outlive the selection we just checked.
                     guard selectedRange(pasteStart.field) == pasteStart.selection else { return .targetChanged }
@@ -254,10 +258,12 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                 // Capture before even a lazy clipboard snapshot. Without a
                 // selection we cannot detect a draft selected during preparation.
                 let (focus, failure) = target.directInsertionFocus(using: access)
-                guard let focus, let range = selectedRange(focus.field) else {
-                    return .init(failure ?? .fieldUnverified)
+                guard let focus else { return .init(failure ?? .fieldUnverified) }
+                guard let range = selectedRange(focus.field) else {
+                    onFailure(.selectionUnavailable)
+                    return .fieldUnverified
                 }
-                pasteStart = (focus.field, range)
+                pasteStart = (focus.field, range, insertionStart(target, focus.field, range))
                 return nil
             }, clipboardVersion: { clipboard.changeCount },
             prepare: {
@@ -278,15 +284,15 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                 }
                 return write.ownership
             }, dispatch: {
-                sendCommandV?() ?? postCommandV(to: target.isCodex ? target.processID : nil)
+                sendCommandV?() ?? postCommandV(to: target.requiresVerifiedEditor ? target.processID : nil)
             }, restore: { clipboard.restore(saved) },
             wait: {
                 // Always send first. History work overlaps the clipboard hold
                 // and a promised paste stays pending until a read is observed.
                 let sentAt = ContinuousClock.now
-                let extended = !keepOnClipboard || target.isCodex
-                if !keepOnClipboard && !target.isCodex { onExtendedWait() }
-                onWait(!target.isCodex && didProvideText == nil)
+                let extended = !keepOnClipboard || target.requiresVerifiedEditor
+                if !keepOnClipboard && !target.requiresVerifiedEditor { onExtendedWait() }
+                onWait(!target.requiresVerifiedEditor && didProvideText == nil)
                 if let wait {
                     await wait()
                     checkPaste()
@@ -309,34 +315,40 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                 }
             }, keepOnClipboard: keepOnClipboard, shouldKeep: shouldKeep, onCopy: onCopy, onFailure: onFailure)
         guard status == .pasteDispatched else { return status }
-        if didProvideText?() == false { return .pasteUnconfirmed }
-        if target.isCodex && !inserted { return .pasteUnconfirmed }
+        if didProvideText?() == false { onFailure(.clipboardUnread); return .pasteUnconfirmed }
+        if target.requiresVerifiedEditor && !inserted { onFailure(.pasteUnverified); return .pasteUnconfirmed }
         return status
     }
 
     private static func insert(_ text: String, into target: DictationDestination, access: DestinationAccess,
                                isCurrent: () -> Bool, postTextEvent: (CGEvent, pid_t) -> Void,
-                               onWait: (Bool) -> Void) async -> DeliveryStatus {
+                               onWait: (Bool) -> Void, onFailure: (PasteFailureDetail) -> Void) async -> DeliveryStatus {
         guard isCurrent() else { return .copyAvailable }
         let (focus, failure) = target.directInsertionFocus(using: access)
         guard let focus else { return .init(failure ?? .fieldUnverified) }
         let field = focus.field
         var writable = DarwinBoolean(false)
         guard AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &writable) == .success,
-              writable.boolValue, let selection = selectedRange(field) else {
+              writable.boolValue else {
+            onFailure(.directInputUnsupported)
             return .fieldUnverified
         }
+        guard let selection = selectedRange(field) else {
+            onFailure(.selectionUnavailable)
+            return .fieldUnverified
+        }
+        let start = insertionStart(target, field, selection)
         guard selection.location <= Int.max - text.utf16.count else { return .fieldUnverified }
-        // ChatGPT for Mac advertises writable AXSelectedText and returns
+        // Discord and ChatGPT advertise writable AXSelectedText and can return
         // success while leaving the composer empty. Choose one input method
         // BEFORE writing. Retrying an ambiguous write can duplicate text.
-        let usesTextEvent = target.isCodex && focus.role == "AXTextArea"
+        let usesTextEvent = target.requiresVerifiedEditor && (focus.role == "AXTextArea" || target.bundleID != "com.openai.codex")
         let events = usesTextEvent ? textEvents(text) : nil
-        if usesTextEvent && events == nil { return .fieldUnverified }
+        if usesTextEvent && events == nil { onFailure(.textEventUnsupported); return .fieldUnverified }
 
         let (current, currentFailure) = target.directInsertionFocus(using: access)
         guard let current, current.sameIdentity(as: focus) else { return .init(currentFailure ?? .targetChanged) }
-        guard let checked = selectedRange(field) else { return .fieldUnverified }
+        guard let checked = selectedRange(field) else { onFailure(.selectionUnavailable); return .fieldUnverified }
         guard checked == selection, isCurrent(), target.matchesApplication(using: access) else { return .targetChanged }
 
         if let (down, up) = events {
@@ -349,33 +361,63 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
             // The event is asynchronous. Only observe the original editor,
             // stopping as soon as it acknowledges the exact inserted range.
             let deadline = ContinuousClock.now.advanced(by: observationWindow)
-            if confirmed(text, in: field, at: selection.location) { return .pasteDispatched }
+            guard var issue = confirmationFailure(text, in: field, at: start) else { return .pasteDispatched }
             onWait(false)
             while ContinuousClock.now < deadline && isCurrent() && !Task.isCancelled {
                 do { try await Task.sleep(for: observationStep) }
                 catch { break }
-                guard isCurrent(), target.deliveryFailure(using: access, retry: false) == nil else { break }
-                if confirmed(text, in: field, at: selection.location) { return .pasteDispatched }
+                guard isCurrent() else { break }
+                guard target.deliveryFailure(using: access, retry: false) == nil else {
+                    issue = .focusLostAfterInput
+                    break
+                }
+                guard let failure = confirmationFailure(text, in: field, at: start) else { return .pasteDispatched }
+                issue = failure
             }
+            onFailure(issue)
             return .pasteUnconfirmed
         }
 
         let result = AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString)
-        if result == .cannotComplete { return .pasteUnconfirmed }
-        guard result == .success else { return .fieldUnverified }
-        return confirmed(text, in: field, at: selection.location) ? .pasteDispatched : .pasteUnconfirmed
+        if result == .cannotComplete { onFailure(.writeTimedOut); return .pasteUnconfirmed }
+        guard result == .success else { onFailure(.writeRejected); return .fieldUnverified }
+        if let issue = confirmationFailure(text, in: field, at: start) {
+            onFailure(issue)
+            return .pasteUnconfirmed
+        }
+        return .pasteDispatched
     }
 
-    private static func confirmed(_ text: String, in field: AXUIElement, at start: Int) -> Bool {
+    // Discord exposes an empty Slate composer as a zero-width marker and
+    // newline. Its first edit removes both. Normalize only this exact initial
+    // state, never search an existing draft for a matching substring.
+    private static func insertionStart(_ target: DictationDestination, _ field: AXUIElement,
+                                       _ selection: NSRange) -> Int {
+        guard target.bundleID == "com.hnc.Discord", selection == NSRange(location: 1, length: 0)
+        else { return selection.location }
+        var count: CFTypeRef?
+        var marker = CFRange(location: 0, length: 2)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, kAXNumberOfCharactersAttribute as CFString, &count) == .success,
+              count as? Int == 2, let range = AXValueCreate(.cfRange, &marker),
+              AXUIElementCopyParameterizedAttributeValue(field, kAXStringForRangeParameterizedAttribute as CFString,
+                                                         range, &value) == .success,
+              value as? String == "\u{FEFF}\n" else { return selection.location }
+        return 0
+    }
+
+    private static func confirmationFailure(_ text: String, in field: AXUIElement, at start: Int) -> PasteFailureDetail? {
         let length = text.utf16.count
         let (end, overflow) = start.addingReportingOverflow(length)
         var range = CFRange(location: start, length: length)
         var inserted: CFTypeRef?
-        guard !overflow, selectedRange(field) == NSRange(location: end, length: 0),
-              let value = AXValueCreate(.cfRange, &range),
+        guard !overflow, let caret = selectedRange(field) else { return .selectionUnavailable }
+        guard caret == NSRange(location: end, length: 0) else { return .caretMismatch }
+        guard let value = AXValueCreate(.cfRange, &range),
               AXUIElementCopyParameterizedAttributeValue(field, kAXStringForRangeParameterizedAttribute as CFString,
-                                                        value, &inserted) == .success else { return false }
-        return inserted as? String == text
+                                                        value, &inserted) == .success,
+              let observed = inserted as? String else { return .rangeUnavailable }
+        return observed.utf16.elementsEqual(text.utf16) ? nil : .textMismatch
     }
 
     /// A single Unicode payload, never a sequence of simulated shortcuts,

@@ -226,6 +226,7 @@ enum DT { static var settle:Animation { .default } }
         preview.streamPartials=true
         Paster.result = .fieldUnverified
         await preview.probeASR()
+        require(preview.hud.notices == ["Speech recognized"], "onboarding still needs speech feedback")
         require(preview.discovery == [.transcriptionCompleted] && !preview.diagnosticEvents.contains(.fieldUnverified),
                 "the built-in speech preview has no paste field and must not generate a false paste error")
         let hidden=AppController()
@@ -234,6 +235,7 @@ enum DT { static var settle:Animation { .default } }
         Paster.result = .pasteDispatched; Paster.delivered=[]
         let prior=NSPasteboard.general.text
         await hidden.probeASR()
+        require(hidden.hud.hidden && hidden.hud.notices.isEmpty, "private paste must finish quietly")
         require(!Paster.allowedWindowOnly, "Private dictation must see a field before posting keyboard input")
         require(Paster.delivered==[hidden.transcriber.text] && hidden.historyStore.rows.isEmpty &&
                 hidden.lifecycle.pending.isEmpty && hidden.usageCounters.count==0 && hidden.analyticsClient.calls==0 &&
@@ -247,6 +249,10 @@ enum DT { static var settle:Animation { .default } }
                 hidden.usageCounters.count==0 && hidden.pasteLastID==nil && NSPasteboard.general.text==prior,
                 "an unread private paste must never suggest History or retain a replay")
         Paster.result = .pasteDispatched
+        let directPrivate=AppController()
+        directPrivate.privateMode=true
+        await directPrivate.probeASR()
+        require(directPrivate.hud.hidden && directPrivate.hud.notices.isEmpty, "private direct insertion must finish quietly")
         let routed=AppController()
         routed.routerConsent=UUID(); Paster.delivered=[]
         routed.transcriber.onTranscribe={fatalError("Router success ran local ASR")}

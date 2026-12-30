@@ -813,24 +813,26 @@ final class AppController: ObservableObject {
             let text = try await transcriber.transcribe(samples, language: speechLanguage(take))
             guard lifecycle.isCurrent(take.id), privateMode, !Task.isCancelled else { return }
             guard !text.isEmpty else { hud.show(.tooShort); return }
-            var showedDispatch = false
+            var hiddenDuringWait = false
             let status = await Paster.deliver(text, allowClipboard: {
                 take.settings.copyToClipboard && self.settings.copyToClipboard
             }, to: take.destination, isCurrent: {
                 self.lifecycle.isCurrent(take.id) && self.privateMode && self.settings.autoPaste && !Task.isCancelled
             }, allowWindowOnlyPaste: false, onExtendedWait: {
-                showedDispatch = true
-                self.hud.show(.result(tail: "Private paste sent"), autoHideAfter: HUDPresentationPolicy.dwell(for: .routineReceipt))
+                // The temporary clipboard still needs time to restore after the paste.
+                guard self.lifecycle.isCurrent(take.id) else { return }
+                self.hud.hide()
+                hiddenDuringWait = true
             })
             guard lifecycle.isCurrent(take.id) else { return }
-            if showedDispatch && status == .pasteDispatched { return }
-            let notice: String
             switch status {
-            case .pasteDispatched: notice = "Private paste sent"
-            case .pasteUnconfirmed: notice = "Check the editor. No private copy saved."
-            default: notice = "Private paste unavailable. Nothing saved."
+            case .pasteDispatched:
+                if !hiddenDuringWait { hud.hide() }
+            case .pasteUnconfirmed:
+                hud.show(.recovery("Check the editor. No private copy saved."), autoHideAfter: 2)
+            default:
+                hud.show(.recovery("Private paste unavailable. Nothing saved."), autoHideAfter: 2)
             }
-            hud.show(status == .pasteDispatched ? .result(tail: notice) : .recovery(notice), autoHideAfter: 2)
         } catch {
             guard lifecycle.isCurrent(take.id) else { return }
             hud.show(.recovery("Local dictation failed. Nothing saved."), autoHideAfter: 2)
@@ -1353,7 +1355,6 @@ final class AppController: ObservableObject {
         let copyAllowed = take.settings.copyToClipboard && settings.copyToClipboard
         var copied = false
         var savedWhileWaiting = false
-        var showedDispatch = false
         let canDeliver = {
             currentTake() && (!savedWhileWaiting || self.lifecycle.pending.contains { $0.id == take.id })
         }
@@ -1366,12 +1367,7 @@ final class AppController: ObservableObject {
             status = await Paster.deliver(text, allowClipboard: { copyAllowed && self.settings.copyToClipboard },
                 to: destination, isCurrent: { canDeliver() && self.settings.autoPaste },
                 keepOnClipboard: copyAllowed, shouldKeep: { self.settings.copyToClipboard },
-                onCopy: { copied = true }, onExtendedWait: {
-                    guard !onboarding, currentTake() else { return }
-                    showedDispatch = true
-                    self.hud.show(.result(tail: "\(label) — paste dispatched"),
-                                  autoHideAfter: HUDPresentationPolicy.dwell(for: .routineReceipt))
-                }, onWait: { delivered in
+                onCopy: { copied = true }, onWait: { delivered in
                     guard !onboarding, !savedWhileWaiting, currentTake() else { return }
                     // Save once after dispatch or while queued, including when
                     // the editor has not yet acknowledged direct input.
@@ -1396,7 +1392,13 @@ final class AppController: ObservableObject {
             notice = copied ? "Check the editor. If missing, press ⌘V."
                             : "Check the editor. If missing, copy from History."
         case .copyAvailable:
-            notice = copied ? "Dictation copied to clipboard. Paste with ⌘V." : "Dictation ready to copy in History."
+            if attempted {
+                notice = copied ? "Paste failed. Press ⌘V." : "Paste failed. Copy from History."
+            } else if copyAllowed && !copied {
+                notice = "Automatic copy failed. Copy from History."
+            } else {
+                notice = copied ? "Dictation copied to clipboard. Paste with ⌘V." : "Dictation ready to copy in History."
+            }
         case .targetChanged:
             notice = copied ? "Dictation copied to clipboard — focus changed."
                             : "Copy from History — focus changed."
@@ -1449,12 +1451,13 @@ final class AppController: ObservableObject {
         producedRaw = nil
         lastError = nil
         partialTranscript = nil
-        if showedDispatch && status == .pasteDispatched && !copied { return }
-        if !onboarding && attempted && status != .pasteDispatched {
+        if onboarding {
+            hud.show(.result(tail: delivered ? notice : "Speech recognized"),
+                     autoHideAfter: HUDPresentationPolicy.dwell(for: delivered ? .routineReceipt : .copyRequired))
+        } else if (attempted && status != .pasteDispatched) || (copyAllowed && !delivered) {
             hud.show(.recovery(notice), autoHideAfter: HUDPresentationPolicy.dwell(for: .copyRequired))
         } else {
-            hud.show(.result(tail: onboarding && !delivered ? "Speech recognized" : notice),
-                     autoHideAfter: HUDPresentationPolicy.dwell(for: delivered ? .routineReceipt : .copyRequired))
+            hud.hide()
         }
     }
 

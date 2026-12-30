@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Dictation now finishes quietly after a successful paste, automatic copy, or save to History alone. If a requested paste fails or can’t be confirmed, you’ll still see how to recover the text.
+
 ## [0.8.18] — 2026-12-28
 
 ### Fixed

@@ -111,6 +111,9 @@ struct FixtureSettings {
                         onFailure:(PasteFailureDetail)->Void = { _ in }) async -> DeliveryStatus {
         if allowClipboard() { clipboardAttempts += 1 }
         if queued { onWait(false) }
+        if allowClipboard() && !keepOnClipboard && (result == .pasteDispatched || result == .pasteUnconfirmed) {
+            onExtendedWait()
+        }
         if result == .pasteDispatched || result == .pasteUnconfirmed { onWait(result == .pasteDispatched) }
         onDelivery?()
         if keepOnClipboard && shouldKeep() && result == .pasteDispatched && isCurrent() {
@@ -193,8 +196,8 @@ final class HUD {
         _ = await c.probe()
         require(c.historyStore.rows==["synthetic text"] && c.usageCounters.count==0 && c.analyticsClient.calls==0 && c.settings.firstUseDate==nil && c.lastTranscript==nil,
             "a missed paste belongs in History without claiming successful delivery")
-        require(c.lifecycle.pending.count==1 && c.hud.notices.last!.contains("ready to copy"),"pending text/accurate notice missing")
-        require(c.hud.dwells.last! <= 2.5,"copy fallback feedback must clear promptly")
+        require(c.lifecycle.pending.count==1 && c.hud.hidden && c.hud.notices.isEmpty,
+                "History-only dictation must remain available without a popup")
         require(c.diagnosticEvents.contains(.disabled) && c.diagnosticEvents.contains(.ok), "disabled paste and successful History need an accurate manual trace")
         require(c.discovery.isEmpty, "disabled auto-paste must not count as a command")
         let lost=AppController(); lost.historyStore.saves=false
@@ -220,7 +223,7 @@ final class HUD {
         _ = await auto.probe("final rewritten text")
         require(NSPasteboard.general.text=="final rewritten text" && auto.historyStore.rows==["final rewritten text"] &&
                 auto.lastTranscript=="final rewritten text" && auto.usageCounters.count==1 &&
-                auto.hud.notices.last!.contains("copied to clipboard") && !auto.hud.notices.last!.contains("ready to copy"),
+                auto.hud.hidden && auto.hud.notices.isEmpty,
                 "opted-in Copy must finish a take even when automatic paste is off")
         auto.copyPending(auto.lifecycle.pending[0])
         require(auto.usageCounters.count==1, "explicit Copy after automatic copy must not count twice")
@@ -229,8 +232,12 @@ final class HUD {
         _ = await newer.probe("must not overwrite")
         NSPasteboard.general.onSnapshot=nil
         require(NSPasteboard.general.text=="newer user copy" && newer.usageCounters.count==0 &&
-                newer.lifecycle.pending.count==1 && newer.hud.notices.last!.contains("ready to copy"),
+                newer.lifecycle.pending.count==1 && newer.hud.recoveryHints == ["Automatic copy failed. Copy from History."],
                 "automatic Copy must preserve another copy made during snapshot")
+        let failedPaste=AppController()
+        _ = await failedPaste.probe()
+        require(failedPaste.hud.recoveryHints == ["Paste failed. Copy from History."],
+                "a failed paste must be distinct from intentional History-only dictation")
         let disabledWhileCopying=AppController(); disabledWhileCopying.settings.selectClipboardCopy(true); disabledWhileCopying.settings.autoPaste=false
         NSPasteboard.general.onSnapshot={ disabledWhileCopying.settings.copyToClipboard=false }
         _ = await disabledWhileCopying.probe("sensitive result")
@@ -369,13 +376,12 @@ final class HUD {
         }
         _ = await pasteOnly.probe()
         Paster.onDelivery=nil
-        require(pasteOnly.hud.recoveryHints.isEmpty && pasteOnly.hud.dwells.last == HUDPresentationPolicy.dwell(for: .routineReceipt),
-                "successful direct insertion should stay fast")
+        require(pasteOnly.hud.hidden && pasteOnly.hud.notices.isEmpty,
+                "successful direct insertion must dismiss processing without a popup")
         require(pasteOnly.discovery == [.pasteDispatched] && pasteOnly.diagnosticEvents.last == .dispatched,
                 "a dispatched paste is a single command, never a claim that text was inserted")
         require(!pasteOnly.settings.copyToClipboard && pasteOnly.settings.autoPaste &&
-                NSPasteboard.general.text=="default protected copy" && pasteOnly.usageCounters.count==1 &&
-                !pasteOnly.hud.notices.last!.contains("copied to clipboard"),
+                NSPasteboard.general.text=="default protected copy" && pasteOnly.usageCounters.count==1,
                 "default Copy OFF must preserve automatic paste and the prior clipboard")
         require(Paster.clipboardAttempts == priorClipboardAttempts,
                 "Copy OFF must never offer the dictation to the clipboard, even temporarily")
@@ -410,18 +416,16 @@ final class HUD {
         let pasted=AppController(); pasted.settings.selectClipboardCopy(true); Paster.result = .pasteDispatched
         _ = await pasted.probe()
         require(pasted.usageCounters.count==1 && pasted.analyticsClient.calls==1 && pasted.lastTranscript=="synthetic text","paste dispatch did not complete")
-        require(pasted.hud.notices.last!.contains("paste dispatched") && pasted.hud.notices.last!.contains("copied to clipboard"),
-                "automatic paste must leave the finished text copied without claiming insertion")
+        require(NSPasteboard.general.text=="synthetic text" && pasted.hud.hidden && pasted.hud.notices.isEmpty,
+                "automatic paste with Copy on must leave the finished text copied without a popup")
         let disabledDuringPaste=AppController(); disabledDuringPaste.settings.selectClipboardCopy(true)
         _=NSPasteboard.general.clearContents(); _=NSPasteboard.general.setString("protected prior copy",forType:.string)
         Paster.onDelivery={ disabledDuringPaste.settings.copyToClipboard=false }
         _ = await disabledDuringPaste.probe("do not retain")
         Paster.onDelivery=nil
         require(NSPasteboard.general.text=="protected prior copy" && disabledDuringPaste.usageCounters.count==1 &&
-                disabledDuringPaste.hud.notices.last!.contains("paste dispatched") &&
-                !disabledDuringPaste.hud.notices.last!.contains("copied to clipboard"),
-                "turning Copy off during paste must keep the old clipboard and report only dispatch")
-        require(pasted.hud.dwells.last! <= 1,"paste-dispatched receipt must clear quickly")
+                disabledDuringPaste.hud.hidden && disabledDuringPaste.hud.notices.isEmpty,
+                "turning Copy off during paste must keep the old clipboard and finish quietly")
         pasted.copyPending(pasted.lifecycle.pending[0])
         require(pasted.usageCounters.count==1,"copy after dispatch double-counted")
         let privateTake=AppController(); privateTake.settings.shareAnalytics=false

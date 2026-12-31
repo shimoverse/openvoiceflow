@@ -242,12 +242,22 @@ enum DT { static var settle:Animation { .default } }
                 hidden.lastRecognizedText==nil && hidden.lastTranscript==nil && NSPasteboard.general.text==prior,
                 "Private dictation must use local speech without cleanup, retention, sync or replay")
         Paster.result = .pasteUnconfirmed
+        hidden.hud.hidden=false
         await hidden.probeASR()
         require(hidden.discovery.isEmpty && hidden.diagnosticEvents.isEmpty, "private takes must not record paste or recognition events")
-        require(hidden.hud.notices.last?.contains("No private copy saved") == true &&
+        require(hidden.hud.hidden && hidden.hud.notices.isEmpty &&
                 hidden.historyStore.rows.isEmpty && hidden.lifecycle.pending.isEmpty &&
                 hidden.usageCounters.count==0 && hidden.pasteLastID==nil && NSPasteboard.general.text==prior,
                 "an unread private paste must never suggest History or retain a replay")
+        for outcome in [DeliveryStatus.pasteUnconfirmed, .targetChanged, .fieldUnverified, .unsafeField, .accessibilityMissing, .copyAvailable] {
+            let blocked=AppController()
+            blocked.privateMode=true
+            Paster.result=outcome
+            await blocked.probeASR()
+            require(blocked.hud.hidden && blocked.hud.notices.isEmpty &&
+                    blocked.historyStore.rows.isEmpty && blocked.lifecycle.pending.isEmpty,
+                    "private dictation must always finish silently without retaining text")
+        }
         Paster.result = .pasteDispatched
         let directPrivate=AppController()
         directPrivate.privateMode=true

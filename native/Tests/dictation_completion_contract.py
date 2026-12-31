@@ -232,12 +232,8 @@ final class HUD {
         _ = await newer.probe("must not overwrite")
         NSPasteboard.general.onSnapshot=nil
         require(NSPasteboard.general.text=="newer user copy" && newer.usageCounters.count==0 &&
-                newer.lifecycle.pending.count==1 && newer.hud.recoveryHints == ["Automatic copy failed. Copy from History."],
+                newer.lifecycle.pending.count==1 && newer.hud.hidden && newer.hud.notices.isEmpty,
                 "automatic Copy must preserve another copy made during snapshot")
-        let failedPaste=AppController()
-        _ = await failedPaste.probe()
-        require(failedPaste.hud.recoveryHints == ["Paste failed. Copy from History."],
-                "a failed paste must be distinct from intentional History-only dictation")
         let disabledWhileCopying=AppController(); disabledWhileCopying.settings.selectClipboardCopy(true); disabledWhileCopying.settings.autoPaste=false
         NSPasteboard.general.onSnapshot={ disabledWhileCopying.settings.copyToClipboard=false }
         _ = await disabledWhileCopying.probe("sensitive result")
@@ -245,10 +241,22 @@ final class HUD {
         require(NSPasteboard.general.text=="newer user copy" && disabledWhileCopying.usageCounters.count==0 &&
                 disabledWhileCopying.lifecycle.pending.count==1,
                 "turning Copy off during a snapshot must prevent the clipboard write")
+        for outcome in [DeliveryStatus.pasteUnconfirmed, .targetChanged, .unsafeField, .fieldUnverified, .accessibilityMissing, .copyAvailable] {
+            for copy in [false, true] {
+                let silent=AppController()
+                silent.settings.copyToClipboard=copy
+                Paster.result=outcome
+                let id=await silent.probe()
+                require(silent.hud.hidden && silent.hud.notices.isEmpty,
+                        "unexpected completion message for \(outcome), copy=\(copy)")
+                require(silent.historyStore.rows==["synthetic text"] && silent.historyStore.issues[id] != nil,
+                        "silent failures must remain recoverable in History")
+            }
+        }
         let blocked=AppController(); blocked.settings.copyToClipboard=false; Paster.result = .targetChanged
         _ = await blocked.probe()
         require(blocked.historyStore.rows==["synthetic text"] && blocked.settings.firstUseDate==nil && blocked.analyticsClient.calls==0 && blocked.lastTranscript==nil && blocked.lifecycle.pending.count==1,"targetChanged falsely completed")
-        require(blocked.lifecycle.pending[0].notice.contains("focus changed") && blocked.lifecycle.pending[0].notice.contains("Copy"),"changed focus needs a specific recovery message")
+        require(blocked.historyStore.issues[blocked.lifecycle.pending[0].id] == "targetChanged", "History lost the focus change")
         let unread=AppController(); Paster.result = .pasteUnconfirmed
         Paster.onDelivery = {
             require(unread.historyStore.rows == ["Unread dictation"] && unread.usageCounters.count == 0,
@@ -260,10 +268,8 @@ final class HUD {
                 "an unread command needs one dispatch, one unconfirmed outcome and an automatic failure diagnostic")
         require(unread.historyStore.rows==["Unread dictation"] && unread.usageCounters.count==0 &&
                 unread.lastTranscript==nil && unread.pasteLastID==unreadID &&
-                unread.hud.notices.last!.contains("History") && !unread.hud.notices.last!.contains("dispatched"),
+                unread.hud.hidden && unread.hud.notices.isEmpty,
                 "unread paste needs recovery without claiming delivery")
-        require(unread.hud.recoveryHints == unread.hud.notices && unread.hud.dwells.last == HUDPresentationPolicy.dwell(for: .copyRequired),
-                "uncertain insertion must show a recovery hint instead of a success checkmark")
         unread.historyCopied(unreadID)
         unread.historyCopied(unreadID)
         require(unread.historyStore.issues[unreadID] == "pasteUnconfirmed", "manual Copy erased the original miss")
@@ -274,15 +280,15 @@ final class HUD {
         let retained = AppController()
         retained.settings.selectClipboardCopy(true)
         _ = await retained.probe("Retained copy")
-        require(retained.hud.recoveryHints.last?.contains("⌘V") == true &&
+        require(retained.hud.hidden && retained.hud.notices.isEmpty &&
                 NSPasteboard.general.text == "Retained copy" && retained.historyStore.rows == ["Retained copy"],
-                "an unconfirmed paste with a retained copy should offer manual paste")
+                "an unconfirmed paste with Copy enabled must quietly retain the copy")
         let replaced = AppController()
         replaced.settings.selectClipboardCopy(true)
         Paster.onDelivery = { NSPasteboard.general.text = "newer copy"; NSPasteboard.general.changeCount += 1 }
         _ = await replaced.probe("Unconfirmed")
         Paster.onDelivery = nil
-        require(replaced.hud.recoveryHints.last?.contains("History") == true &&
+        require(replaced.hud.hidden && replaced.hud.notices.isEmpty &&
                 NSPasteboard.general.text == "newer copy" && replaced.usageCounters.count == 0,
                 "an unconfirmed paste must not recommend pasting an unrelated copy")
         let nextTake=AppController()
@@ -303,7 +309,7 @@ final class HUD {
         require(optedOut.discovery.isEmpty && !optedOut.diagnosticEvents.contains(.pasteUnconfirmed),
                 "opting in during a paste must not report its earlier command")
         require(nextTake.historyStore.rows==["Previous final text"] && nextTake.usageCounters.count==0 &&
-                nextTake.lifecycle.interrupted.isEmpty && nextTake.hud.notices.isEmpty &&
+                nextTake.lifecycle.interrupted.isEmpty && !nextTake.hud.hidden && nextTake.hud.notices.isEmpty &&
                 nextTake.lastTranscript==nil && nextTake.pasteLastID==nil,
                 "a second recording during an unread paste must preserve only the prior History entry")
         let unavailable=AppController(); unavailable.settings.copyToClipboard=false; Paster.result = .fieldUnverified
@@ -311,7 +317,7 @@ final class HUD {
         _ = await unavailable.probe("final text for unverified editor")
         require(NSPasteboard.general.text=="previous copy" &&
                 unavailable.historyStore.rows==["final text for unverified editor"] && unavailable.usageCounters.count==0 &&
-                !unavailable.lifecycle.pending[0].completed && unavailable.lifecycle.pending[0].notice.contains("History"),
+                !unavailable.lifecycle.pending[0].completed && unavailable.historyStore.issues[unavailable.lifecycle.pending[0].id] == "fieldUnverified",
                 "unknown editor must keep the clipboard even with the recovery shortcut off")
         let disabled=AppController()
         let captured=disabled.settings
@@ -326,7 +332,7 @@ final class HUD {
         _ = await unsafe.probe("synthetic secure-field dictation")
         require(NSPasteboard.general.text=="protected user copy" && NSPasteboard.general.writes==unsafeWrites &&
                 unsafe.historyStore.rows==["synthetic secure-field dictation"] && unsafe.lifecycle.pending.count==1 &&
-                !unsafe.lifecycle.pending[0].completed && unsafe.lifecycle.pending[0].notice.contains("Copy"),
+                !unsafe.lifecycle.pending[0].completed && unsafe.historyStore.issues[unsafe.lifecycle.pending[0].id] == "unsafeField",
                 "known unsafe focus must not automatically copy or complete with Copy off")
         unsafe.copyPending(unsafe.lifecycle.pending[0])
         require(NSPasteboard.general.text=="synthetic secure-field dictation" &&
@@ -342,7 +348,8 @@ final class HUD {
                 "editor fallback must not replace clipboard changed during snapshot or mark completion")
         let denied=AppController(); denied.settings.copyToClipboard=false; Paster.result = .accessibilityMissing
         _ = await denied.probe()
-        require(denied.lifecycle.pending.count==1 && denied.lifecycle.pending[0].notice.contains("System Settings") && denied.lifecycle.pending[0].notice.contains("Accessibility") && denied.lifecycle.pending[0].notice.contains("History"),"missing Accessibility must explain History recovery")
+        require(denied.lifecycle.pending.count==1 && denied.historyStore.issues[denied.lifecycle.pending[0].id] == "accessibilityMissing",
+                "History must retain the missing permission reason")
         require(denied.historyStore.rows==["synthetic text"] && denied.lastTranscript==nil,"missing Accessibility falsely marked paste dispatched")
         let batch=AppController()
         let beforeBatch=NSPasteboard.general.text
@@ -363,10 +370,9 @@ final class HUD {
         let copyBlocked=AppController(); copyBlocked.settings.selectClipboardCopy(true); Paster.result = .targetChanged
         _ = await copyBlocked.probe("final result after focus change")
         require(copyBlocked.historyStore.rows==["final result after focus change"] &&
-                copyBlocked.hud.notices.last!.contains("copied to clipboard") &&
-                copyBlocked.hud.notices.last!.contains("focus changed") &&
-                copyBlocked.lifecycle.pending[0].notice.contains("focus changed") &&
-                !copyBlocked.hud.notices.last!.contains("paste dispatched"),
+                NSPasteboard.general.text=="final result after focus change" &&
+                copyBlocked.historyStore.issues[copyBlocked.lifecycle.pending[0].id] == "targetChanged" &&
+                copyBlocked.hud.hidden && copyBlocked.hud.notices.isEmpty,
                 "failed automatic paste must still copy the final result without claiming insertion")
         let pasteOnly=AppController(); Paster.result = .pasteDispatched
         let priorClipboardAttempts = Paster.clipboardAttempts

@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.20] — 2026-12-30
+
+### Fixed
+- **No more paste popups after dictation.** The recording overlay now closes even when an app can’t confirm a paste or a copy fails. If words are missing, open History and choose Copy. Private dictation also finishes silently and keeps no saved copy.
+
 ## [0.8.19] — 2026-12-30
 
 ### Changed

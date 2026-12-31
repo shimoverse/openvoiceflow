@@ -2702,14 +2702,14 @@ private struct HistoryRow: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(ink)
                     .fixedSize()
-                    .help("Automatic insertion wasn’t confirmed. Check the editor first. If the text is missing, use Copy and paste it manually.")
-                    .accessibilityHint("Check the editor before pasting manually.")
+                    .help("Use Copy only if the text is missing from your draft.")
+                    .accessibilityHint("Paste only if the text is missing from your draft.")
             } else if entry.awaitingDelivery == true && !isCopied {
                 Label("Ready to copy", systemImage: "doc.badge.clock")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(ink)
                     .fixedSize()
-                    .help("Check the editor first. If the text is missing, choose Copy.")
+                    .help("Choose Copy if the text is missing from your draft.")
             } else {
                 Text("\(entry.words)").font(.system(size: 11)).foregroundStyle(ink2)
             }

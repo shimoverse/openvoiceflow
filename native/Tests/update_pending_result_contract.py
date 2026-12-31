@@ -35,7 +35,8 @@ def test_history_replaces_review_prompts():
     for stale in ("dictation-results", "Review results", "Copy or dismiss", "Results needing review"):
         assert stale not in app + dashboard + controller
     assert "lifecycle.pending" not in home and "InterruptedDictations" not in home
-    assert "Copy from History" in controller
+    assert "historyStore.notePasteIssue(" in controller
+    assert 'Label("Check paste"' in dashboard
     assert "Paster.copy(entry.text)" in dashboard
 
 

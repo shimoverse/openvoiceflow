@@ -105,6 +105,11 @@ swift += r"""
         _ = c.lifecycle.begin()
         await replay()
         precondition(Paster.transfers.count == 4)
+        _ = await c.probe("Unconfirmed replay")
+        let beforeReplay = c.hud.notices
+        Paster.result = .pasteUnconfirmed
+        await replay()
+        precondition(c.hud.notices == beforeReplay && c.discovery.last == .pasteUnconfirmed)
         print("PASS: shortcut isolation, latest-only replay, clipboard preservation and one History entry")
     }
 }

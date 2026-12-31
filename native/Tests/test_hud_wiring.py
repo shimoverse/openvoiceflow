@@ -13,11 +13,13 @@ class HUDWiringContracts(unittest.TestCase):
         self.assertIn("panel.setFrame(NSRect(origin: origin, size: size)", HUD)
         self.assertNotIn("frame.midX - size.width / 2", HUD)
 
-    def test_delivery_receipts_use_short_state_specific_dwell(self):
-        self.assertIn("HUDPresentationPolicy.dwell(for: delivered ? .routineReceipt : .copyRequired)", APP)
-        self.assertIn(
-            "hud.show(.recovery(notice), autoHideAfter: HUDPresentationPolicy.dwell(for: .copyRequired))", APP
-        )
+    def test_only_onboarding_shows_a_result_after_automatic_delivery(self):
+        delivery = APP.split("private func deliver(", 1)[1].split("func historyCopied(", 1)[0]
+        self.assertEqual(delivery.count("hud.show("), 1)
+        self.assertIn('if onboarding {\n            hud.show(.result(tail: "Speech recognized")', delivery)
+        self.assertNotIn("Check the editor", APP)
+
+    def test_manual_action_feedback_keeps_its_recovery_styling(self):
         self.assertIn("case .recovery: return .copyRequired", HUD)
         self.assertIn('Image(systemName: "exclamationmark.triangle.fill")', HUD)
         self.assertNotIn("hud.show(.result(tail: notice), autoHideAfter: 6)", APP)

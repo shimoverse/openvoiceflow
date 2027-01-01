@@ -53,7 +53,7 @@ final class HUD {
 }
 let hud = HUD()
 """ + "\n"
-dependencies += "var preserveActiveTakeDuringCloudTransition = false\nfunc invalidateDictation() {}\n"
+dependencies += "var preserveActiveTakeDuringCloudTransition = false\nfunc invalidateDictation() {}\nfunc cancelPendingAutomaticPaste() {}\n"
 dependencies += observer
 dependencies += "\ninit(settings: Settings, warmer: ElectronAccessibilityPrewarmer) {\n"
 dependencies += "self.settings = settings\nself.electronAccessibility = warmer\n" + startup + "\n}\n}\n"

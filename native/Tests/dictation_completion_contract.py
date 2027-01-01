@@ -36,6 +36,8 @@ methods = "\n".join(
         ("private func recordPasteOutcome(", False),
         ("private func pasteDiagnostic(", False),
         ("func copyPending(", False),
+        ("func dismissPending(", False),
+        ("private func cancelPendingAutomaticPaste(", False),
         ("func historyCopied(", False),
         ("private func markFirstSuccess()", False),
         ("private func completePending(", True),
@@ -103,12 +105,21 @@ struct FixtureSettings {
     __COPY_METHOD__
     static var result=DeliveryStatus.copyAvailable
     static var onDelivery: (() -> Void)?
+    static var whileAwaitingFocus: (() -> Void)?
     static var queued = false
     static var clipboardAttempts = 0
     static func deliver(_ text:String,allowClipboard:()->Bool,to:DictationDestination,isCurrent:()->Bool,
-                        allowWindowOnlyPaste:Bool=true,keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },
-                        onCopy:(()->Void)?=nil, onExtendedWait:()->Void = {}, onWait:(Bool)->Void = { _ in },
+                        allowWindowOnlyPaste:Bool=true,returnBy:ContinuousClock.Instant?=nil,
+                        keepOnClipboard:Bool=false,shouldKeep:()->Bool = { true },
+                        onCopy:(()->Void)?=nil, onFocusWait:(Bool)->Void = { _ in },
+                        onExtendedWait:()->Void = {}, onWait:(Bool)->Void = { _ in },
                         onFailure:(PasteFailureDetail)->Void = { _ in }) async -> DeliveryStatus {
+        if let whileAwaitingFocus, returnBy != nil {
+            onFocusWait(true)
+            whileAwaitingFocus()
+            onFocusWait(false)
+            guard isCurrent() else { return .copyAvailable }
+        }
         if allowClipboard() { clipboardAttempts += 1 }
         if queued { onWait(false) }
         if allowClipboard() && !keepOnClipboard && (result == .pasteDispatched || result == .pasteUnconfirmed) {
@@ -162,7 +173,7 @@ final class HUD {
 @MainActor final class AppController {
     var discovery:[Counters.Event] = []
     func recordDiscovery(_ event: Counters.Event) { discovery.append(event) }
-    struct Take { let id:UUID; let settings:FixtureSettings }
+    struct Take { let id:UUID; let settings:FixtureSettings; var pasteReturnDeadline:ContinuousClock.Instant? }
     var take:Take?
     var diagnosticEvents: [DiagnosticReason] = []
     func reportDiagnostic(_ stage: DiagnosticStage, _ reason: DiagnosticReason,
@@ -176,14 +187,17 @@ final class HUD {
     var pasteShortcut=FixtureShortcut.off
     var pasteLastID:UUID?
     var streamPartials=false
+    var isWorking=false
+    var dictationTask:Task<Void,Never>?
     var lifecycle=DictationLifecycle()
     let historyStore=History(); let usageCounters=Counters(); let analyticsClient=Analytics(); let hud=HUD()
     var producedRaw:(id:UUID,text:String)?
     var lastError:String?; var lastTranscript:String?; var partialTranscript:String?
     __METHODS__
-    func probe(_ text:String="synthetic text", captured:FixtureSettings?=nil) async -> UUID {
+    func probe(_ text:String="synthetic text", captured:FixtureSettings?=nil,
+               returnBy:ContinuousClock.Instant?=nil) async -> UUID {
         let id=lifecycle.begin()
-        let capturedTake=Take(id:id,settings:captured ?? settings)
+        let capturedTake=Take(id:id,settings:captured ?? settings,pasteReturnDeadline:returnBy)
         take=capturedTake
         await deliver(text,take:capturedTake,destination:DictationDestination(appName:"Synthetic browser",clipboardVersion:NSPasteboard.general.changeCount),label:"Raw transcript")
         return id
@@ -277,6 +291,24 @@ final class HUD {
         require(unread.discovery == [.pasteDispatched, .pasteUnconfirmed], "Copy cannot backfill paste counts")
         require(unread.usageCounters.count==1 && unread.historyStore.rows.count==1,
                 "recovering an unread paste must count once")
+        let waiting=AppController(); waiting.isWorking=true
+        Paster.result = .pasteDispatched
+        Paster.whileAwaitingFocus = {
+            require(waiting.historyStore.rows == ["Ready while away"] && waiting.usageCounters.count == 0 &&
+                    !waiting.isWorking && waiting.hud.hidden && waiting.hud.notices.isEmpty,
+                    "History and manual recovery must be ready before focus returns")
+        }
+        _ = await waiting.probe("Ready while away", returnBy: .now.advanced(by: .seconds(25)))
+        require(waiting.historyStore.rows.count == 1 && waiting.usageCounters.count == 1,
+                "a returned paste acknowledges the immediate History row")
+        let manualWhileAway=AppController()
+        Paster.whileAwaitingFocus = { manualWhileAway.historyCopied(manualWhileAway.take!.id) }
+        Paster.onDelivery = { require(false, "manual History Copy must cancel the pending automatic paste") }
+        _ = await manualWhileAway.probe("Copied while away", returnBy: .now.advanced(by: .seconds(25)))
+        require(manualWhileAway.historyStore.rows == ["Copied while away"] &&
+                manualWhileAway.usageCounters.count == 1 && manualWhileAway.pasteLastID == nil,
+                "manual History Copy keeps the original row and disarms auto-paste")
+        Paster.whileAwaitingFocus=nil; Paster.onDelivery=nil; Paster.result = .pasteUnconfirmed
         let retained = AppController()
         retained.settings.selectClipboardCopy(true)
         _ = await retained.probe("Retained copy")

@@ -14,23 +14,24 @@ spec.loader.exec_module(h)
 source = (root / "native/Sources/OpenVoiceFlow/AppController.swift").read_text()
 methods = "\n".join(
     h.member(name, source=source)
-    for name in ("private func stopAndProcess()", "private func retryLastTranscription()")
+    for name in ("private func stopAndProcess(", "private func retryLastTranscription()")
 )
 scratch = root / ".build/cloud-recheck-lifecycle"
 scratch.mkdir(parents=True, exist_ok=True)
 fixture = r"""
 import Foundation
 struct Destination { func validatedAtRelease() -> Self { self } }
-struct Settings {}
+struct Settings { var didOnboard = true; var autoPaste = true }
 struct Mode {}
 struct Style {}
 struct Take {
     let id: UUID
-    let destination: Destination
+    var destination: Destination
     let settings: Settings
     let mode: Mode
     let style: Style
     let context: String
+    var pasteReturnDeadline: ContinuousClock.Instant?
 }
 final class Audio { func discard() {}; func stop() -> [Float] { [0.1] } }
 enum HUDState { case tooShort, transcribing }
@@ -66,6 +67,7 @@ enum DiagnosticReason { case microphoneUnavailable, noAudio, ok }
     let muse = LocalOnly()
     func cancelLiveDictation() { muse.cancel() }
     var privateMode = false
+    var streamPartials = false
     struct ClockProbe { func start(seconds: Double) {} }
     let tools = ClockProbe()
     let audio = Audio()
@@ -73,7 +75,7 @@ enum DiagnosticReason { case microphoneUnavailable, noAudio, ok }
     func recoverProduced() {}
     func process(_ samples: [Float], take: Take, generation: Int, selection: Int) async {}
     __METHODS__
-    func release() { stopAndProcess() }
+    func release(at instant: ContinuousClock.Instant = .now) { stopAndProcess(releasedAt: instant) }
     func retry() { retryLastTranscription() }
 }
 @main struct Probe {
@@ -81,17 +83,23 @@ enum DiagnosticReason { case microphoneUnavailable, noAudio, ok }
         let released = AppController()
         released.take = Take(id: released.lifecycle.begin(), destination: .init(),
                              settings: .init(), mode: .init(), style: .init(), context: "")
-        released.release()
+        let keyUp = ContinuousClock.now
+        released.release(at: keyUp)
         precondition(released.isWorking && released.dictationTask != nil,
                      "release must mark processing before returning to the UI event loop")
+        precondition(released.take?.pasteReturnDeadline == keyUp.advanced(by: .seconds(25)),
+                     "automatic paste expires 25 seconds after key-up")
         let retry = AppController()
         retry.isRecording = false
         retry.lastSamples = [0.1]
         retry.lastTake = Take(id: retry.lifecycle.begin(), destination: .init(),
-                              settings: .init(), mode: .init(), style: .init(), context: "")
+                              settings: .init(), mode: .init(), style: .init(), context: "",
+                              pasteReturnDeadline: keyUp.advanced(by: .seconds(25)))
         retry.retry()
         precondition(retry.isWorking && retry.dictationTask != nil,
                      "retry must mark processing before returning to the UI event loop")
+        precondition(retry.take?.pasteReturnDeadline == nil,
+                     "retry must not open a new automatic return window")
         print("PASS: release and retry atomically mark processing before async transcription")
     }
 }

@@ -70,6 +70,7 @@ enum FixtureUsageEvent { case dictationStarted }
     var log = FixtureLog()
     var prepareCalls = 0
     func prepareTake(destination: DictationDestination, configuration: DictationCapture?) { prepareCalls += 1 }
+    func captureReturnField() { precondition(audio.starts == 1 && isRecording) }
     func canBegin(_ capture: DictationCapture?) -> Bool { true }
     func cancelLiveDictation() {}
     func startLiveDictation(_ configuration: DictationCapture?) -> Bool { false }

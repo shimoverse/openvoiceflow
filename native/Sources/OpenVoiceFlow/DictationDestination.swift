@@ -187,7 +187,8 @@ struct DictationDestination {
     private let focus: DestinationFocus?
     private let release: ReleaseCheck
     private enum ReleaseCheck: Equatable {
-        case unchecked, matched, cursorStarted, cursorReleased, failed(DestinationFailure)
+        case unchecked, matched, cursorStarted, cursorReleased
+        case failed(DestinationFailure), cursorFailed(DestinationFailure)
     }
 
     init(bundleID: String?, processID: pid_t, appName: String, clipboardVersion: Int) {
@@ -220,21 +221,46 @@ struct DictationDestination {
         guard let current else { return replacing(focus: nil, release: .failed(failure ?? .fieldUnverified)) }
         return replacing(focus: current, release: .unchecked)
     }
-    /// A failed release is sticky, including retry: returning to the old field
-    /// later must not resurrect a take already known to have lost its target.
+    // Current field still binds at release when possible. The start editor is
+    // captured after audio begins, solely for a return after a missed release.
+    func captureReturnField(using access: DestinationAccess = .live) -> Self {
+        guard release == .cursorStarted, focus == nil else { return self }
+        let (current, _) = inspect(using: access, matching: nil)
+        return replacing(focus: current, release: .cursorStarted)
+    }
+
     func validatedAtRelease(using access: DestinationAccess = .live) -> Self {
         if case .failed = release { return self }
+        if case .cursorFailed = release { return self }
         if release == .cursorStarted || release == .cursorReleased {
+            guard access.pasteAtCursor() else { return replacing(focus: nil, release: .failed(.targetChanged)) }
             if let failure = cursorFailure(using: access) {
-                return replacing(focus: nil, release: .failed(failure))
+                return replacing(focus: focus, release: .cursorFailed(failure))
             }
-            let (current, failure) = inspect(using: access, matching: focus, retry: false, allowWindow: true)
-            if let failure { return replacing(focus: focus, release: .failed(failure)) }
+            let expected = release == .cursorReleased ? focus : nil
+            let (current, failure) = inspect(using: access, matching: expected, retry: false, allowWindow: true)
+            if let failure { return replacing(focus: focus, release: .cursorFailed(failure)) }
             return replacing(focus: current, release: .cursorReleased)
         }
         let (_, failure) = inspect(using: access, matching: focus)
         if let failure { return replacing(focus: focus, release: .failed(failure)) }
         return replacing(focus: focus, release: .matched)
+    }
+
+    // Only an already identified editor can participate in the bounded wait.
+    // Normal delivery and manual retries still honor the original release result.
+    func returnCandidate(using access: DestinationAccess) -> Self? {
+        guard let focus, focus.acceptsPaste else { return nil }
+        switch release {
+        case .matched:
+            return self
+        case .failed(let failure) where failure != .accessibilityMissing:
+            return replacing(focus: focus, release: .matched)
+        case .cursorReleased, .cursorFailed(.targetChanged), .cursorFailed(.fieldUnverified), .cursorFailed(.unsafeField):
+            return access.pasteAtCursor() ? replacing(focus: focus, release: .cursorReleased) : nil
+        default:
+            return nil
+        }
     }
     func matchesApplication(using access: DestinationAccess = .live) -> Bool {
         processID > 0 && access.frontmost() == DestinationApplication(bundleID: bundleID, processID: processID)
@@ -250,6 +276,7 @@ struct DictationDestination {
     func deliveryFailure(using access: DestinationAccess = .live, retry: Bool = true) -> DestinationFailure? {
         guard access.trusted() else { return .accessibilityMissing }
         if case .failed(let failure) = release { return failure }
+        if case .cursorFailed(let failure) = release { return failure }
         if release == .cursorStarted { return .targetChanged }
         if release == .cursorReleased, let failure = cursorFailure(using: access) { return failure }
         guard release == .matched || release == .cursorReleased, let focus else { return .fieldUnverified }

@@ -16,7 +16,7 @@ import Foundation
         var captured: DictationDestination?
         var selected: DictationCapture?
         engine.onPress = { destination, config in presses += 1; captured = destination; selected = config }
-        engine.onRelease = { releases += 1 }
+        engine.onRelease = { _ in releases += 1 }
         let event = CGEvent(keyboardEventSource: nil, virtualKey: Hotkey.fn.keyCode, keyDown: true)!
         event.flags = .maskSecondaryFn
         engine.handle(type: .flagsChanged, event: event)
@@ -56,7 +56,7 @@ import Foundation
         })
         var sidedPresses = 0, sidedReleases = 0
         sided.onPress = { _, _ in sidedPresses += 1 }
-        sided.onRelease = { sidedReleases += 1 }
+        sided.onRelease = { _ in sidedReleases += 1 }
         func change(_ key: CGKeyCode, flags: CGEventFlags) {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)!
             event.flags = flags

@@ -70,10 +70,11 @@ fixture = fixture.replace(
     "    var notices:[String]=[]", "    var notices:[String]=[]\n    func setModeLabel(_ text:String) {}"
 )
 fixture = fixture.replace(
-    "    struct Take { let id:UUID; let settings:FixtureSettings }",
+    "    struct Take { let id:UUID; let settings:FixtureSettings; var pasteReturnDeadline:ContinuousClock.Instant? }",
     """    struct Take {
         let id:UUID; var destination=DictationDestination(appName:"Synthetic browser"); let settings:FixtureSettings
         var mode=RewriteMode.humanProse; var style=FixtureStyle.default; var context=""
+        var pasteReturnDeadline:ContinuousClock.Instant?
     }
     final class LiveProbe {
         var message:String?
@@ -99,7 +100,7 @@ fixture = fixture.replace(
     let localProgress=FullDecode()
     let muse=LiveProbe()
     let transcriber=FixtureTranscriber()
-    var dictationGeneration=0; var modelSelectionGeneration=0; var isWorking=false; var modeSummary=""
+    var dictationGeneration=0; var modelSelectionGeneration=0; var modeSummary=""
     var cloudGate=FixtureCloudGate(); var rewriteIssue:FixtureIssue?; var onRecoveryIssue:((FixtureIssue)->Void)?
     var events:[String]=[]
     let profileStore=ContextStore(); let dictionaryStore=ContextStore(); let snippetStore=SnippetStore(); let log=FixtureLog()

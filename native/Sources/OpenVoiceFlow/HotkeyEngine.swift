@@ -72,7 +72,7 @@ final class HotkeyEngine {
     var hotkey: Hotkey
     var captureConfiguration: ((DictationDestination) -> DictationCapture?)?
     var onPress: (DictationDestination, DictationCapture?) -> Void = { _, _ in }
-    var onRelease: () -> Void = {}
+    var onRelease: (ContinuousClock.Instant) -> Void = { _ in }
 
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -181,11 +181,12 @@ final class HotkeyEngine {
         let destination = down ? destinationCapture() : nil
         let configuration = destination.flatMap { captureConfiguration?($0) }
         let generation = callbackGeneration
+        let eventTime = ContinuousClock.now
         // Capture identity BEFORE the asynchronous callback; never AX-query here.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.callbackGeneration == generation else { return }
             if let destination { self.onPress(destination, configuration) }
-            else { self.onRelease() }
+            else { self.onRelease(eventTime) }
         }
     }
 }

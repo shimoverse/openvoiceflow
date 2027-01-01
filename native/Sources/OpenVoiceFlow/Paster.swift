@@ -20,7 +20,7 @@ enum PasteFailureDetail: String {
     // Local History only. The remote reporter keeps its existing categories.
     case selectionUnavailable, directInputUnsupported, textEventUnsupported
     case writeTimedOut, writeRejected, clipboardUnread, pasteUnverified
-    case caretMismatch, rangeUnavailable, textMismatch, focusLostAfterInput
+    case caretMismatch, rangeUnavailable, textMismatch, focusLostAfterInput, returnWindowExpired
 }
 
 /// Owns the final serialized transaction; tests inject clipboard/focus boundaries.
@@ -213,12 +213,14 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         }
         return true
     }
-    static func deliver(_ text: String, allowClipboard: @escaping () -> Bool, to target: DictationDestination,
+    static func deliver(_ text: String, allowClipboard: @escaping () -> Bool, to destination: DictationDestination,
                         isCurrent: () -> Bool, access: DestinationAccess = .live,
                         clipboard: DictationPasteboard? = nil,
                         allowWindowOnlyPaste: Bool = true,
+                        returnBy deadline: ContinuousClock.Instant? = nil,
                         keepOnClipboard: Bool = false, shouldKeep: () -> Bool = { true },
                         onCopy: () -> Void = {},
+                        onFocusWait: (_ waiting: Bool) -> Void = { _ in },
                         onExtendedWait: () -> Void = {},
                         onWait: (_ countAsDelivered: Bool) -> Void = { _ in },
                         onFailure: (PasteFailureDetail) -> Void = { _ in },
@@ -230,9 +232,39 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         // acknowledges its input. Preserve the final text before suspending.
         if delivery.busy && isCurrent() { onWait(false) }
         await delivery.waitForIdle()
+        var target = destination
+        var returned = false
+        func beforeDeadline() -> Bool { deadline.map { ContinuousClock.now < $0 } ?? true }
+        func canSend() -> Bool { isCurrent() && !Task.isCancelled && beforeDeadline() }
+        guard beforeDeadline() else { onFailure(.returnWindowExpired); return .copyAvailable }
+        if let deadline, let candidate = target.returnCandidate(using: access),
+           let failure = target.deliveryFailure(using: access, retry: false) {
+            guard failure != .accessibilityMissing else { return .accessibilityMissing }
+            guard canSend() else { return .copyAvailable }
+            onFocusWait(true)
+            defer { onFocusWait(false) }
+            while canSend(), candidate.returnCandidate(using: access) != nil {
+                switch candidate.deliveryFailure(using: access, retry: false) {
+                case nil:
+                    target = candidate
+                    returned = true
+                case .accessibilityMissing:
+                    return .accessibilityMissing
+                default:
+                    break
+                }
+                if returned { break }
+                let next = min(deadline, ContinuousClock.now.advanced(by: .milliseconds(150)))
+                do { try await Task.sleep(until: next, clock: .continuous) }
+                catch { return .copyAvailable }
+            }
+            guard beforeDeadline() else { onFailure(.returnWindowExpired); return .init(failure) }
+            guard returned, canSend() else { return .copyAvailable }
+            await delivery.waitForIdle()
+        }
         if !mayUseClipboard || !allowClipboard() {
             return await delivery.direct {
-                await insert(text, into: target, access: access, isCurrent: isCurrent,
+                await insert(text, into: target, access: access, isCurrent: isCurrent, canSend: canSend,
                              postTextEvent: postTextEvent, onWait: onWait, onFailure: onFailure)
             }
         }
@@ -243,6 +275,10 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         var didProvideText: (() -> Bool)?
         var writtenVersion: Int?
         var pasteStart: (focus: DestinationFocus, selection: Selection, start: Int?)?
+        func preparedTargetFailure() -> DeliveryStatus? {
+            guard let pasteStart, selection(in: pasteStart.focus) == pasteStart.selection else { return .targetChanged }
+            return target.deliveryFailure(using: access, retry: false).map(DeliveryStatus.init)
+        }
         var inserted = false
         func checkPaste() {
             guard !inserted, let pasteStart, let start = pasteStart.start,
@@ -251,10 +287,9 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         }
         let status = await delivery.deliver(expectedClipboard: expected, current: { canWrite() },
             targetStatus: {
-                if let pasteStart {
+                if pasteStart != nil {
                     // A final focus retry could outlive the selection we just checked.
-                    guard selection(in: pasteStart.focus) == pasteStart.selection else { return .targetChanged }
-                    return target.deliveryFailure(using: access, retry: false).map(DeliveryStatus.init)
+                    return preparedTargetFailure()
                 }
                 // Capture before a lazy clipboard snapshot. An unsupported
                 // selection can be rechecked, a timed-out lookup cannot.
@@ -272,7 +307,9 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                 saved = snapshot
                 // Lazy pasteboard providers can block while another process copies.
                 // Abort BEFORE replacing a newer value, not only before Cmd-V.
+                if returned, preparedTargetFailure() != nil { return nil }
                 guard canWrite() else { onFailure(.superseded); return nil }
+                guard beforeDeadline() else { onFailure(.returnWindowExpired); return nil }
                 guard clipboard.changeCount == expected else { onFailure(.clipboardChanged); return nil }
                 let write = keepOnClipboard
                     ? clipboard.replace(with: text) : clipboard.offerTemporaryText(text)
@@ -285,7 +322,8 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
                 }
                 return write.ownership
             }, dispatch: {
-                sendCommandV?() ?? postCommandV(to: target.processID)
+                guard canSend() else { return false }
+                return sendCommandV?() ?? postCommandV(to: target.processID)
             }, restore: { clipboard.restore(saved) },
             wait: {
                 // Always send first. History work overlaps the clipboard hold
@@ -322,7 +360,7 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
     }
 
     private static func insert(_ text: String, into target: DictationDestination, access: DestinationAccess,
-                               isCurrent: () -> Bool, postTextEvent: (CGEvent, pid_t) -> Void,
+                               isCurrent: () -> Bool, canSend: () -> Bool, postTextEvent: (CGEvent, pid_t) -> Void,
                                onWait: (Bool) -> Void, onFailure: (PasteFailureDetail) -> Void) async -> DeliveryStatus {
         guard isCurrent() else { return .copyAvailable }
         let (focus, failure) = target.directInsertionFocus(using: access)
@@ -363,7 +401,7 @@ private final class TemporaryTextProvider: NSObject, NSPasteboardItemDataProvide
         // The final selection read can block long enough for another field
         // in this process to receive focus. Never retry this last check.
         if let failure = target.deliveryFailure(using: access, retry: false) { return .init(failure) }
-        guard isCurrent(), !Task.isCancelled else { return .copyAvailable }
+        guard canSend() else { return .copyAvailable }
 
         if let (down, up) = events {
             postTextEvent(down, target.processID)

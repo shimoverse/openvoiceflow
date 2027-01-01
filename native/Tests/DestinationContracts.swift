@@ -339,6 +339,74 @@ private final class SyntheticClipboard: DictationPasteboard {
         precondition(pending.pending.count == 8 && pending.pending.allSatisfy { $0.text == "synthetic dictation" })
         print("PASS: changed/secure/noneditable/unverifiable targets retain Copy without clipboard mutation; failed release stays failed")
 
+        let originalEditor = DestinationFocus(window: window, field: firstField, role: "AXTextArea",
+                                              subrole: nil, editable: true, enabled: true)
+        let otherEditor = DestinationFocus(window: window, field: secondField, role: "AXTextArea",
+                                           subrole: nil, editable: true, enabled: true)
+        let otherApp = DestinationApplication(bundleID: "qa.other", processID: 9000)
+        front = app
+        focused = originalEditor
+        let beforeRelease = event().captureFocusedFieldAtStart(using: cursor).captureReturnField(using: cursor)
+        let normalRelease = beforeRelease.validatedAtRelease(using: cursor)
+        front = otherApp
+        let awayAtRelease = beforeRelease.validatedAtRelease(using: cursor)
+
+        func attemptReturn(_ target: DictationDestination, using lookup: DestinationAccess = cursor,
+                           until deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(2)),
+                           current: () -> Bool = { true }, whileWaiting: (Bool) -> Void = { _ in },
+                           board: SyntheticClipboard? = nil,
+                           expectedDispatches: Int) async -> DeliveryStatus {
+            let board = board ?? SyntheticClipboard()
+            var count = 0
+            let result = await Paster.deliver("return to this editor", allowClipboard: { true }, to: target,
+                isCurrent: current, access: lookup, clipboard: board, returnBy: deadline, onFocusWait: whileWaiting,
+                sendCommandV: {
+                    precondition(front == app && focused?.sameIdentity(as: originalEditor) == true)
+                    ClipboardEditor.insert(board.text)
+                    count += 1
+                    return true
+                }, wait: {})
+            precondition(count == expectedDispatches && board.text == "user clipboard")
+            return result
+        }
+        let openAppAgain = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            front = app
+            focused = otherEditor
+            try? await Task.sleep(for: .milliseconds(180))
+            focused = originalEditor
+        }
+        var waitingChanges = [Bool]()
+        let returned = await attemptReturn(awayAtRelease, whileWaiting: { waitingChanges.append($0) },
+                                           expectedDispatches: 1)
+        await openAppAgain.value
+        precondition(returned == .pasteDispatched && waitingChanges == [true, false],
+                     "default Current field must recover the verified start field after an app switch at release")
+        focused = otherEditor
+        let expired = await attemptReturn(normalRelease, until: .now.advanced(by: .milliseconds(40)),
+                                          expectedDispatches: 0)
+        focused = originalEditor
+        precondition(expired == .targetChanged, "the other editor in the same window must time out")
+        let tooLate = await attemptReturn(normalRelease, until: .now.advanced(by: .seconds(-1)),
+                                          expectedDispatches: 0)
+        precondition(tooLate == .copyAvailable, "a result ready after the deadline must not paste even into the original field")
+        let snapshot = SyntheticClipboard()
+        snapshot.onSnapshot = { focused = otherEditor }
+        let lostDuringSnapshot = await attemptReturn(awayAtRelease, board: snapshot, expectedDispatches: 0)
+        precondition(lostDuringSnapshot == .copyAvailable && snapshot.writes == 0,
+                     "a recovered paste must recheck the editor before writing to the clipboard")
+        var returnIsCurrent = true
+        let cancelledReturn = await attemptReturn(normalRelease, current: { returnIsCurrent },
+            whileWaiting: { waiting in if waiting { returnIsCurrent = false; focused = originalEditor } }, expectedDispatches: 0)
+        precondition(cancelledReturn == .copyAvailable, "a superseded result must not paste even if its field returns")
+        let permissionsLost = DestinationAccess(frontmost: { front }, focused: { _ in focused },
+                                                trusted: { false }, pasteAtCursor: { true })
+        let untrusted = await attemptReturn(awayAtRelease, using: permissionsLost, expectedDispatches: 0)
+        precondition(untrusted == .accessibilityMissing)
+        let unavailableAtStart = await attemptReturn(unreadable, expectedDispatches: 0)
+        precondition(unavailableAtStart == .fieldUnverified, "a missing start field cannot bind after release")
+        print("PASS: return to original editor, wrong field, expiry, clipboard snapshot race and cancellation")
+
         front = app
         focused = DestinationFocus(window: window, field: firstField, role: "AXTextField", subrole: nil, editable: true, enabled: true)
         let latest = DictationDestination(bundleID: app.bundleID, processID: app.processID, appName: "Synthetic", clipboardVersion: clipboard.changeCount)

@@ -137,6 +137,7 @@ enum FixtureUsageEvent { case dictationStarted, meetingNotesRequested }
     func startPartialStream() {}
     func stopAndProcess() {}
     func prepareTake(destination: DictationDestination, configuration: DictationCapture?) {}
+    func captureReturnField() {}
     func probeStartRecording() { startRecording(destination: DictationDestination(), configuration: nil) }
 
     __RETRY__
